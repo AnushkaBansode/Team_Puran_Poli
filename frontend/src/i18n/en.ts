@@ -78,6 +78,26 @@ export const en = {
     voiceRecordingActive: 'Recording in progress... Speak clearly in Marathi, Hindi, or English.',
     voiceUnsupported:
       'Live browser microphone capture is unavailable in this environment. Upload an audio clip or use the editable transcript / text fallback below.',
+    voicePermissionDenied:
+      'Microphone access was denied. Please allow microphone permission in your browser settings, upload an audio file, or enter your transcript manually.',
+    voiceNoMicrophone:
+      'No working microphone was detected. Please upload an audio file or type your complaint transcript manually.',
+    voiceInvalidAudio:
+      'Unsupported audio format. Please record audio or upload a .webm, .wav, .mp3, .ogg, .m4a, .aac, or .flac file.',
+    voiceFileTooLarge:
+      'Audio file exceeds the 10 MB upload limit. Please upload a shorter recording or enter the transcript manually.',
+    voiceEmptyAudio: 'The recorded or uploaded audio is empty. Please try recording again or type your complaint.',
+    voiceTranscribing: 'Transcribing speech (Marathi, Hindi, English)...',
+    voiceTranscribeAction: 'Transcribe Audio',
+    voiceRetryTranscribe: 'Retry Transcription',
+    voiceTranscribedNotice:
+      'Speech transcribed. Please review or edit any words below before clicking Analyze.',
+    voiceTranscribeFailedFallbackHint:
+      'You can retry transcription above or type/edit your complaint transcript manually below.',
+    voiceRateLimited:
+      'Speech transcription rate limit reached. Please wait a moment and try again, or enter your transcript manually.',
+    voiceTimedOut:
+      'Speech transcription timed out. Please try a shorter recording or enter your transcript manually.',
     voiceTranscriptLabel: 'Editable Speech Transcript',
     voiceTranscriptPlaceholder: 'Transcribed speech will appear here. You can edit any words before analysis.',
     voiceTranscribeDemo: 'Simulate Voice Transcription (Preview)',
