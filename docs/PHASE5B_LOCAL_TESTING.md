@@ -29,6 +29,6 @@ Open **`http://127.0.0.1:5173/analytics-connected.html`** (connected to local SQ
 
 ## Safety notes
 - `X-Phase5B-Test-Actor` exists **solely** in the standalone test harness (`tests/analytics_local/run_phase5b_server.py`). Production `backend/app/main.py` does NOT import it.
-- `SLA_SCHEDULER_ENABLED=false`, `LANGSMITH_TRACING=false`, `SUPABASE_URL=""`, and `RATE_LIMIT_ENABLED=false` are overridden process-locally before app imports.
+- `SLA_SWEEP_ENABLED=false`, `LANGSMITH_TRACING=false`, `SUPABASE_URL=""`, and `RATE_LIMIT_ENABLED=false` are overridden process-locally before app imports.
 - Do **not** commit `.db`, `.pytest_cache/`, or generated CSV exports.
 - Dev-only pages (`analytics-preview.html`, `analytics-connected.html`) are excluded from `frontend/dist/`.

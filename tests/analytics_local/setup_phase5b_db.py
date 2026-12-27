@@ -33,7 +33,7 @@ os.environ.update(
         "SUPABASE_SERVICE_ROLE_KEY": "",
         "GEMINI_API_KEY": "",
         "LANGSMITH_TRACING": "false",
-        "SLA_SCHEDULER_ENABLED": "false",
+        "SLA_SWEEP_ENABLED": "false",
         "RATE_LIMIT_ENABLED": "false",
         "CORS_ORIGINS": '["http://127.0.0.1:5173","http://localhost:5173"]',
     }
