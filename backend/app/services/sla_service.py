@@ -8,10 +8,12 @@ performance on synthetic historical cases only and do not establish real-world a
 """
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
+import math
 from pathlib import Path
 import threading
 import time
@@ -19,10 +21,12 @@ from typing import Any, Callable
 from uuid import uuid4
 
 import joblib
+from fastapi import HTTPException, status
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict, Field
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -35,14 +39,39 @@ from sklearn.metrics import (
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sqlalchemy import select
+from sklearn.utils.validation import check_is_fitted
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.agents.intake_state import IntakeState, WorkflowStepTraceEntry
 from app.core.config import Settings, settings
+from app.core.security import ActorContext
 from app.db.models import CategoryMaster, Escalation, Grievance, HistoricalGrievance, SlaPrediction
 from app.services.audit_service import write_audit_event
+from app.services.cache_service import get_cached_category_map
+from app.services.llm_client import record_ai_fallback
+from app.services.concurrency_service import (
+    ENTITY_NS_ESCALATION,
+    ENTITY_NS_GRIEVANCE,
+    ensure_savepoint_outer_transaction,
+    is_postgresql_session,
+    lock_escalation_for_update,
+    lock_grievance_for_update,
+    sqlite_entity_lock_scope,
+)
+from app.services.grievance_service import enforce_officer_department_scope
 from app.services.notification_service import has_recent_notification, send_mock_notification
+from app.services.scheduler_lease_service import (
+    SchedulerLeaseFence,
+    SchedulerLeaseHeartbeat,
+    SchedulerLeaseLostError,
+    acquire_or_refresh_scheduler_lease,
+    assert_scheduler_lease_valid,
+    finalize_scheduler_lease_execution,
+    generate_scheduler_owner_id,
+    release_scheduler_lease,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +340,7 @@ def train_and_evaluate_sla_models(
         ),
     }
 
-    target_path = Path(model_output_path) if model_output_path is not None else Path(settings.sla_model_path)
+    target_path = resolve_sla_model_path(model_output_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, target_path)
 
@@ -330,49 +359,398 @@ def train_and_evaluate_sla_models(
 
 _SLA_ARTIFACT_LOCK = threading.Lock()
 _SLA_ARTIFACT_CACHE: dict[str, tuple[int, dict[str, Any]]] = {}
+_SLA_DIAGNOSTICS_CACHE: dict[str, tuple[int | None, "SlaModelLoadDiagnostics"]] = {}
+
+_CANONICAL_VALIDATION_ROW: dict[str, Any] = {
+    "category_id": "C001",
+    "department_id": "D001",
+    "priority": "MEDIUM",
+    "broad_location_taluka": "Nanded",
+    "sla_days": 5,
+    "sensitive": 0,
+    "identity_hiding": 0,
+    "complaint_length": 40,
+    "submission_month": 6,
+    "submission_dayofweek": 2,
+}
+
+
+@dataclass(frozen=True)
+class SlaModelLoadDiagnostics:
+    """Non-secret runtime readiness diagnostics for the trained SLA prediction pipeline."""
+
+    artifact_available: bool
+    model_loaded: bool
+    preprocessing_ready: bool
+    schema_validated: bool
+    inference_ready: bool
+    model_version: str
+    reason: str
+
+
+def resolve_sla_model_path(model_path: Path | str | None = None) -> Path:
+    """Resolve explicit or configured SLA model path cleanly across any working directory."""
+    return settings.resolve_sla_model_path(model_path)
+
+
+def validate_feature_schema(feature_columns: Any) -> bool:
+    """Verify artifact feature columns match the canonical pre-resolution training schema."""
+    if not isinstance(feature_columns, (list, tuple)):
+        return False
+    return list(feature_columns) == list(PREDICTIVE_FEATURE_COLUMNS)
+
+
+def validate_prediction_feature_row(feature_row: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate and normalize a prediction feature mapping, rejecting incomplete or malformed inputs."""
+    if not isinstance(feature_row, Mapping):
+        return None, "feature_row_not_mapping"
+
+    missing = [col for col in PREDICTIVE_FEATURE_COLUMNS if col not in feature_row]
+    if missing:
+        return None, f"missing_feature_columns:{','.join(missing)}"
+
+    cat_id = feature_row.get("category_id")
+    dept_id = feature_row.get("department_id")
+    prio_raw = feature_row.get("priority")
+    taluka_raw = feature_row.get("broad_location_taluka")
+    if not isinstance(cat_id, str) or not cat_id.strip():
+        return None, "invalid_category_id"
+    if not isinstance(dept_id, str) or not dept_id.strip():
+        return None, "invalid_department_id"
+    if not isinstance(prio_raw, str) or not prio_raw.strip():
+        return None, "invalid_priority"
+    norm_priority = _PRIORITY_TO_CANONICAL.get(prio_raw.strip().lower(), prio_raw.strip().upper())
+    if norm_priority not in {"LOW", "MEDIUM", "HIGH", "CRITICAL"}:
+        return None, "unsupported_priority"
+    if not isinstance(taluka_raw, str) or not taluka_raw.strip():
+        return None, "invalid_taluka"
+
+    def _parse_int(val: Any) -> int | None:
+        if isinstance(val, bool):
+            return int(val)
+        if isinstance(val, int):
+            return val
+        if isinstance(val, float):
+            if not math.isfinite(val):
+                return None
+            return int(val)
+        return None
+
+    sla_days = _parse_int(feature_row.get("sla_days"))
+    sensitive = _parse_int(feature_row.get("sensitive"))
+    identity_hiding = _parse_int(feature_row.get("identity_hiding"))
+    complaint_length = _parse_int(feature_row.get("complaint_length"))
+    submission_month = _parse_int(feature_row.get("submission_month"))
+    submission_dayofweek = _parse_int(feature_row.get("submission_dayofweek"))
+
+    if sla_days is None or sla_days < 1:
+        return None, "invalid_sla_days"
+    if sensitive is None or sensitive not in {0, 1}:
+        return None, "invalid_sensitive_flag"
+    if identity_hiding is None or identity_hiding not in {0, 1}:
+        return None, "invalid_identity_hiding_flag"
+    if complaint_length is None or complaint_length < 0:
+        return None, "invalid_complaint_length"
+    if submission_month is None or not (1 <= submission_month <= 12):
+        return None, "invalid_submission_month"
+    if submission_dayofweek is None or not (0 <= submission_dayofweek <= 6):
+        return None, "invalid_submission_dayofweek"
+
+    return (
+        {
+            "category_id": cat_id.strip(),
+            "department_id": dept_id.strip(),
+            "priority": norm_priority,
+            "broad_location_taluka": taluka_raw.strip(),
+            "sla_days": sla_days,
+            "sensitive": sensitive,
+            "identity_hiding": identity_hiding,
+            "complaint_length": complaint_length,
+            "submission_month": submission_month,
+            "submission_dayofweek": submission_dayofweek,
+        },
+        None,
+    )
+
+
+def _validate_loaded_pipeline_artifact(loaded: Any) -> tuple[dict[str, Any] | None, SlaModelLoadDiagnostics]:
+    """Validate deserialized SLA joblib artifact structure, schema, fitted steps, and probe inference."""
+    if not isinstance(loaded, dict):
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="corrupted_artifact",
+        )
+
+    model_version = str(loaded.get("model_version") or "").strip()
+    pipeline = loaded.get("pipeline")
+    if not model_version or pipeline is None or not hasattr(pipeline, "predict_proba"):
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="corrupted_artifact",
+        )
+
+    if not validate_feature_schema(loaded.get("feature_columns")):
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="schema_mismatch",
+        )
+
+    named_steps = getattr(pipeline, "named_steps", None)
+    prep = named_steps.get("prep") if isinstance(named_steps, Mapping) else None
+    clf = named_steps.get("clf") if isinstance(named_steps, Mapping) else None
+    if prep is None or not hasattr(prep, "transform"):
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=True,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="preprocessing_not_ready",
+        )
+    try:
+        check_is_fitted(prep)
+        if isinstance(prep, ColumnTransformer) and not getattr(prep, "transformers_", None):
+            raise NotFittedError("ColumnTransformer has no fitted transformers.")
+    except Exception:
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=True,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="preprocessing_not_ready",
+        )
+
+    if clf is None or not hasattr(clf, "predict_proba"):
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=True,
+            schema_validated=True,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="model_not_fitted",
+        )
+    try:
+        check_is_fitted(clf)
+        classes = getattr(clf, "classes_", None)
+        if classes is None or len(classes) < 2:
+            raise NotFittedError("SLA classifier missing binary class labels.")
+    except Exception:
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=True,
+            schema_validated=True,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="model_not_fitted",
+        )
+
+    try:
+        probe_input = _to_columnar_matrix([_CANONICAL_VALIDATION_ROW])
+        probe_probs = pipeline.predict_proba(probe_input)
+        if len(probe_probs) != 1 or len(probe_probs[0]) < 2:
+            raise ValueError("Unexpected predict_proba shape.")
+        prob_val = float(probe_probs[0][1])
+        if not math.isfinite(prob_val) or not (0.0 <= prob_val <= 1.0):
+            raise ValueError("Non-finite or out-of-range predict_proba output.")
+    except Exception as exc:
+        logger.warning("SLA inference probe failed (%s); activating deterministic fallback.", type(exc).__name__)
+        return None, SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=True,
+            preprocessing_ready=True,
+            schema_validated=True,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="inference_probe_failed",
+        )
+
+    return loaded, SlaModelLoadDiagnostics(
+        artifact_available=True,
+        model_loaded=True,
+        preprocessing_ready=True,
+        schema_validated=True,
+        inference_ready=True,
+        model_version=model_version,
+        reason="ok",
+    )
 
 
 def clear_sla_artifact_cache() -> None:
-    """Clear in-memory cached Joblib SLA model artifacts."""
+    """Clear in-memory cached Joblib SLA model artifacts and diagnostics."""
     with _SLA_ARTIFACT_LOCK:
         _SLA_ARTIFACT_CACHE.clear()
+        _SLA_DIAGNOSTICS_CACHE.clear()
+
+
+def _inspect_sla_model_state(
+    model_path: Path | str | None = None,
+) -> tuple[dict[str, Any] | None, SlaModelLoadDiagnostics]:
+    path = resolve_sla_model_path(model_path)
+    cache_key = str(path.resolve(strict=False))
+
+    if not path.exists() or not path.is_file():
+        missing_diag = SlaModelLoadDiagnostics(
+            artifact_available=False,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="missing_artifact",
+        )
+        with _SLA_ARTIFACT_LOCK:
+            _SLA_ARTIFACT_CACHE.pop(cache_key, None)
+            _SLA_DIAGNOSTICS_CACHE[cache_key] = (None, missing_diag)
+        return None, missing_diag
+
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        missing_diag = SlaModelLoadDiagnostics(
+            artifact_available=False,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="missing_artifact",
+        )
+        with _SLA_ARTIFACT_LOCK:
+            _SLA_ARTIFACT_CACHE.pop(cache_key, None)
+            _SLA_DIAGNOSTICS_CACHE[cache_key] = (None, missing_diag)
+        return None, missing_diag
+
+    with _SLA_ARTIFACT_LOCK:
+        cached_art = _SLA_ARTIFACT_CACHE.get(cache_key)
+        cached_diag = _SLA_DIAGNOSTICS_CACHE.get(cache_key)
+        if cached_art is not None and cached_art[0] == mtime_ns and cached_diag is not None and cached_diag[0] == mtime_ns:
+            return cached_art[1], cached_diag[1]
+        if cached_art is None and cached_diag is not None and cached_diag[0] == mtime_ns:
+            return None, cached_diag[1]
+
+    try:
+        loaded = joblib.load(path)
+    except Exception as exc:
+        logger.warning("SLA model deserialization failed (%s); deterministic fallback active.", type(exc).__name__)
+        corrupt_diag = SlaModelLoadDiagnostics(
+            artifact_available=True,
+            model_loaded=False,
+            preprocessing_ready=False,
+            schema_validated=False,
+            inference_ready=False,
+            model_version=SLA_FALLBACK_MODEL_VERSION,
+            reason="corrupted_artifact",
+        )
+        with _SLA_ARTIFACT_LOCK:
+            _SLA_ARTIFACT_CACHE.pop(cache_key, None)
+            _SLA_DIAGNOSTICS_CACHE[cache_key] = (mtime_ns, corrupt_diag)
+        return None, corrupt_diag
+
+    validated_art, diag = _validate_loaded_pipeline_artifact(loaded)
+    if validated_art is None:
+        logger.warning("SLA model validation failed (%s); deterministic fallback active.", diag.reason)
+        with _SLA_ARTIFACT_LOCK:
+            _SLA_ARTIFACT_CACHE.pop(cache_key, None)
+            _SLA_DIAGNOSTICS_CACHE[cache_key] = (mtime_ns, diag)
+        return None, diag
+
+    with _SLA_ARTIFACT_LOCK:
+        _SLA_ARTIFACT_CACHE[cache_key] = (mtime_ns, validated_art)
+        _SLA_DIAGNOSTICS_CACHE[cache_key] = (mtime_ns, diag)
+    return validated_art, diag
 
 
 def _load_sla_artifact(model_path: Path | str | None = None) -> dict[str, Any] | None:
-    path = Path(model_path) if model_path is not None else Path(settings.sla_model_path)
-    if not path.exists():
-        return None
-    try:
-        cache_key = str(path.resolve())
-        mtime_ns = path.stat().st_mtime_ns
-        with _SLA_ARTIFACT_LOCK:
-            cached = _SLA_ARTIFACT_CACHE.get(cache_key)
-            if cached is not None and cached[0] == mtime_ns:
-                return cached[1]
-        loaded = joblib.load(path)
-        if isinstance(loaded, dict) and "pipeline" in loaded and "model_version" in loaded:
-            with _SLA_ARTIFACT_LOCK:
-                _SLA_ARTIFACT_CACHE[cache_key] = (mtime_ns, loaded)
-            return loaded
-    except Exception:
-        return None
-    return None
+    artifact, _diag = _inspect_sla_model_state(model_path=model_path)
+    return artifact
 
 
 def check_sla_model_readiness(model_path: Path | str | None = None) -> dict[str, object]:
     """Return non-secret readiness status for the local Scikit-learn SLA prediction artifact."""
-    artifact = _load_sla_artifact(model_path=model_path)
-    if artifact is None:
-        return {
-            "status": "degraded",
-            "model_loaded": False,
-            "model_version": SLA_FALLBACK_MODEL_VERSION,
-        }
+    artifact, diag = _inspect_sla_model_state(model_path=model_path)
+    is_ready = (
+        artifact is not None
+        and diag.artifact_available
+        and diag.model_loaded
+        and diag.preprocessing_ready
+        and diag.schema_validated
+        and diag.inference_ready
+    )
     return {
-        "status": "ready",
-        "model_loaded": True,
-        "model_version": str(artifact.get("model_version") or SLA_ML_MODEL_VERSION),
+        "status": "ready" if is_ready else "degraded",
+        "artifact_available": diag.artifact_available,
+        "model_loaded": diag.model_loaded,
+        "preprocessing_ready": diag.preprocessing_ready,
+        "schema_validated": diag.schema_validated,
+        "inference_ready": diag.inference_ready,
+        "model_version": diag.model_version if is_ready else SLA_FALLBACK_MODEL_VERSION,
+        "reason": diag.reason,
     }
+
+
+def initialize_sla_model(model_path: Path | str | None = None) -> dict[str, object]:
+    """Warm, validate, and cache the SLA prediction pipeline once on backend startup."""
+    readiness = check_sla_model_readiness(model_path=model_path)
+    if readiness["status"] == "ready":
+        logger.info("SLA ML pipeline initialized successfully (version=%s).", readiness["model_version"])
+    else:
+        logger.warning(
+            "SLA ML pipeline unavailable at startup (%s); deterministic fallback active.",
+            readiness.get("reason", "unknown"),
+        )
+    return readiness
+
+
+def _compute_deterministic_fallback_probability(
+    feature_row: Mapping[str, Any] | Any,
+    *,
+    remaining_hours: float | None = None,
+) -> float:
+    safe_row: Mapping[str, Any] = feature_row if isinstance(feature_row, Mapping) else {}
+    base = 0.28
+    prio = str(safe_row.get("priority") or "MEDIUM").strip().upper()
+    if prio == "CRITICAL":
+        base += 0.36
+    elif prio == "HIGH":
+        base += 0.24
+    elif prio == "LOW":
+        base -= 0.08
+    try:
+        if int(safe_row.get("sensitive") or 0) == 1:
+            base += 0.14
+    except (TypeError, ValueError):
+        pass
+    try:
+        if int(safe_row.get("sla_days") or 5) <= 2:
+            base += 0.12
+    except (TypeError, ValueError):
+        pass
+    if remaining_hours is not None and math.isfinite(remaining_hours):
+        if remaining_hours <= 6.0:
+            base = max(base, 0.86)
+        elif remaining_hours <= 24.0:
+            base = max(base, 0.66)
+    return round(max(0.05, min(0.98, base)), 4)
 
 
 def calculate_breach_probability(
@@ -382,40 +760,49 @@ def calculate_breach_probability(
     model_path: Path | str | None = None,
 ) -> tuple[float, str, str]:
     """Compute SLA breach probability via trained Scikit-learn model or deterministic fallback."""
+    validated_row, validation_error = validate_prediction_feature_row(feature_row)
+    if validation_error is not None or validated_row is None:
+        record_ai_fallback("sla")
+        logger.warning(
+            "Invalid SLA prediction input (%s); activating deterministic fallback.",
+            validation_error or "invalid_input",
+        )
+        return (
+            _compute_deterministic_fallback_probability(feature_row, remaining_hours=remaining_hours),
+            SLA_FALLBACK_MODEL_VERSION,
+            "deterministic_fallback",
+        )
+
     artifact = _load_sla_artifact(model_path=model_path)
     if artifact is not None:
         try:
             pipeline: Pipeline = artifact["pipeline"]
-            X_input = _to_columnar_matrix([feature_row])
-            prob = float(pipeline.predict_proba(X_input)[0][1])
-            # Blend slight deterministic urgency near deadline (< 12h remaining) while preserving ML score
-            if remaining_hours is not None and remaining_hours <= 6.0:
-                prob = max(prob, 0.85)
-            elif remaining_hours is not None and remaining_hours <= 18.0:
-                prob = max(prob, 0.68)
+            X_input = _to_columnar_matrix([validated_row])
+            probs = pipeline.predict_proba(X_input)
+            if len(probs) < 1 or len(probs[0]) < 2:
+                raise ValueError("Unexpected predict_proba shape.")
+            prob = float(probs[0][1])
+            if not math.isfinite(prob):
+                raise ValueError("Non-finite probability output.")
+            # Blend slight deterministic urgency near deadline (< 18h remaining) while preserving ML score
+            if remaining_hours is not None and math.isfinite(remaining_hours):
+                if remaining_hours <= 6.0:
+                    prob = max(prob, 0.85)
+                elif remaining_hours <= 18.0:
+                    prob = max(prob, 0.68)
             return round(max(0.0, min(1.0, prob)), 4), str(artifact["model_version"]), "trained_ml_model"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "SLA ML inference failed (%s); falling back to deterministic SLA rules.",
+                type(exc).__name__,
+            )
 
-    # Deterministic fallback when model artifact is unavailable or fails to load
-    base = 0.28
-    prio = str(feature_row.get("priority", "MEDIUM")).upper()
-    if prio == "CRITICAL":
-        base += 0.36
-    elif prio == "HIGH":
-        base += 0.24
-    elif prio == "LOW":
-        base -= 0.08
-    if int(feature_row.get("sensitive", 0)) == 1:
-        base += 0.14
-    if int(feature_row.get("sla_days", 5)) <= 2:
-        base += 0.12
-    if remaining_hours is not None:
-        if remaining_hours <= 6.0:
-            base = max(base, 0.86)
-        elif remaining_hours <= 24.0:
-            base = max(base, 0.66)
-    return round(max(0.05, min(0.98, base)), 4), SLA_FALLBACK_MODEL_VERSION, "deterministic_fallback"
+    record_ai_fallback("sla")
+    return (
+        _compute_deterministic_fallback_probability(validated_row, remaining_hours=remaining_hours),
+        SLA_FALLBACK_MODEL_VERSION,
+        "deterministic_fallback",
+    )
 
 
 def classify_sla_risk(
@@ -433,6 +820,70 @@ def classify_sla_risk(
     return "LOW"
 
 
+def _format_logistic_feature_name(raw_name: str, *, identity_hiding: bool) -> str:
+    cleaned = raw_name.split("__", 1)[-1]
+    if identity_hiding and (cleaned.startswith("broad_location_taluka_") or cleaned.startswith("category_id_")):
+        return "protected_case_attribute"
+    if cleaned.startswith("category_id_"):
+        return f"category={cleaned[len('category_id_'):]}"
+    if cleaned.startswith("department_id_"):
+        return f"department={cleaned[len('department_id_'):]}"
+    if cleaned.startswith("priority_"):
+        return f"priority={cleaned[len('priority_'):]}"
+    if cleaned.startswith("broad_location_taluka_"):
+        return f"taluka={cleaned[len('broad_location_taluka_'):]}"
+    return cleaned
+
+
+def _extract_logistic_feature_drivers(
+    feature_row: Mapping[str, Any],
+    *,
+    model_path: Path | str | None = None,
+    top_n: int = 3,
+) -> list[str]:
+    """Compute genuine per-case linear contributions from fitted LogisticRegression coef_."""
+    artifact = _load_sla_artifact(model_path=model_path)
+    if artifact is None:
+        return []
+    validated_row, err = validate_prediction_feature_row(feature_row)
+    if err is not None or validated_row is None:
+        return []
+    try:
+        pipeline = artifact["pipeline"]
+        prep = pipeline.named_steps.get("prep")
+        clf = pipeline.named_steps.get("clf")
+        if prep is None or clf is None or not hasattr(clf, "coef_") or not hasattr(prep, "get_feature_names_out"):
+            return []
+        X_trans = prep.transform(_to_columnar_matrix([validated_row]))
+        row_vec = X_trans.toarray()[0] if hasattr(X_trans, "toarray") else X_trans[0]
+        names = prep.get_feature_names_out()
+        coefs = clf.coef_[0]
+        is_hidden = bool(int(validated_row.get("identity_hiding", 0)) == 1)
+        contributions: list[tuple[float, str]] = []
+        for idx, val in enumerate(row_vec):
+            fval = float(val)
+            if abs(fval) < 1e-9:
+                continue
+            contrib = float(coefs[idx]) * fval
+            if not math.isfinite(contrib) or abs(contrib) < 1e-4:
+                continue
+            label = _format_logistic_feature_name(str(names[idx]), identity_hiding=is_hidden)
+            if label == "protected_case_attribute":
+                continue
+            contributions.append((contrib, label))
+        contributions.sort(key=lambda item: abs(item[0]), reverse=True)
+        top_items = contributions[:top_n]
+        if not top_items:
+            return []
+        formatted = ", ".join(
+            f"{label} ({'+' if val >= 0 else ''}{val:.2f} log-odds)"
+            for val, label in top_items
+        )
+        return [f"ML feature drivers (Logistic Regression): {formatted}"]
+    except Exception:
+        return []
+
+
 def explain_sla_risk(
     feature_row: dict[str, Any],
     *,
@@ -440,18 +891,26 @@ def explain_sla_risk(
     risk_level: str,
     remaining_hours: float | None,
     model_source: str,
+    model_drivers: list[str] | None = None,
 ) -> list[str]:
     """Generate transparent, non-PII risk drivers for citizens, officers, and supervisors."""
+    is_ml = model_source == "trained_ml_model"
     drivers: list[str] = [
-        f"Source: {'Scikit-learn ML model (trained on synthetic history)' if model_source == 'trained_ml_model' else 'Deterministic SLA rule fallback'}",
-        f"Predicted breach likelihood: {round(breach_probability * 100)}% ({risk_level})",
+        f"Source: {'Scikit-learn ML model (Logistic Regression estimate on synthetic history)' if is_ml else 'Deterministic SLA rule fallback'}",
+        (
+            f"Estimated breach probability (ML estimate — not a confirmed breach): {round(breach_probability * 100)}% ({risk_level})"
+            if remaining_hours is None or remaining_hours >= 0
+            else f"Estimated breach probability: {round(breach_probability * 100)}% ({risk_level})"
+        ),
         f"Priority tier: {feature_row.get('priority', 'MEDIUM')} | Configured SLA window: {feature_row.get('sla_days', 5)} day(s)",
     ]
     if remaining_hours is not None:
         if remaining_hours < 0:
-            drivers.append(f"Overdue past SLA deadline by {abs(remaining_hours):.1f} hrs")
+            drivers.append(f"Confirmed SLA status: OVERDUE past SLA deadline by {abs(remaining_hours):.1f} hrs")
         else:
-            drivers.append(f"Remaining SLA window: {remaining_hours:.1f} hrs")
+            drivers.append(f"Confirmed SLA status: Within window — deadline NOT breached ({remaining_hours:.1f} hrs remaining)")
+    if model_drivers:
+        drivers.extend(model_drivers)
     if int(feature_row.get("sensitive", 0)) == 1:
         drivers.append("Protected human-review safeguard active (no autonomous closure)")
     return drivers
@@ -471,7 +930,11 @@ def predict_sla_breach(
     model_path: Path | str | None = None,
 ) -> SlaPredictionResult:
     """Predict SLA breach probability, risk band, and non-PII drivers for a Grievance."""
-    cat = db.get(CategoryMaster, grievance.category_id) if grievance.category_id else None
+    cat = None
+    if grievance.category_id:
+        cat = get_cached_category_map(db).get(grievance.category_id)
+        if cat is None:
+            cat = db.get(CategoryMaster, grievance.category_id)
     sla_days = int(cat.sla_days) if cat is not None else 5
     created_at = (
         grievance.created_at.replace(tzinfo=timezone.utc)
@@ -498,12 +961,18 @@ def predict_sla_breach(
         model_path=model_path,
     )
     risk_level = classify_sla_risk(prob, remaining_hours=remaining_hours)
+    model_drivers = (
+        _extract_logistic_feature_drivers(feature_row, model_path=model_path)
+        if model_source == "trained_ml_model"
+        else []
+    )
     risk_factors = explain_sla_risk(
         feature_row,
         breach_probability=prob,
         risk_level=risk_level,
         remaining_hours=remaining_hours,
         model_source=model_source,
+        model_drivers=model_drivers,
     )
     escalation_triggered = (
         risk_level in {"HIGH", "CRITICAL"}
@@ -539,158 +1008,283 @@ def persist_sla_prediction_and_escalation(
     prediction: SlaPredictionResult,
     commit_audit: bool = False,
 ) -> tuple[SlaPrediction, Escalation | None]:
-    """Idempotently persist SlaPrediction and trigger proactive Escalation without duplicates."""
-    now = datetime.now(timezone.utc)
-    existing_pred = db.scalar(
-        select(SlaPrediction)
-        .where(SlaPrediction.grievance_id == grievance.grievance_id)
-        .order_by(SlaPrediction.created_at.desc())
-    )
-    if existing_pred is None:
-        pred_row = SlaPrediction(
-            id=str(uuid4()),
-            grievance_id=grievance.grievance_id,
-            predicted_risk=prediction.breach_probability,
-            risk_band=prediction.risk_level,
-            predicted_resolution_hours=prediction.predicted_resolution_hours,
-            model_version=prediction.predicted_model,
-            drivers_json=json.dumps(prediction.risk_factors),
-            created_at=now,
-        )
-        db.add(pred_row)
-    else:
-        existing_pred.predicted_risk = prediction.breach_probability
-        existing_pred.risk_band = prediction.risk_level
-        existing_pred.predicted_resolution_hours = prediction.predicted_resolution_hours
-        existing_pred.model_version = prediction.predicted_model
-        existing_pred.drivers_json = json.dumps(prediction.risk_factors)
-        pred_row = existing_pred
+    """Idempotently persist SlaPrediction and trigger proactive Escalation without duplicates.
 
-    escalation_row: Escalation | None = db.scalar(
-        select(Escalation)
-        .where(Escalation.grievance_id == grievance.grievance_id)
-        .order_by(Escalation.created_at.desc())
-    )
+    Acquires Grievance row lock first, then SlaPrediction / Escalation locks (Global Lock Order:
+    Grievance -> Escalation) and uses nested SAVEPOINTs (begin_nested()) to recover cleanly from
+    concurrent uniqueness conflicts on SlaPrediction or Escalation primary keys.
+    """
+    with sqlite_entity_lock_scope(db, [(ENTITY_NS_GRIEVANCE, grievance.grievance_id)]):
+        try:
+            locked_grievance = lock_grievance_for_update(db, grievance.grievance_id)
+            now = datetime.now(timezone.utc)
+            pg_mode = is_postgresql_session(db)
 
-    created_new_escalation = False
-    if prediction.escalation_triggered:
-        reason_summary = (
-            f"Deadline: {prediction.due_at or 'Pending category SLA'} | "
-            + "; ".join(prediction.risk_factors)
-        )
-        if escalation_row is None:
-            created_new_escalation = True
-            escalation_row = Escalation(
-                escalation_id=f"ESC-{grievance.public_reference}",
-                grievance_id=grievance.grievance_id,
-                risk_band=prediction.risk_level,
-                reason_summary=reason_summary,
-                acknowledged=False,
-                created_at=now,
+            pred_stmt = (
+                select(SlaPrediction)
+                .where(SlaPrediction.grievance_id == locked_grievance.grievance_id)
+                .order_by(SlaPrediction.created_at.desc())
+                .execution_options(populate_existing=True)
             )
-            db.add(escalation_row)
+            if pg_mode:
+                pred_stmt = pred_stmt.with_for_update()
+            existing_pred = db.scalar(pred_stmt)
+
+            created_new_pred = False
+            if existing_pred is None:
+                candidate_pred = SlaPrediction(
+                    id=str(uuid4()),
+                    grievance_id=locked_grievance.grievance_id,
+                    predicted_risk=prediction.breach_probability,
+                    risk_band=prediction.risk_level,
+                    predicted_resolution_hours=prediction.predicted_resolution_hours,
+                    model_version=prediction.predicted_model,
+                    drivers_json=json.dumps(prediction.risk_factors),
+                    created_at=now,
+                )
+                try:
+                    ensure_savepoint_outer_transaction(db)
+                    with db.begin_nested():
+                        db.add(candidate_pred)
+                        db.flush()
+                    pred_row = candidate_pred
+                    created_new_pred = True
+                except IntegrityError:
+                    pred_row = db.scalar(pred_stmt)
+                    if pred_row is None:
+                        raise
+                    pred_row.predicted_risk = prediction.breach_probability
+                    pred_row.risk_band = prediction.risk_level
+                    pred_row.predicted_resolution_hours = prediction.predicted_resolution_hours
+                    pred_row.model_version = prediction.predicted_model
+                    pred_row.drivers_json = json.dumps(prediction.risk_factors)
+                    created_new_pred = False
+            else:
+                existing_pred.predicted_risk = prediction.breach_probability
+                existing_pred.risk_band = prediction.risk_level
+                existing_pred.predicted_resolution_hours = prediction.predicted_resolution_hours
+                existing_pred.model_version = prediction.predicted_model
+                existing_pred.drivers_json = json.dumps(prediction.risk_factors)
+                pred_row = existing_pred
+
+            expected_esc_id = f"ESC-{locked_grievance.public_reference}"
+            esc_stmt = (
+                select(Escalation)
+                .where(
+                    or_(
+                        Escalation.escalation_id == expected_esc_id,
+                        Escalation.grievance_id == locked_grievance.grievance_id,
+                    )
+                )
+                .order_by(Escalation.created_at.desc())
+                .execution_options(populate_existing=True)
+            )
+            if pg_mode:
+                esc_stmt = esc_stmt.with_for_update()
+            escalation_row: Escalation | None = db.scalar(esc_stmt)
+
+            created_new_escalation = False
+            if prediction.escalation_triggered:
+                reason_summary = (
+                    f"Deadline: {prediction.due_at or 'Pending category SLA'} | "
+                    + "; ".join(prediction.risk_factors)
+                )
+                if escalation_row is None:
+                    candidate_esc = Escalation(
+                        escalation_id=expected_esc_id,
+                        grievance_id=locked_grievance.grievance_id,
+                        risk_band=prediction.risk_level,
+                        reason_summary=reason_summary,
+                        acknowledged=False,
+                        created_at=now,
+                    )
+                    try:
+                        ensure_savepoint_outer_transaction(db)
+                        with db.begin_nested():
+                            db.add(candidate_esc)
+                            db.flush()
+                        escalation_row = candidate_esc
+                        created_new_escalation = True
+                    except IntegrityError:
+                        escalation_row = db.scalar(esc_stmt)
+                        if escalation_row is None:
+                            raise
+                        escalation_row.risk_band = prediction.risk_level
+                        escalation_row.reason_summary = reason_summary
+                        created_new_escalation = False
+                else:
+                    escalation_row.risk_band = prediction.risk_level
+                    escalation_row.reason_summary = reason_summary
+
+                if created_new_escalation:
+                    write_audit_event(
+                        db,
+                        actor_type="AI_SYSTEM",
+                        actor_id="sla_prediction_agent",
+                        agent_name="sla_prediction_agent",
+                        model_version=prediction.predicted_model,
+                        action="PROACTIVE_SLA_ESCALATION",
+                        entity_type="escalation",
+                        entity_id=escalation_row.escalation_id,
+                        confidence=prediction.breach_probability,
+                        reasoning_summary=(
+                            f"Proactive SLA alert created for {locked_grievance.public_reference} "
+                            f"(risk_band={prediction.risk_level}, p={prediction.breach_probability})."
+                        ),
+                        policy_rule="PROACTIVE_SLA_PRE_DEADLINE_ALERT",
+                        input_ref=locked_grievance.public_reference,
+                        output_ref=prediction.risk_level,
+                        result="SUCCESS",
+                    )
+
+                # Idempotent simulated SLA escalation notifications for Supervisor & Officer
+                if not has_recent_notification(
+                    db,
+                    grievance_id=locked_grievance.grievance_id,
+                    event_type="SLA_ESCALATED",
+                    recipient_role="SUPERVISOR",
+                ):
+                    send_mock_notification(
+                        db,
+                        grievance=locked_grievance,
+                        event_type="SLA_ESCALATED",
+                        recipient_role="SUPERVISOR",
+                        channel="SIMULATED_SUPERVISOR_ALERT",
+                        message=(
+                            f"Proactive {prediction.risk_level} SLA escalation for {locked_grievance.public_reference} "
+                            f"(remaining_hours={prediction.remaining_hours})."
+                        ),
+                        record_audit=True,
+                    )
+                if not has_recent_notification(
+                    db,
+                    grievance_id=locked_grievance.grievance_id,
+                    event_type="SLA_ESCALATED",
+                    recipient_role="OFFICER",
+                ):
+                    send_mock_notification(
+                        db,
+                        grievance=locked_grievance,
+                        event_type="SLA_ESCALATED",
+                        recipient_role="OFFICER",
+                        channel="SIMULATED_PORTAL_SINK",
+                        message=(
+                            f"Prioritize {locked_grievance.public_reference}: {prediction.risk_level} SLA escalation active."
+                        ),
+                    )
+            elif prediction.remaining_hours is not None and prediction.remaining_hours <= settings.sla_warning_hours:
+                if not has_recent_notification(
+                    db,
+                    grievance_id=locked_grievance.grievance_id,
+                    event_type="SLA_WARNING",
+                    recipient_role="SUPERVISOR",
+                ):
+                    send_mock_notification(
+                        db,
+                        grievance=locked_grievance,
+                        event_type="SLA_WARNING",
+                        recipient_role="SUPERVISOR",
+                        channel="SIMULATED_SUPERVISOR_ALERT",
+                        message=(
+                            f"Approaching SLA deadline warning for {locked_grievance.public_reference} "
+                            f"({prediction.remaining_hours:.1f}h remaining)."
+                        ),
+                        record_audit=True,
+                    )
+
+            if created_new_pred or created_new_escalation:
+                write_audit_event(
+                    db,
+                    actor_type="AI_SYSTEM",
+                    actor_id="sla_prediction_agent",
+                    agent_name="sla_prediction_agent",
+                    model_version=prediction.predicted_model,
+                    action="PREDICT_SLA_RISK",
+                    entity_type="grievance",
+                    entity_id=locked_grievance.grievance_id,
+                    confidence=prediction.breach_probability,
+                    reasoning_summary=(
+                        f"SLA breach risk evaluated as {prediction.risk_level} ({prediction.breach_probability:.2f}) "
+                        f"via {prediction.model_source}."
+                    ),
+                    policy_rule="ADVISORY_SLA_NO_AUTO_CLOSURE",
+                    input_ref=locked_grievance.public_reference,
+                    output_ref=prediction.risk_level,
+                    result="SUCCESS",
+                )
+            db.flush()
+            if commit_audit:
+                db.commit()
+            return pred_row, escalation_row
+        except Exception:
+            db.rollback()
+            raise
+
+
+def acknowledge_supervisor_escalation_tx(
+    db: Session,
+    *,
+    escalation_id: str,
+    actor: ActorContext,
+    active_settings: Settings | None = None,
+) -> Escalation:
+    """Acknowledge an active SLA escalation under canonical (Grievance -> Escalation) locks.
+
+    Enforces 404 for missing escalations, department-scope authorization against the linked
+    grievance after locking, single-acknowledgement idempotency (no duplicate audit events),
+    and complete rollback on failure.
+    """
+    resolved_gid = db.scalar(
+        select(Escalation.grievance_id).where(Escalation.escalation_id == escalation_id)
+    )
+    if resolved_gid is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Escalation not found.")
+
+    with sqlite_entity_lock_scope(
+        db,
+        [
+            (ENTITY_NS_GRIEVANCE, resolved_gid),
+            (ENTITY_NS_ESCALATION, escalation_id),
+        ],
+    ):
+        try:
+            # Global canonical lock order: Grievance first, then Escalation
+            linked_g = lock_grievance_for_update(db, resolved_gid)
+            esc = lock_escalation_for_update(db, escalation_id)
+            if esc.grievance_id != linked_g.grievance_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Escalation linkage changed concurrently; retry with refreshed dashboard state.",
+                )
+
+            enforce_officer_department_scope(actor, linked_g, active_settings=active_settings)
+
+            if esc.acknowledged:
+                db.commit()
+                db.refresh(esc)
+                return esc
+
+            esc.acknowledged = True
             write_audit_event(
                 db,
-                actor_type="AI_SYSTEM",
-                actor_id="sla_prediction_agent",
-                agent_name="sla_prediction_agent",
-                model_version=prediction.predicted_model,
-                action="PROACTIVE_SLA_ESCALATION",
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                agent_name=None,
+                model_version=None,
+                action="SUPERVISOR_ACK_ESCALATION",
                 entity_type="escalation",
-                entity_id=escalation_row.escalation_id,
-                confidence=prediction.breach_probability,
-                reasoning_summary=(
-                    f"Proactive SLA alert created for {grievance.public_reference} "
-                    f"(risk_band={prediction.risk_level}, p={prediction.breach_probability})."
-                ),
-                policy_rule="PROACTIVE_SLA_PRE_DEADLINE_ALERT",
-                input_ref=grievance.public_reference,
-                output_ref=prediction.risk_level,
+                entity_id=esc.escalation_id,
+                confidence=None,
+                reasoning_summary=f"Supervisor {actor.actor_id} acknowledged escalation {esc.escalation_id}.",
+                policy_rule="SUPERVISOR_ESCALATION_ACK",
                 result="SUCCESS",
             )
-        else:
-            escalation_row.risk_band = prediction.risk_level
-            escalation_row.reason_summary = reason_summary
-
-        # Idempotent simulated SLA escalation notifications for Supervisor & Officer
-        if not has_recent_notification(
-            db,
-            grievance_id=grievance.grievance_id,
-            event_type="SLA_ESCALATED",
-            recipient_role="SUPERVISOR",
-        ):
-            send_mock_notification(
-                db,
-                grievance=grievance,
-                event_type="SLA_ESCALATED",
-                recipient_role="SUPERVISOR",
-                channel="SIMULATED_SUPERVISOR_ALERT",
-                message=(
-                    f"Proactive {prediction.risk_level} SLA escalation for {grievance.public_reference} "
-                    f"(remaining_hours={prediction.remaining_hours})."
-                ),
-                record_audit=True,
-            )
-        if not has_recent_notification(
-            db,
-            grievance_id=grievance.grievance_id,
-            event_type="SLA_ESCALATED",
-            recipient_role="OFFICER",
-        ):
-            send_mock_notification(
-                db,
-                grievance=grievance,
-                event_type="SLA_ESCALATED",
-                recipient_role="OFFICER",
-                channel="SIMULATED_PORTAL_SINK",
-                message=(
-                    f"Prioritize {grievance.public_reference}: {prediction.risk_level} SLA escalation active."
-                ),
-            )
-    elif prediction.remaining_hours is not None and prediction.remaining_hours <= settings.sla_warning_hours:
-        if not has_recent_notification(
-            db,
-            grievance_id=grievance.grievance_id,
-            event_type="SLA_WARNING",
-            recipient_role="SUPERVISOR",
-        ):
-            send_mock_notification(
-                db,
-                grievance=grievance,
-                event_type="SLA_WARNING",
-                recipient_role="SUPERVISOR",
-                channel="SIMULATED_SUPERVISOR_ALERT",
-                message=(
-                    f"Approaching SLA deadline warning for {grievance.public_reference} "
-                    f"({prediction.remaining_hours:.1f}h remaining)."
-                ),
-                record_audit=True,
-            )
-
-    if existing_pred is None or created_new_escalation:
-        write_audit_event(
-            db,
-            actor_type="AI_SYSTEM",
-            actor_id="sla_prediction_agent",
-            agent_name="sla_prediction_agent",
-            model_version=prediction.predicted_model,
-            action="PREDICT_SLA_RISK",
-            entity_type="grievance",
-            entity_id=grievance.grievance_id,
-            confidence=prediction.breach_probability,
-            reasoning_summary=(
-                f"SLA breach risk evaluated as {prediction.risk_level} ({prediction.breach_probability:.2f}) "
-                f"via {prediction.model_source}."
-            ),
-            policy_rule="ADVISORY_SLA_NO_AUTO_CLOSURE",
-            input_ref=grievance.public_reference,
-            output_ref=prediction.risk_level,
-            result="SUCCESS",
-        )
-    db.flush()
-    if commit_audit:
-        db.commit()
-    return pred_row, escalation_row
+            db.commit()
+            db.refresh(esc)
+            return esc
+        except Exception:
+            db.rollback()
+            raise
 
 
 def _serialize_sla_payload_from_rows(
@@ -825,21 +1419,22 @@ def sla_prediction_node(
     summary_text = ""
     if db is not None and grievance_id:
         try:
-            grievance = db.get(Grievance, str(grievance_id))
-            if grievance is not None:
-                result = predict_sla_breach(db, grievance=grievance, model_path=model_path)
-                persist_sla_prediction_and_escalation(
-                    db,
-                    grievance=grievance,
-                    prediction=result,
-                    commit_audit=False,
-                )
-                db.commit()
-                sla_payload = build_sla_prediction_payload_for_grievance(
-                    db,
-                    grievance=grievance,
-                    model_path=model_path,
-                )
+            with sqlite_entity_lock_scope(db, [(ENTITY_NS_GRIEVANCE, str(grievance_id))]):
+                grievance = db.get(Grievance, str(grievance_id))
+                if grievance is not None:
+                    result = predict_sla_breach(db, grievance=grievance, model_path=model_path)
+                    persist_sla_prediction_and_escalation(
+                        db,
+                        grievance=grievance,
+                        prediction=result,
+                        commit_audit=False,
+                    )
+                    db.commit()
+                    sla_payload = build_sla_prediction_payload_for_grievance(
+                        db,
+                        grievance=grievance,
+                        model_path=model_path,
+                    )
         except Exception as exc:
             sla_ok = False
             db.rollback()
@@ -876,26 +1471,22 @@ def run_periodic_sla_sweep(
     warning_hours: float | None = None,
     escalation_hours: float | None = None,
     now: datetime | None = None,
+    batch_size: int | None = None,
+    lease_fence: SchedulerLeaseFence | None = None,
 ) -> dict[str, Any]:
-    """Scan open grievances for approaching/overdue SLA deadlines and generate idempotent escalations.
+    """Scan open grievances in bounded batches for approaching/overdue SLA deadlines cleanly.
 
     Strict invariants:
     - Never modifies sensitive or human-review protections.
     - Never auto-resolves or auto-closes any grievance.
     - Safe against repeated executions: updates existing records without duplicate alerts.
+    - When ``lease_fence`` is supplied, aborts immediately if scheduler ownership is lost.
     """
     current_time = now or datetime.now(timezone.utc)
     warn_window = float(warning_hours if warning_hours is not None else settings.sla_warning_hours)
     esc_window = float(escalation_hours if escalation_hours is not None else settings.sla_escalation_hours)
     active_model_path = model_path or settings.sla_model_path
-
-    open_grievances = list(
-        db.scalars(
-            select(Grievance)
-            .where(Grievance.status.notin_(["RESOLVED", "CLOSED"]))
-            .order_by(Grievance.due_at.asc(), Grievance.created_at.asc())
-        ).all()
-    )
+    effective_batch_size = max(1, int(batch_size or settings.sla_sweep_batch_size))
 
     scanned_count = 0
     warning_count = 0
@@ -904,68 +1495,118 @@ def run_periodic_sla_sweep(
     overdue_count = 0
     errors_count = 0
 
-    for grievance in open_grievances:
-        scanned_count += 1
-        try:
-            remaining: float | None = None
-            if grievance.due_at is not None:
-                due_utc = (
-                    grievance.due_at.replace(tzinfo=timezone.utc)
-                    if grievance.due_at.tzinfo is None
-                    else grievance.due_at.astimezone(timezone.utc)
+    last_created_at: datetime | None = None
+    last_grievance_id: str | None = None
+
+    while True:
+        if lease_fence is not None and lease_fence.lease_lost_event is not None and lease_fence.lease_lost_event.is_set():
+            raise SchedulerLeaseLostError("SLA sweep aborted: scheduler lease ownership was lost.")
+
+        batch_stmt = (
+            select(Grievance)
+            .where(Grievance.status.notin_(["RESOLVED", "CLOSED"]))
+            .order_by(Grievance.created_at.asc(), Grievance.grievance_id.asc())
+            .limit(effective_batch_size)
+        )
+        if last_created_at is not None and last_grievance_id is not None:
+            batch_stmt = batch_stmt.where(
+                or_(
+                    Grievance.created_at > last_created_at,
+                    (Grievance.created_at == last_created_at) & (Grievance.grievance_id > last_grievance_id),
                 )
-                remaining = round((due_utc - current_time).total_seconds() / 3600.0, 2)
-                if remaining < 0:
-                    overdue_count += 1
+            )
+        batch_grievances = list(db.scalars(batch_stmt).all())
+        if not batch_grievances:
+            break
 
-            existing_esc_id = db.scalar(
-                select(Escalation.escalation_id).where(
-                    Escalation.grievance_id == grievance.grievance_id
+        batch_gids = [g.grievance_id for g in batch_grievances]
+        existing_esc_gids = set(
+            db.scalars(
+                select(Escalation.grievance_id).where(Escalation.grievance_id.in_(batch_gids))
+            ).all()
+        )
+        existing_pred_gids = set(
+            db.scalars(
+                select(SlaPrediction.grievance_id).where(SlaPrediction.grievance_id.in_(batch_gids))
+            ).all()
+        )
+
+        for grievance in batch_grievances:
+            last_created_at = grievance.created_at
+            last_grievance_id = grievance.grievance_id
+            scanned_count += 1
+            try:
+                remaining: float | None = None
+                if grievance.due_at is not None:
+                    due_utc = (
+                        grievance.due_at.replace(tzinfo=timezone.utc)
+                        if grievance.due_at.tzinfo is None
+                        else grievance.due_at.astimezone(timezone.utc)
+                    )
+                    remaining = round((due_utc - current_time).total_seconds() / 3600.0, 2)
+                    if remaining < 0:
+                        overdue_count += 1
+
+                has_existing_esc = grievance.grievance_id in existing_esc_gids
+                has_existing_pred = grievance.grievance_id in existing_pred_gids
+
+                should_evaluate = (
+                    (remaining is not None and remaining <= warn_window)
+                    or grievance.urgency == "high"
+                    or has_existing_esc
+                    or not has_existing_pred
                 )
-            )
+                if not should_evaluate:
+                    continue
 
-            should_evaluate = (
-                (remaining is not None and remaining <= warn_window)
-                or grievance.urgency == "high"
-                or existing_esc_id is not None
-            )
-            if not should_evaluate:
-                continue
+                with sqlite_entity_lock_scope(db, [(ENTITY_NS_GRIEVANCE, grievance.grievance_id)]):
+                    existing_esc_locked = db.scalar(
+                        select(Escalation.escalation_id).where(
+                            Escalation.grievance_id == grievance.grievance_id
+                        )
+                    )
+                    result = predict_sla_breach(db, grievance=grievance, model_path=active_model_path)
+                    if remaining is not None:
+                        result.remaining_hours = remaining
+                        if remaining <= esc_window and result.risk_level in {"LOW", "MEDIUM"}:
+                            result.risk_level = "CRITICAL" if remaining <= 6.0 else "HIGH"
+                            result.escalation_triggered = True
+                            result.risk_factors = list(result.risk_factors) + [
+                                f"Approaching SLA deadline window ({remaining:.1f}h remaining <= {esc_window:.1f}h)"
+                            ]
 
-            result = predict_sla_breach(db, grievance=grievance, model_path=active_model_path)
-            if remaining is not None:
-                result.remaining_hours = remaining
-                if remaining <= esc_window and result.risk_level in {"LOW", "MEDIUM"}:
-                    result.risk_level = "CRITICAL" if remaining <= 6.0 else "HIGH"
-                    result.escalation_triggered = True
-                    result.risk_factors = list(result.risk_factors) + [
-                        f"Approaching SLA deadline window ({remaining:.1f}h remaining <= {esc_window:.1f}h)"
-                    ]
+                    _pred_row, esc_row = persist_sla_prediction_and_escalation(
+                        db,
+                        grievance=grievance,
+                        prediction=result,
+                        commit_audit=False,
+                    )
+                    if lease_fence is not None:
+                        assert_scheduler_lease_valid(db, fence=lease_fence)
 
-            _pred_row, esc_row = persist_sla_prediction_and_escalation(
-                db,
-                grievance=grievance,
-                prediction=result,
-                commit_audit=False,
-            )
-            if esc_row is not None and result.escalation_triggered:
-                escalated_count += 1
-                if existing_esc_id is None:
-                    new_escalations_created += 1
-            elif remaining is not None and remaining <= warn_window:
-                warning_count += 1
+                    if esc_row is not None and result.escalation_triggered:
+                        escalated_count += 1
+                        if existing_esc_locked is None:
+                            new_escalations_created += 1
+                    elif remaining is not None and remaining <= warn_window:
+                        warning_count += 1
 
-            db.commit()
-        except Exception as exc:
-            errors_count += 1
-            db.rollback()
-            logger.warning(
-                "SLA sweep skipped grievance safely (%s); scheduler continues.",
-                type(exc).__name__,
-            )
+                    db.commit()
+            except SchedulerLeaseLostError:
+                db.rollback()
+                raise
+            except Exception as exc:
+                errors_count += 1
+                db.rollback()
+                logger.warning(
+                    "SLA sweep skipped grievance safely (%s); scheduler continues.",
+                    type(exc).__name__,
+                )
 
     if new_escalations_created > 0:
         try:
+            if lease_fence is not None:
+                assert_scheduler_lease_valid(db, fence=lease_fence)
             write_audit_event(
                 db,
                 actor_type="AI_SYSTEM",
@@ -983,6 +1624,9 @@ def run_periodic_sla_sweep(
                 result="SUCCESS",
             )
             db.commit()
+        except SchedulerLeaseLostError:
+            db.rollback()
+            raise
         except Exception:
             db.rollback()
 
@@ -998,7 +1642,7 @@ def run_periodic_sla_sweep(
 
 
 class SlaSweepScheduler:
-    """Lifecycle-managed asyncio scheduler running periodic SLA sweeps cleanly."""
+    """Lifecycle-managed asyncio scheduler coordinated across workers via DB lease & fencing token."""
 
     def __init__(
         self,
@@ -1006,6 +1650,7 @@ class SlaSweepScheduler:
         session_factory: Callable[[], Session],
         app_settings: Settings = settings,
         initial_delay_seconds: float | None = None,
+        owner_id: str | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = app_settings
@@ -1013,33 +1658,303 @@ class SlaSweepScheduler:
         self._initial_delay = (
             self._interval if initial_delay_seconds is None else max(0.0, float(initial_delay_seconds))
         )
+        self.owner_id = owner_id or generate_scheduler_owner_id()
+        self._lease_name = app_settings.sla_scheduler_lease_name
+        self._lease_ttl = float(app_settings.sla_scheduler_lease_ttl_seconds)
+        self._lease_renew_interval = float(app_settings.sla_scheduler_lease_renew_interval_seconds)
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
+        self._state_lock = threading.Lock()
+        self._active_token: int | None = None
+        self.is_leader: bool = False
+        self.current_fencing_token: int | None = None
+        self.lease_expires_at: datetime | None = None
         self.run_count: int = 0
         self.error_count: int = 0
+        self.consecutive_error_count: int = 0
+        self.fencing_loss_count: int = 0
+        self.active_fencing_loss: bool = False
+        self.schema_pending: bool = False
+        self._logged_schema_pending: bool = False
+        self.skipped_not_leader_count: int = 0
+        self.last_successful_sweep_at: datetime | None = None
+        self.last_failed_sweep_at: datetime | None = None
+        self.last_duration_ms: int | None = None
+        self.last_processed_count: int | None = None
+        self.last_error_summary: str | None = None
         self.last_summary: dict[str, Any] | None = None
 
-    def run_once_sync(self) -> dict[str, Any]:
-        """Execute a single isolated DB sweep safely, counting transient errors without raising."""
+    def _release_active_lease_sync(self) -> None:
+        with self._state_lock:
+            token = self._active_token
+            self._active_token = None
+            self.is_leader = False
+            self.lease_expires_at = None
+        if token is None:
+            return
         db: Session | None = None
         try:
             db = self._session_factory()
-            summary = run_periodic_sla_sweep(
+            release_scheduler_lease(
                 db,
-                model_path=self._settings.sla_model_path,
-                warning_hours=self._settings.sla_warning_hours,
-                escalation_hours=self._settings.sla_escalation_hours,
+                lease_name=self._lease_name,
+                owner_id=self.owner_id,
+                fencing_token=token,
             )
-            self.run_count += 1
-            self.last_summary = summary
-            return summary
         except Exception as exc:
-            self.error_count += 1
             if db is not None:
                 try:
                     db.rollback()
                 except Exception:
                     pass
+            logger.warning("Scheduler lease release skipped safely (%s).", type(exc).__name__)
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    def run_once_sync(self) -> dict[str, Any]:
+        """Attempt leader lease acquisition and execute a single bounded, fenced SLA sweep."""
+        started = time.perf_counter()
+        grant_token: int | None = None
+        grant_expires_at: datetime | None = None
+        expected_tok: int | None = None
+
+        lease_db: Session | None = None
+        try:
+            lease_db = self._session_factory()
+            with self._state_lock:
+                expected_tok = self._active_token
+            grant = acquire_or_refresh_scheduler_lease(
+                lease_db,
+                lease_name=self._lease_name,
+                owner_id=self.owner_id,
+                lease_ttl_seconds=self._lease_ttl,
+                expected_fencing_token=expected_tok,
+            )
+        except Exception as exc:
+            if lease_db is not None:
+                try:
+                    lease_db.rollback()
+                except Exception:
+                    pass
+            exc_msg = str(exc).lower()
+            is_missing_lease_table = isinstance(exc, (ProgrammingError, OperationalError)) and (
+                "scheduler_leases" in exc_msg
+                and any(tok in exc_msg for tok in ("does not exist", "undefinedtable", "no such table"))
+            )
+            if is_missing_lease_table:
+                with self._state_lock:
+                    self.is_leader = False
+                    self._active_token = None
+                    self.schema_pending = True
+                    self.consecutive_error_count = 0
+                    self.active_fencing_loss = False
+                    self.last_error_summary = None
+                    should_log = not self._logged_schema_pending
+                    self._logged_schema_pending = True
+                if should_log:
+                    logger.info(
+                        "SLA periodic sweep paused safely awaiting Alembic migration 0009 (scheduler_leases absent)."
+                    )
+                return {
+                    "scanned_count": 0,
+                    "warning_count": 0,
+                    "escalated_count": 0,
+                    "new_escalations_created": 0,
+                    "overdue_count": 0,
+                    "errors_count": 0,
+                    "skipped_not_leader": False,
+                    "schema_pending": True,
+                    "completed_at": datetime.now(timezone.utc),
+                }
+
+            with self._state_lock:
+                self.error_count += 1
+                self.consecutive_error_count += 1
+                if expected_tok is not None:
+                    self.fencing_loss_count += 1
+                    self.active_fencing_loss = True
+                self.is_leader = False
+                self._active_token = None
+                self.last_failed_sweep_at = datetime.now(timezone.utc)
+                self.last_error_summary = type(exc).__name__
+            logger.warning("Scheduler lease acquisition failed (%s); will retry.", type(exc).__name__)
+            return {
+                "scanned_count": 0,
+                "warning_count": 0,
+                "escalated_count": 0,
+                "new_escalations_created": 0,
+                "overdue_count": 0,
+                "errors_count": 1,
+                "skipped_not_leader": False,
+                "completed_at": datetime.now(timezone.utc),
+            }
+        finally:
+            if lease_db is not None:
+                try:
+                    lease_db.close()
+                except Exception:
+                    pass
+
+        if not grant.acquired:
+            with self._state_lock:
+                self.is_leader = False
+                self._active_token = None
+                self.schema_pending = False
+                self.consecutive_error_count = 0
+                self.active_fencing_loss = False
+                self.last_error_summary = None
+                self.current_fencing_token = grant.fencing_token
+                self.lease_expires_at = grant.lease_expires_at
+                self.skipped_not_leader_count += 1
+            return {
+                "scanned_count": 0,
+                "warning_count": 0,
+                "escalated_count": 0,
+                "new_escalations_created": 0,
+                "overdue_count": 0,
+                "errors_count": 0,
+                "skipped_not_leader": True,
+                "completed_at": datetime.now(timezone.utc),
+            }
+
+        grant_token = grant.fencing_token
+        grant_expires_at = grant.lease_expires_at
+        with self._state_lock:
+            self.is_leader = True
+            self._active_token = grant_token
+            self.current_fencing_token = grant_token
+            self.lease_expires_at = grant_expires_at
+
+        sweep_db: Session | None = None
+        try:
+            with SchedulerLeaseHeartbeat(
+                self._session_factory,
+                lease_name=self._lease_name,
+                owner_id=self.owner_id,
+                fencing_token=grant_token,
+                lease_ttl_seconds=self._lease_ttl,
+                renew_interval_seconds=self._lease_renew_interval,
+                initial_expires_at=grant_expires_at,
+            ) as heartbeat:
+                fence = SchedulerLeaseFence(
+                    lease_name=self._lease_name,
+                    owner_id=self.owner_id,
+                    fencing_token=grant_token,
+                    lease_lost_event=heartbeat.lease_lost_event,
+                )
+                sweep_db = self._session_factory()
+                summary = run_periodic_sla_sweep(
+                    sweep_db,
+                    model_path=self._settings.sla_model_path,
+                    warning_hours=self._settings.sla_warning_hours,
+                    escalation_hours=self._settings.sla_escalation_hours,
+                    batch_size=self._settings.sla_sweep_batch_size,
+                    lease_fence=fence,
+                )
+                if heartbeat.lease_lost_event.is_set():
+                    raise SchedulerLeaseLostError("Scheduler lease was superseded during SLA sweep.")
+
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            fin_db: Session | None = None
+            try:
+                fin_db = self._session_factory()
+                finalized = finalize_scheduler_lease_execution(
+                    fin_db,
+                    lease_name=self._lease_name,
+                    owner_id=self.owner_id,
+                    fencing_token=grant_token,
+                    success=True,
+                    processed_count=int(summary.get("scanned_count", 0)),
+                    duration_ms=duration_ms,
+                )
+            finally:
+                if fin_db is not None:
+                    try:
+                        fin_db.close()
+                    except Exception:
+                        pass
+
+            if not finalized:
+                raise SchedulerLeaseLostError("Scheduler lease ownership lost before outcome commit.")
+
+            with self._state_lock:
+                self.run_count += 1
+                self.consecutive_error_count = 0
+                self.active_fencing_loss = False
+                self.schema_pending = False
+                self.last_successful_sweep_at = datetime.now(timezone.utc)
+                self.last_duration_ms = duration_ms
+                self.last_processed_count = int(summary.get("scanned_count", 0))
+                self.last_error_summary = None
+                self.last_summary = summary
+            return summary
+
+        except SchedulerLeaseLostError as exc:
+            if sweep_db is not None:
+                try:
+                    sweep_db.rollback()
+                except Exception:
+                    pass
+            with self._state_lock:
+                self.error_count += 1
+                self.consecutive_error_count += 1
+                self.fencing_loss_count += 1
+                self.active_fencing_loss = True
+                self.is_leader = False
+                if self._active_token == grant_token:
+                    self._active_token = None
+                self.last_failed_sweep_at = datetime.now(timezone.utc)
+                self.last_error_summary = type(exc).__name__
+            logger.warning("SLA sweep aborted cleanly after losing distributed lease (%s).", type(exc).__name__)
+            return {
+                "scanned_count": 0,
+                "warning_count": 0,
+                "escalated_count": 0,
+                "new_escalations_created": 0,
+                "overdue_count": 0,
+                "errors_count": 1,
+                "lease_lost": True,
+                "completed_at": datetime.now(timezone.utc),
+            }
+        except Exception as exc:
+            if sweep_db is not None:
+                try:
+                    sweep_db.rollback()
+                except Exception:
+                    pass
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            fin_db = None
+            try:
+                fin_db = self._session_factory()
+                finalize_scheduler_lease_execution(
+                    fin_db,
+                    lease_name=self._lease_name,
+                    owner_id=self.owner_id,
+                    fencing_token=grant_token,
+                    success=False,
+                    processed_count=0,
+                    duration_ms=duration_ms,
+                    error_summary=type(exc).__name__,
+                )
+            except Exception:
+                pass
+            finally:
+                if fin_db is not None:
+                    try:
+                        fin_db.close()
+                    except Exception:
+                        pass
+
+            with self._state_lock:
+                self.error_count += 1
+                self.consecutive_error_count += 1
+                self.last_failed_sweep_at = datetime.now(timezone.utc)
+                self.last_duration_ms = duration_ms
+                self.last_error_summary = type(exc).__name__
             logger.warning("Periodic SLA sweep execution failed (%s); will retry next interval.", type(exc).__name__)
             return {
                 "scanned_count": 0,
@@ -1051,11 +1966,36 @@ class SlaSweepScheduler:
                 "completed_at": datetime.now(timezone.utc),
             }
         finally:
-            if db is not None:
+            if sweep_db is not None:
                 try:
-                    db.close()
+                    sweep_db.close()
                 except Exception:
                     pass
+
+    def get_status(self) -> dict[str, Any]:
+        with self._state_lock:
+            return {
+                "enabled": self._settings.sla_sweep_enabled,
+                "is_leader": self.is_leader,
+                "fencing_token": self.current_fencing_token,
+                "lease_expires_at": self.lease_expires_at.isoformat() if self.lease_expires_at else None,
+                "runs": self.run_count,
+                "errors": self.consecutive_error_count,
+                "total_errors": self.error_count,
+                "fencing_losses": self.fencing_loss_count,
+                "active_fencing_loss": self.active_fencing_loss,
+                "schema_pending": self.schema_pending,
+                "skipped_not_leader": self.skipped_not_leader_count,
+                "last_successful_sweep_at": (
+                    self.last_successful_sweep_at.isoformat() if self.last_successful_sweep_at else None
+                ),
+                "last_failed_sweep_at": (
+                    self.last_failed_sweep_at.isoformat() if self.last_failed_sweep_at else None
+                ),
+                "last_execution_duration_ms": self.last_duration_ms,
+                "last_processed_count": self.last_processed_count,
+                "last_error_summary": self.last_error_summary,
+            }
 
     async def _loop(self) -> None:
         assert self._stop_event is not None
@@ -1092,3 +2032,4 @@ class SlaSweepScheduler:
             finally:
                 self._task = None
                 self._stop_event = None
+        await asyncio.to_thread(self._release_active_lease_sync)

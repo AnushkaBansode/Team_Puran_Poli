@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -88,6 +88,9 @@ class Incident(Base):
     """Root incident clusters linking duplicate/related grievances without merging tickets."""
 
     __tablename__ = "incidents"
+    __table_args__ = (
+        Index("ix_incidents_last_seen_at", "last_seen_at"),
+    )
 
     incident_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     incident_title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -106,6 +109,7 @@ class Grievance(Base):
         Index("ix_grievances_created_at", "created_at"),
         Index("ix_grievances_status_created_at", "status", "created_at"),
         Index("ix_grievances_dept_created_at", "department_id", "created_at"),
+        Index("ix_grievances_dept_status_created_at", "department_id", "status", "created_at"),
         Index("ix_grievances_status_due_at", "status", "due_at"),
         Index("ix_grievances_dup_scan", "sensitive", "identity_hiding", "created_at"),
     )
@@ -141,6 +145,7 @@ class Grievance(Base):
     root_incident_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("incidents.incident_id"), nullable=True, index=True
     )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 class StatusHistory(Base):
@@ -221,6 +226,7 @@ class Escalation(Base):
     __tablename__ = "escalations"
     __table_args__ = (
         Index("ix_escalations_grievance_created_at", "grievance_id", "created_at"),
+        Index("ix_escalations_ack_created_at", "acknowledged", "created_at"),
     )
 
     escalation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -237,6 +243,7 @@ class HumanReview(Base):
     __tablename__ = "human_reviews"
     __table_args__ = (
         Index("ix_human_reviews_created_at", "created_at"),
+        Index("ix_human_reviews_decision_created_at", "decision", "created_at"),
     )
 
     review_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -247,6 +254,7 @@ class HumanReview(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 class Notification(Base):
@@ -273,6 +281,7 @@ class AuditEvent(Base):
     __table_args__ = (
         Index("ix_audit_events_entity_timestamp", "entity_id", "timestamp"),
         Index("ix_audit_events_action_entity", "action", "entity_id"),
+        Index("ix_audit_events_actor_type_timestamp", "actor_type", "timestamp"),
     )
 
     event_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -298,6 +307,7 @@ class IntakeSession(Base):
     __tablename__ = "intake_sessions"
     __table_args__ = (
         Index("ix_intake_sessions_expires_at", "expires_at"),
+        Index("ix_intake_sessions_lease_expires_at", "lease_expires_at"),
     )
 
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -310,9 +320,121 @@ class IntakeSession(Base):
     sensitive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     identity_hiding: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     external_tracing_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prior_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     grievance_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("grievances.grievance_id"), unique=True, nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CitizenAccount(Base):
+    """Registered citizen credentials isolated from anonymous citizen sessions and staff accounts."""
+
+    __tablename__ = "citizen_accounts"
+
+    account_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    actor_id: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    citizen_session_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False, index=True)
+    mobile_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    verification_status: Mapped[str] = mapped_column(String(32), nullable=False, default="VERIFIED")
+    consent_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class CitizenPasswordResetToken(Base):
+    """Single-use SHA-256 hashed password reset tokens linked to CitizenAccount."""
+
+    __tablename__ = "citizen_password_reset_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    citizen_account_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("citizen_accounts.account_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SchedulerLease(Base):
+    """Database-backed distributed coordination lease with fencing token for periodic jobs."""
+
+    __tablename__ = "scheduler_leases"
+    __table_args__ = (
+        Index("ix_scheduler_leases_expires_at", "lease_expires_at"),
+        Index("ix_scheduler_leases_owner_token", "owner_id", "fencing_token"),
+    )
+
+    lease_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    fencing_token: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    lease_acquired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    execution_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="IDLE",
+        server_default="IDLE",
+    )
+    last_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_processed_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class RateLimitCounter(Base):
+    """Privacy-safe shared atomic rate-limit counter buckets across workers."""
+
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (
+        Index("ix_rate_limit_counters_expires_at", "expires_at"),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start_epoch: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        primary_key=True,
+    )
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class CacheVersion(Base):
+    """Lightweight cross-worker cache invalidation epoch registry."""
+
+    __tablename__ = "cache_versions"
+
+    namespace: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
