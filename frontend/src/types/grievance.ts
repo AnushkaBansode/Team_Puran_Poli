@@ -78,6 +78,14 @@ export interface HistoricalGrievanceRecord {
   data_origin: string;
 }
 
+export interface VoiceTranscriptionResponse {
+  transcript: string;
+  detected_language: SupportedLanguage;
+  language_bcp47: 'mr-IN' | 'hi-IN' | 'en-IN';
+  confidence: number;
+  provider: string;
+}
+
 export interface IntakeDraftFields {
   category_id: string | null;
   category_label: string;

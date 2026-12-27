@@ -40,6 +40,7 @@ from app.schemas.intake_models import (
     IntakeDraftResponse,
     IntakePolicySummaryOut,
     IntakeTextRequest,
+    VoiceTranscriptionResponse,
     WorkflowStepTraceOut,
 )
 from app.services.audit_service import write_audit_event
@@ -60,7 +61,9 @@ from app.services.langsmith_service import LangSmithTraceManager
 from app.services.llm_client import (
     GeminiInvocationError,
     GeminiMalformedResponseError,
+    GeminiRateLimitError,
     GeminiStructuredClient,
+    GeminiTimeoutError,
     GeminiUnavailableError,
 )
 from app.services.notification_service import (
@@ -76,18 +79,52 @@ from app.workflows.intake_graph import build_intake_graph
 ALLOWED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
     {
         "audio/webm",
+        "video/webm",
         "audio/wav",
         "audio/x-wav",
         "audio/wave",
         "audio/mpeg",
         "audio/mp3",
+        "audio/x-mpeg",
         "audio/ogg",
         "audio/mp4",
         "audio/m4a",
+        "audio/x-m4a",
+        "audio/mp4a-latm",
         "audio/aac",
         "audio/flac",
     }
 )
+
+_CANONICAL_AUDIO_MIME_MAP: dict[str, str] = {
+    "video/webm": "audio/webm",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mpeg": "audio/mpeg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/mp4a-latm": "audio/mp4",
+}
+
+_AUDIO_EXTENSION_MIME_MAP: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".mpeg": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+}
+
+_LANG_TO_BCP47: dict[SupportedLanguage, str] = {
+    "mr": "mr-IN",
+    "hi": "hi-IN",
+    "en": "en-IN",
+}
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 _INTAKE_GRAPH_CACHE_LOCK = threading.Lock()
@@ -614,6 +651,106 @@ def start_text_intake(
     )
 
 
+async def _validate_and_read_audio_upload(
+    audio_file: UploadFile,
+    *,
+    app_settings: Settings,
+    allow_empty_with_override: bool = False,
+) -> tuple[bytes, str]:
+    raw_mime = audio_file.content_type or ""
+    base_mime = raw_mime.split(";")[0].strip().lower()
+    if (not base_mime or base_mime == "application/octet-stream") and audio_file.filename:
+        lower_name = audio_file.filename.strip().lower()
+        for ext, mapped_mime in _AUDIO_EXTENSION_MIME_MAP.items():
+            if lower_name.endswith(ext):
+                base_mime = mapped_mime
+                break
+
+    if base_mime not in ALLOWED_AUDIO_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported audio media type: {base_mime or 'unknown'}.",
+        )
+
+    canonical_mime = _CANONICAL_AUDIO_MIME_MAP.get(base_mime, base_mime)
+    max_bytes = int(app_settings.voice_max_audio_bytes)
+    raw_bytes = await audio_file.read(max_bytes + 1)
+    if len(raw_bytes) > max_bytes:
+        del raw_bytes
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Audio upload exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+        )
+    if len(raw_bytes) == 0 and not allow_empty_with_override:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded audio file is empty and no transcript override was provided.",
+        )
+    return raw_bytes, canonical_mime
+
+
+def _transcribe_audio_bytes_sync(
+    *,
+    raw_bytes: bytes,
+    base_mime: str,
+    language_hint: SupportedLanguage,
+    sensitive_hint: bool,
+    allow_external_transcription: bool,
+    llm_client: GeminiStructuredClient | None,
+    app_settings: Settings,
+) -> tuple[str, SupportedLanguage, float]:
+    """Run blocking speech-to-text transcription and classify failures cleanly."""
+    if sensitive_hint or not allow_external_transcription:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "External speech transcription is disabled for sensitive or restricted audio. "
+                "Please provide or edit the transcript text manually."
+            ),
+        )
+    active_client = llm_client or GeminiStructuredClient(app_settings=app_settings)
+    try:
+        stt_result = active_client.transcribe_audio(
+            audio_bytes=raw_bytes,
+            mime_type=base_mime,
+            language_hint=language_hint,
+            allow_external=True,
+        )
+        transcript = stt_result.transcript.strip()
+        if not transcript:
+            raise GeminiMalformedResponseError("Transcription text was empty.")
+        effective_lang: SupportedLanguage = (
+            stt_result.detected_language  # type: ignore[assignment]
+            if stt_result.detected_language in ("en", "mr", "hi")
+            else language_hint
+        )
+        return transcript, effective_lang, float(stt_result.confidence)
+    except GeminiRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Speech transcription rate limit reached. Please wait a moment and try again, "
+                "or enter your complaint transcript manually."
+            ),
+        ) from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=(
+                "Speech transcription timed out. Please try again with a shorter audio clip "
+                "or enter your complaint transcript manually."
+            ),
+        ) from exc
+    except (GeminiUnavailableError, GeminiInvocationError, GeminiMalformedResponseError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Automated speech transcription is unavailable right now. "
+                "Please enter or edit your complaint transcript manually."
+            ),
+        ) from exc
+
+
 def _execute_voice_intake_sync(
     *,
     raw_bytes: bytes,
@@ -634,33 +771,15 @@ def _execute_voice_intake_sync(
     effective_lang: SupportedLanguage = language_hint
     try:
         if not resolved_transcript:
-            if sensitive_hint or not allow_external_transcription:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=(
-                        "External speech transcription is disabled for sensitive or restricted audio. "
-                        "Please provide or edit the transcript text manually."
-                    ),
-                )
-            active_client = llm_client or GeminiStructuredClient(app_settings=app_settings)
-            try:
-                stt_result = active_client.transcribe_audio(
-                    audio_bytes=raw_bytes,
-                    mime_type=base_mime,
-                    language_hint=language_hint,
-                    allow_external=True,
-                )
-                resolved_transcript = stt_result.transcript.strip()
-                if stt_result.detected_language in ("en", "mr", "hi"):
-                    effective_lang = stt_result.detected_language  # type: ignore[assignment]
-            except (GeminiUnavailableError, GeminiInvocationError, GeminiMalformedResponseError, ValueError) as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=(
-                        "Automated speech transcription is unavailable right now. "
-                        "Please enter or edit your complaint transcript manually."
-                    ),
-                ) from exc
+            resolved_transcript, effective_lang, _conf = _transcribe_audio_bytes_sync(
+                raw_bytes=raw_bytes,
+                base_mime=base_mime,
+                language_hint=language_hint,
+                sensitive_hint=sensitive_hint,
+                allow_external_transcription=allow_external_transcription,
+                llm_client=llm_client,
+                app_settings=app_settings,
+            )
     finally:
         raw_bytes = b""
 
@@ -676,6 +795,45 @@ def _execute_voice_intake_sync(
         app_settings=app_settings,
         trace_manager=trace_manager,
     )
+
+
+@router.post("/voice/transcribe", response_model=VoiceTranscriptionResponse)
+async def transcribe_voice_audio(
+    audio_file: UploadFile = File(...),
+    language_hint: SupportedLanguage = Form(default="en"),
+    sensitive_hint: bool = Form(default=False),
+    allow_external_transcription: bool = Form(default=True),
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
+    app_settings: Settings = Depends(get_intake_settings),
+) -> VoiceTranscriptionResponse:
+    """Validate uploaded/recorded audio and return an editable multilingual transcript before analysis."""
+    del actor  # Enforced via require_roles("CITIZEN") dependency
+    raw_bytes, base_mime = await _validate_and_read_audio_upload(
+        audio_file,
+        app_settings=app_settings,
+        allow_empty_with_override=False,
+    )
+    try:
+        transcript, detected_lang, confidence = await run_in_threadpool(
+            _transcribe_audio_bytes_sync,
+            raw_bytes=raw_bytes,
+            base_mime=base_mime,
+            language_hint=language_hint,
+            sensitive_hint=sensitive_hint,
+            allow_external_transcription=allow_external_transcription,
+            llm_client=llm_client,
+            app_settings=app_settings,
+        )
+        return VoiceTranscriptionResponse(
+            transcript=transcript,
+            detected_language=detected_lang,
+            language_bcp47=_LANG_TO_BCP47[detected_lang],  # type: ignore[arg-type]
+            confidence=confidence,
+            provider="gemini",
+        )
+    finally:
+        del raw_bytes
 
 
 @router.post("/voice", response_model=IntakeDraftResponse)
@@ -698,26 +856,11 @@ async def start_voice_intake(
     base_mime = ""
 
     if audio_file is not None:
-        raw_mime = audio_file.content_type or ""
-        base_mime = raw_mime.split(";")[0].strip().lower()
-        if base_mime not in ALLOWED_AUDIO_MIME_TYPES:
-            raise HTTPException(
-                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                detail=f"Unsupported audio media type: {base_mime or 'unknown'}.",
-            )
-        max_bytes = int(app_settings.voice_max_audio_bytes)
-        raw_bytes = await audio_file.read(max_bytes + 1)
-        if len(raw_bytes) > max_bytes:
-            del raw_bytes
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"Audio upload exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
-            )
-        if len(raw_bytes) == 0 and not cleaned_override:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded audio file is empty and no transcript override was provided.",
-            )
+        raw_bytes, base_mime = await _validate_and_read_audio_upload(
+            audio_file,
+            app_settings=app_settings,
+            allow_empty_with_override=bool(cleaned_override),
+        )
     elif not cleaned_override:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

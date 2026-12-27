@@ -40,6 +40,7 @@ import type {
   SupportedLanguage,
   SystemReadinessResponse,
   UrgencyLevel,
+  VoiceTranscriptionResponse,
   WorkflowStepTrace,
 } from '../types/grievance';
 
@@ -485,6 +486,49 @@ export const grievanceService = {
     }
   },
 
+  async transcribeVoiceAudio(
+    audioBlobOrFile: Blob,
+    languageHint: SupportedLanguage
+  ): Promise<VoiceTranscriptionResponse> {
+    if (audioBlobOrFile.size <= 0) {
+      throw new ApiError(400, 'Audio recording is empty. Please record or upload valid audio.');
+    }
+
+    const formData = new FormData();
+    formData.append('language_hint', languageHint);
+    const filename =
+      audioBlobOrFile instanceof File && audioBlobOrFile.name
+        ? audioBlobOrFile.name
+        : audioBlobOrFile.type.includes('ogg')
+          ? 'recorded-voice.ogg'
+          : audioBlobOrFile.type.includes('mp4')
+            ? 'recorded-voice.mp4'
+            : 'recorded-voice.webm';
+    formData.append('audio_file', audioBlobOrFile, filename);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 40_000);
+    try {
+      return await apiRequest<VoiceTranscriptionResponse>('/api/intake/voice/transcribe', {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        body: formData,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new ApiError(
+          504,
+          'Speech transcription timed out. Please try a shorter recording or enter your complaint transcript manually.'
+        );
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  },
+
   async parseVoiceIntake(
     audioBlobOrFile: Blob | null,
     transcriptOverride: string,
@@ -510,9 +554,15 @@ export const grievanceService = {
       if (cleanedTranscript) {
         formData.append('transcript_override', cleanedTranscript);
       }
-      if (audioBlobOrFile) {
+      if (audioBlobOrFile && !cleanedTranscript) {
         const filename =
-          audioBlobOrFile instanceof File ? audioBlobOrFile.name : 'recorded-voice.webm';
+          audioBlobOrFile instanceof File && audioBlobOrFile.name
+            ? audioBlobOrFile.name
+            : audioBlobOrFile.type.includes('ogg')
+              ? 'recorded-voice.ogg'
+              : audioBlobOrFile.type.includes('mp4')
+                ? 'recorded-voice.mp4'
+                : 'recorded-voice.webm';
         formData.append('audio_file', audioBlobOrFile, filename);
       }
 
@@ -528,7 +578,8 @@ export const grievanceService = {
         transcript: response.transcript ?? (cleanedTranscript || response.original_text),
       };
     } catch (error) {
-      if (shouldFallbackToPreview(error)) {
+      // Never silently substitute simulated speech transcription for real captured audio.
+      if (!audioBlobOrFile && shouldFallbackToPreview(error)) {
         const fallbackText =
           cleanedTranscript ||
           (languageHint === 'mr'

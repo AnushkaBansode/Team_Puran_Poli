@@ -8,7 +8,7 @@ from typing import Any, Callable, TypeVar
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.core.config import Settings, settings
 
@@ -17,14 +17,37 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
-class GeminiTranscriptionSchema(BaseModel):
-    """Strict structured response for audio speech-to-text transcription."""
+def _normalize_transcribed_language(raw: Any) -> str:
+    text = str(raw or "").strip().lower()
+    if text in {"mr", "mr-in", "marathi", "mar"} or text.startswith("mr-") or "marathi" in text:
+        return "mr"
+    if text in {"hi", "hi-in", "hindi", "hin"} or text.startswith("hi-") or "hindi" in text:
+        return "hi"
+    return "en"
 
-    model_config = ConfigDict(extra="forbid")
+
+class GeminiTranscriptionSchema(BaseModel):
+    """Structured response for audio speech-to-text transcription.
+
+    Uses extra="ignore" because Google Gemini's response_schema rejects
+    JSON Schema additionalProperties/additional_properties fields.
+    """
+
+    model_config = ConfigDict(extra="ignore")
 
     transcript: str = Field(min_length=1, max_length=5000)
     detected_language: str = "en"
     confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+
+    @field_validator("transcript", mode="before")
+    @classmethod
+    def _clean_transcript(cls, value: Any) -> str:
+        return str(value or "").strip()
+
+    @field_validator("detected_language", mode="before")
+    @classmethod
+    def _clean_detected_language(cls, value: Any) -> str:
+        return _normalize_transcribed_language(value)
 
 
 class GeminiUnavailableError(RuntimeError):
@@ -33,6 +56,14 @@ class GeminiUnavailableError(RuntimeError):
 
 class GeminiInvocationError(RuntimeError):
     """Raised when the Gemini API call fails due to timeout, network, or provider error."""
+
+
+class GeminiTimeoutError(GeminiInvocationError):
+    """Raised when the Gemini API call exceeds the configured request timeout."""
+
+
+class GeminiRateLimitError(GeminiInvocationError):
+    """Raised when the Gemini API rejects a request due to quota or rate limits."""
 
 
 class GeminiMalformedResponseError(ValueError):
@@ -94,7 +125,22 @@ def get_ai_telemetry_snapshot(*, reset: bool = False) -> dict[str, Any]:
 def _is_timeout_exception(exc: Exception) -> bool:
     name = type(exc).__name__.lower()
     msg = str(exc).lower()
-    return "timeout" in name or "timed out" in msg or isinstance(exc, TimeoutError)
+    return "timeout" in name or "timed out" in msg or "deadline" in msg or isinstance(exc, TimeoutError)
+
+
+def _is_rate_limit_exception(exc: Exception) -> bool:
+    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status_code == 429:
+        return True
+    msg = str(exc).lower()
+    return "resource_exhausted" in msg or "429" in msg or "rate limit" in msg or "quota" in msg
+
+
+def _is_non_retryable_client_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if isinstance(status_code, int) and 400 <= status_code < 500 and status_code != 429:
+        return True
+    return False
 
 
 def clear_gemini_client_cache() -> None:
@@ -267,6 +313,8 @@ class GeminiStructuredClient:
         Never persists or logs raw audio bytes, and blocks external upload when allow_external=False.
         """
         if not allow_external:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_blocked_privacy"] += 1
             raise GeminiUnavailableError(
                 "External audio transcription is blocked for sensitive or identity-hiding complaints."
             )
@@ -275,46 +323,100 @@ class GeminiStructuredClient:
 
         client = self._build_client()
         audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+        bcp47_map = {"mr": "mr-IN (Marathi)", "hi": "hi-IN (Hindi)", "en": "en-IN (English)"}
+        hint_label = bcp47_map.get(language_hint, "en-IN (English)")
         instruction = (
-            "You are a faithful multilingual speech-to-text transcriber supporting Marathi, Hindi, English, "
-            "and code-mixed speech. Transcribe verbatim only what was spoken. Never invent locations, dates, "
-            "names, phone numbers, or details not heard in the audio. Return JSON matching GeminiTranscriptionSchema."
+            "You are a faithful multilingual speech-to-text transcriber supporting Marathi (mr-IN), "
+            "Hindi (hi-IN), English (en-IN), and code-mixed civic grievance speech. "
+            "Transcribe verbatim only what was spoken. Use Devanagari script for Marathi or Hindi speech "
+            "and standard script for English or code-mixed words. Never invent locations, dates, names, "
+            "phone numbers, or details not heard in the audio. Set detected_language to 'mr', 'hi', or 'en'. "
+            "Return JSON matching GeminiTranscriptionSchema."
         )
         prompt = (
             f"Transcribe the attached citizen grievance audio accurately. "
-            f"Preferred script hint (use native script or spoken words as appropriate): {language_hint}."
+            f"Preferred language hint: {hint_label}."
         )
+        audio_timeout_seconds = (
+            max(float(self._settings.gemini_timeout_seconds), 30.0)
+            if float(self._settings.gemini_timeout_seconds) >= 10.0
+            else float(self._settings.gemini_timeout_seconds)
+        )
+        audio_timeout_ms = max(1000, int(audio_timeout_seconds * 1000))
         config = types.GenerateContentConfig(
             system_instruction=instruction,
             temperature=0.0,
             response_mime_type="application/json",
             response_schema=GeminiTranscriptionSchema,
+            http_options=types.HttpOptions(timeout=audio_timeout_ms),
         )
 
-        try:
-            response = client.models.generate_content(
-                model=self._settings.gemini_model,
-                contents=[audio_part, prompt],
-                config=config,
-            )
-        except GeminiUnavailableError:
-            raise
-        except Exception as exc:
-            logger.warning("Gemini audio STT call failed (%s); fallback required.", type(exc).__name__)
-            raise GeminiInvocationError(f"Gemini audio transcription failed: {type(exc).__name__}") from exc
+        max_retries = max(0, int(getattr(self._settings, "gemini_max_retries", 1)))
+        response: Any = None
+        for attempt in range(max_retries + 1):
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_requests"] += 1
+                if attempt > 0:
+                    _AI_TELEMETRY["gemini_retries"] += 1
+            try:
+                response = client.models.generate_content(
+                    model=self._settings.gemini_model,
+                    contents=[audio_part, prompt],
+                    config=config,
+                )
+                break
+            except GeminiUnavailableError:
+                raise
+            except Exception as exc:
+                is_to = _is_timeout_exception(exc)
+                is_rl = _is_rate_limit_exception(exc)
+                non_retryable = _is_non_retryable_client_error(exc)
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_failures"] += 1
+                    if is_to:
+                        _AI_TELEMETRY["gemini_timeouts"] += 1
+                    _AI_TELEMETRY["last_error_type"] = type(exc).__name__
+                if attempt < max_retries and not non_retryable:
+                    time.sleep(min(0.25, 0.02 * (2**attempt)))
+                    continue
+                logger.warning("Gemini audio STT call failed (%s); fallback required.", type(exc).__name__)
+                if is_rl:
+                    raise GeminiRateLimitError(
+                        f"Gemini audio transcription rate limited: {type(exc).__name__}"
+                    ) from exc
+                if is_to:
+                    raise GeminiTimeoutError(
+                        f"Gemini audio transcription timed out: {type(exc).__name__}"
+                    ) from exc
+                raise GeminiInvocationError(f"Gemini audio transcription failed: {type(exc).__name__}") from exc
 
         parsed = getattr(response, "parsed", None)
         if parsed is not None:
             try:
-                return GeminiTranscriptionSchema.model_validate(parsed)
+                validated = GeminiTranscriptionSchema.model_validate(parsed)
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_successes"] += 1
+                return validated
             except ValidationError as exc:
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_failures"] += 1
+                    _AI_TELEMETRY["last_error_type"] = type(exc).__name__
                 raise GeminiMalformedResponseError("Gemini transcription payload failed validation.") from exc
 
         raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_failures"] += 1
+                _AI_TELEMETRY["last_error_type"] = "EmptyResponse"
             raise GeminiMalformedResponseError("Gemini returned an empty transcription.")
 
         try:
-            return GeminiTranscriptionSchema.model_validate_json(raw_text)
+            validated = GeminiTranscriptionSchema.model_validate_json(raw_text)
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_successes"] += 1
+            return validated
         except ValidationError as exc:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_failures"] += 1
+                _AI_TELEMETRY["last_error_type"] = type(exc).__name__
             raise GeminiMalformedResponseError("Gemini transcription JSON failed validation.") from exc

@@ -387,6 +387,7 @@ export function CitizenIntakePage() {
               transcript={voiceTranscript}
               onTranscriptChange={setVoiceTranscript}
               onAudioCaptured={(blob) => setCapturedAudio(blob)}
+              onTranscribeAudio={(blob) => grievanceService.transcribeVoiceAudio(blob, language)}
             />
           )}
 
