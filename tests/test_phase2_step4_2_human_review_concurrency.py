@@ -478,7 +478,7 @@ def test_postgresql_human_review_row_lock_serialization_across_connections():
             pytest.skip(f"Live PostgreSQL unavailable in current environment: {type(exc).__name__}")
 
         if "version" not in g_cols or "version" not in r_cols:
-            pytest.skip("Alembic 0008_grievance_review_concurrency (version columns) not yet applied on live Supabase.")
+            pytest.skip("Alembic 0008_concurrency_versioning (version columns) not yet applied on live Supabase.")
 
         SessionA = sessionmaker(bind=engine_a, autoflush=False, autocommit=False, future=True)
         SessionB = sessionmaker(bind=engine_b, autoflush=False, autocommit=False, future=True)
