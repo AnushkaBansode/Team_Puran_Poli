@@ -1,6 +1,6 @@
 """Additive Phase 6 schema: distributed rate limit counters, cache versions, and composite query indexes.
 
-Revision ID: 0010_caching_rate_limiting_indexes
+Revision ID: 0010_cache_ratelimit_indexes
 Revises: 0009_distributed_sla_scheduler
 Create Date: 2026-12-27
 """
@@ -10,7 +10,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0010_caching_rate_limiting_indexes"
+revision: str = "0010_cache_ratelimit_indexes"
 down_revision: Union[str, Sequence[str], None] = "0009_distributed_sla_scheduler"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

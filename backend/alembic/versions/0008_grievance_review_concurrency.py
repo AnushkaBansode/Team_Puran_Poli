@@ -1,6 +1,6 @@
 """Additive Phase 2 Step 4.1 schema: optimistic concurrency version columns on grievances and human_reviews.
 
-Revision ID: 0008_grievance_review_concurrency
+Revision ID: 0008_concurrency_versioning
 Revises: 0007_intake_session_leases
 Create Date: 2026-12-26
 """
@@ -10,7 +10,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0008_grievance_review_concurrency"
+revision: str = "0008_concurrency_versioning"
 down_revision: Union[str, Sequence[str], None] = "0007_intake_session_leases"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

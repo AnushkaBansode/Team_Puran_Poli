@@ -159,7 +159,7 @@ def test_alembic_migration_0010_upgrade_and_downgrade(tmp_path: Path, monkeypatc
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "0010_caching_rate_limiting_indexes"
+    assert mod.revision == "0010_cache_ratelimit_indexes"
     assert mod.down_revision == "0009_distributed_sla_scheduler"
 
     db_file = tmp_path / "alembic_p6.db"
@@ -174,7 +174,7 @@ def test_alembic_migration_0010_upgrade_and_downgrade(tmp_path: Path, monkeypatc
         assert "rate_limit_counters" not in inspect(engine).get_table_names()
         assert "cache_versions" not in inspect(engine).get_table_names()
 
-        command.upgrade(cfg, "0010_caching_rate_limiting_indexes")
+        command.upgrade(cfg, "0010_cache_ratelimit_indexes")
         insp = inspect(engine)
         tables = set(insp.get_table_names())
         assert {"rate_limit_counters", "cache_versions"}.issubset(tables)
