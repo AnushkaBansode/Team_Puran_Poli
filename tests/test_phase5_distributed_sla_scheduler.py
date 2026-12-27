@@ -145,7 +145,7 @@ def test_alembic_migration_0009_upgrade_and_downgrade(tmp_path: Path, monkeypatc
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.revision == "0009_distributed_sla_scheduler"
-    assert mod.down_revision == "0008_grievance_review_concurrency"
+    assert mod.down_revision == "0008_concurrency_versioning"
 
     db_file = tmp_path / "alembic_p5.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
@@ -153,7 +153,7 @@ def test_alembic_migration_0009_upgrade_and_downgrade(tmp_path: Path, monkeypatc
     monkeypatch.setattr(live_settings, "migration_database_url", "")
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
 
-    command.upgrade(cfg, "0008_grievance_review_concurrency")
+    command.upgrade(cfg, "0008_concurrency_versioning")
     engine = create_engine(db_url, future=True)
     try:
         assert "scheduler_leases" not in inspect(engine).get_table_names()
@@ -179,7 +179,7 @@ def test_alembic_migration_0009_upgrade_and_downgrade(tmp_path: Path, monkeypatc
         idx_names = {idx["name"] for idx in insp.get_indexes("scheduler_leases")}
         assert {"ix_scheduler_leases_expires_at", "ix_scheduler_leases_owner_token"}.issubset(idx_names)
 
-        command.downgrade(cfg, "0008_grievance_review_concurrency")
+        command.downgrade(cfg, "0008_concurrency_versioning")
         assert "scheduler_leases" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()

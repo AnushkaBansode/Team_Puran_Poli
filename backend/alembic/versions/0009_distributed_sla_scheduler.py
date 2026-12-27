@@ -1,7 +1,7 @@
 """Additive Phase 5 schema: distributed SLA scheduler coordination lease and execution tracking.
 
 Revision ID: 0009_distributed_sla_scheduler
-Revises: 0008_grievance_review_concurrency
+Revises: 0008_concurrency_versioning
 Create Date: 2026-12-26
 """
 
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "0009_distributed_sla_scheduler"
-down_revision: Union[str, Sequence[str], None] = "0008_grievance_review_concurrency"
+down_revision: Union[str, Sequence[str], None] = "0008_concurrency_versioning"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

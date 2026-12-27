@@ -34,7 +34,7 @@ Copy-Item .env.example .env
 
 ## 2. Database Migrations, Persistent Artifacts & Controlled Migration Procedure
 
-> **CRITICAL SCHEMA GATE:** Live Supabase currently sits at **`0007_intake_session_leases`**. Migrations `0008_grievance_review_concurrency`, `0009_distributed_sla_scheduler`, and `0010_caching_rate_limiting_indexes` MUST be applied before deploying updated ORM backend code.
+> **CRITICAL SCHEMA GATE:** Live Supabase currently sits at **`0007_intake_session_leases`**. Migrations `0008_concurrency_versioning`, `0009_distributed_sla_scheduler`, and `0010_cache_ratelimit_indexes` MUST be applied before deploying updated ORM backend code.
 
 ### 10-Step Controlled Migration & Verification Runbook (Manual Operator Execution)
 1. **Database Backup:** Create a full Supabase snapshot / `pg_dump` backup prior to DDL changes.
@@ -43,7 +43,7 @@ Copy-Item .env.example .env
    ```powershell
    python -m alembic -c backend/alembic.ini upgrade head
    ```
-4. **Schema Verification:** Confirm `python -m alembic -c backend/alembic.ini current` reports `0010_caching_rate_limiting_indexes (head)`, verify `version` columns (`grievances`, `human_reviews`), `scheduler_leases`, `rate_limit_counters`, `cache_versions`, and Phase 6 composite indexes exist.
+4. **Schema Verification:** Confirm `python -m alembic -c backend/alembic.ini current` reports `0010_cache_ratelimit_indexes (head)`, verify `version` columns (`grievances`, `human_reviews`), `scheduler_leases`, `rate_limit_counters`, `cache_versions`, and Phase 6 composite indexes exist.
 5. **Live PostgreSQL Concurrency Tests:** Run row-lock and lease takeover checks against PostgreSQL:
    `python -m pytest tests/test_phase2_step3_1_durable_leases_and_fencing.py tests/test_phase2_step4_2_human_review_concurrency.py tests/test_phase2_step4_3_grievance_concurrency.py tests/test_phase2_step4_4_incident_sla_concurrency.py -v`
 6. **Distributed Scheduler Tests:** Run `python -m pytest tests/test_phase5_distributed_sla_scheduler.py::test_postgresql_distributed_scheduler_lease_and_fencing -v`.
@@ -119,12 +119,84 @@ curl.exe -s http://127.0.0.1:8080/api/health/ready
 
 ---
 
-## 5. Production Hosting Recommendations (Not Yet Deployed to Cloud)
+## 5. Production Hosting Setup (Render Native Python + Vercel + Supabase)
 
-No cloud deployment has been executed yet. Recommended split architecture:
-1. **Database:** Supabase Managed PostgreSQL (`Session Pooler :5432` URI for `MIGRATION_DATABASE_URL` and runtime `DATABASE_URL`; LangGraph `PostgresSaver` relies on `autocommit=True` + `prepare_threshold=0`, which requires Session Mode rather than Transaction Mode `:6543`). Enforce SSL (`sslmode=require`) and size pool limits to stay within the 15-client Session Pooler limit.
-2. **Backend (Container):** Render Web Service built from `backend/Dockerfile` with persistent disk mounted at `/app/data` (for `/app/data/chroma` and `/app/data/models`), HTTPS enforced by Render edge, `TRUSTED_PROXY_CIDRS` configured to Render's reverse-proxy CIDR, `CORS_ORIGINS` locked strictly to the Vercel frontend origin, `AUTO_BUILD_LOCAL_ARTIFACTS=true` on initial empty-disk boot, `RUN_MIGRATIONS_ON_STARTUP=false`, and healthcheck path `/api/health/ready`. Allocate at least 1 GB RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/sklearn models).
-3. **Frontend:** Static SPA deployed on Vercel (`npm run build` / `vite build`, `VITE_API_BASE_URL=https://<render-backend-domain>`, `VITE_DEMO_PREVIEW_MODE=false`, SPA rewrite fallback to `/index.html`, HTTPS enforced by Vercel).
+No cloud deployment has been executed yet. Target split architecture:
+1. **Database:** Existing Supabase Managed PostgreSQL (`Session Pooler :5432` URI for `MIGRATION_DATABASE_URL` and runtime `DATABASE_URL`; LangGraph `PostgresSaver` relies on `autocommit=True` + `prepare_threshold=0`, which requires Session Mode rather than Transaction Mode `:6543`). Enforce SSL (`sslmode=require`) and size pool limits (`DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=2`, `CHECKPOINT_POOL_MIN_SIZE=1`, `CHECKPOINT_POOL_MAX_SIZE=2`) to stay within Supabase's 15-client Session Pooler cap. Live schema sits at `0010_cache_ratelimit_indexes (head)`.
+2. **Backend (Render Native Python Runtime — NOT Docker):**
+   - **Runtime:** Python `3.13`
+   - **Root Directory:** repository root (`.`)
+   - **Build Command:** `pip install -r backend/requirements.txt`
+   - **Start Command:** `python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --workers 1`
+   - **Health Check Path:** `/api/health/ready`
+   - **Instance Sizing:** At least `1 GB` RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/scikit-learn); keep `--workers 1`.
+   - **Render Persistent Disk:**
+     - Mount Path: `/app/data`
+     - `CHROMA_PERSIST_DIRECTORY=/app/data/chroma`
+     - `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib`
+     - On initial empty persistent disk boot, populate/verify artifacts on `/app/data` (e.g., via Render one-off shell/command: `python scripts/index_historical_grievances.py --ensure-ready --persist-dir /app/data/chroma` and copy/train `sla_breach_model_v1.joblib` at `/app/data/models/sla_breach_model_v1.joblib`). Do not assume RAG or SLA model readiness until `GET /api/health/ready?strict=true` is verified after deployment.
+3. **Frontend (Vercel Static SPA):**
+   - **Root Directory:** `frontend`
+   - **Build Command:** `npm run build` (`tsc -b && vite build`)
+   - **Output Directory:** `dist` (`frontend/dist`)
+   - **SPA Routing:** Configured via `frontend/vercel.json` rewriting `/(.*)` to `/index.html` so React Router routes work on page refresh and direct links.
+
+### Required Environment-Variable Checklist (Safe Placeholders Only)
+
+**Render Backend Service:**
+```ini
+APP_ENV=production
+DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
+MIGRATION_DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
+DB_CONNECTION_MODE=session
+DB_POOL_SIZE=3
+DB_MAX_OVERFLOW=2
+DB_POOL_TIMEOUT_SECONDS=15.0
+DB_POOL_RECYCLE_SECONDS=300
+CHECKPOINT_POOL_MIN_SIZE=1
+CHECKPOINT_POOL_MAX_SIZE=2
+CHECKPOINT_POOL_TIMEOUT_SECONDS=15.0
+CHECKPOINT_POOL_MAX_IDLE_SECONDS=120.0
+
+AUTH_SECRET_KEY=<generate-32+-char-random-secret>
+CHECKPOINT_ENCRYPTION_KEY=<32-byte-urlsafe-base64-or-64-hex-key>
+OFFICER_LOGIN_PASSWORD=<strong-password-or-pbkdf2_sha256-hash>
+SUPERVISOR_LOGIN_PASSWORD=<strong-password-or-pbkdf2_sha256-hash>
+HUMAN_REVIEWER_LOGIN_PASSWORD=<strong-password-or-pbkdf2_sha256-hash>
+# Optional per-user map: STAFF_AUTH_CREDENTIALS_JSON={"officer_01":{"password":"...","role":"OFFICER","department_id":"D002"}}
+
+# Replace with the exact deployed Vercel origin (no trailing slash) once Vercel URL is known
+CORS_ORIGINS=https://<your-vercel-project>.vercel.app
+TRUSTED_PROXY_CIDRS=<render-ingress-proxy-cidrs-if-known>
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_BACKEND=database
+RATE_LIMIT_SENSITIVE_FAIL_CLOSED=true
+
+CHROMA_PERSIST_DIRECTORY=/app/data/chroma
+SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib
+SLA_SWEEP_ENABLED=true
+SLA_SWEEP_INTERVAL_SECONDS=300
+
+GEMINI_API_KEY=<optional-gemini-api-key>
+LANGCHAIN_TRACING_V2=false
+LANGSMITH_TRACING=false
+LANGSMITH_API_KEY=<optional-langsmith-api-key>
+
+# Optional SMTP for citizen forgot-password emails (update URL once Vercel URL is known)
+SMTP_HOST=<optional-smtp-host>
+SMTP_PORT=587
+SMTP_USERNAME=<optional-smtp-username>
+SMTP_PASSWORD=<optional-smtp-password>
+SMTP_FROM_EMAIL=<optional-from-address>
+SMTP_USE_TLS=true
+PASSWORD_RESET_BASE_URL=https://<your-vercel-project>.vercel.app/forgot-password
+```
+
+**Vercel Frontend Project (`frontend`):**
+```ini
+VITE_API_BASE_URL=https://<your-render-backend>.onrender.com
+VITE_DEMO_PREVIEW_MODE=false
+```
 
 ---
 
