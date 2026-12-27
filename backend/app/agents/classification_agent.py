@@ -21,11 +21,13 @@ from app.agents.language_agent import (
 from app.core.config import Settings, settings
 from app.db.models import CategoryMaster
 from app.db.session import SessionLocal
+from app.services.cache_service import get_cached_category_records
 from app.services.llm_client import (
     GeminiInvocationError,
     GeminiMalformedResponseError,
     GeminiStructuredClient,
     GeminiUnavailableError,
+    record_ai_fallback,
 )
 
 # Weighted keyword signals strictly mapped onto official CategoryMaster IDs (C001-C030).
@@ -156,8 +158,8 @@ class CategoryClassificationResult(BaseModel):
 
 
 def fetch_official_categories(db: Session) -> list[OfficialCategoryOption]:
-    """Load the authoritative Category Master catalog from the database."""
-    rows = db.scalars(select(CategoryMaster).order_by(CategoryMaster.category_id.asc())).all()
+    """Load the authoritative Category Master catalog via TTL cache without department fields."""
+    rows = get_cached_category_records(db)
     if not rows:
         raise RuntimeError(
             "Official CategoryMaster table is empty; cannot classify without authoritative categories."
@@ -346,7 +348,7 @@ def _deterministic_classify(
 
 def classify_grievance_category(
     *,
-    db: Session,
+    db: Session | None = None,
     original_text: str,
     normalised_text: str = "",
     grievance_description: str | None = None,
@@ -360,13 +362,19 @@ def classify_grievance_category(
     existing_identity_hiding: bool = False,
     app_settings: Settings = settings,
     llm_client: GeminiStructuredClient | None = None,
+    preloaded_categories: list[OfficialCategoryOption] | None = None,
 ) -> CategoryClassificationResult:
     """Classify a grievance strictly against the database Category Master without assigning departments."""
     effective_text = (grievance_description or normalised_text or original_text).strip()
     if not effective_text:
         raise ValueError("Complaint text cannot be empty for category classification.")
 
-    official_categories = fetch_official_categories(db)
+    if preloaded_categories is not None:
+        official_categories = list(preloaded_categories)
+    elif db is not None:
+        official_categories = fetch_official_categories(db)
+    else:
+        raise ValueError("Either db or preloaded_categories must be provided for category classification.")
     official_map = {cat.category_id: cat for cat in official_categories}
     threshold = float(app_settings.confidence_threshold)
 
@@ -548,33 +556,40 @@ def category_classification_node(
     llm_client = configurable.get("llm_client")
     app_settings = configurable.get("app_settings") or settings
     provided_db: Session | None = configurable.get("db")
+    preloaded_categories: list[OfficialCategoryOption] | None = configurable.get("official_categories")
 
-    owned_db: Session | None = None
-    db = provided_db
-    if db is None:
-        owned_db = SessionLocal()
-        db = owned_db
+    if preloaded_categories is None:
+        owned_db: Session | None = None
+        db = provided_db
+        if db is None:
+            owned_db = SessionLocal()
+            db = owned_db
+        try:
+            preloaded_categories = fetch_official_categories(db)
+        finally:
+            if owned_db is not None:
+                owned_db.close()
 
-    try:
-        result = classify_grievance_category(
-            db=db,
-            original_text=state.get("original_text", ""),
-            normalised_text=state.get("normalised_text", ""),
-            grievance_description=state.get("grievance_description"),
-            issue_type=state.get("issue_type"),
-            department_hint=state.get("department_hint"),
-            detected_language=state.get("detected_language") or state.get("language_hint") or "en",
-            language_confidence=float(state.get("language_confidence", 1.0) or 1.0),
-            language_fallback_used=bool(state.get("language_fallback_used", False)),
-            extraction_fallback_used=bool(state.get("extraction_fallback_used", False)),
-            existing_sensitive=bool(state.get("sensitive", False)),
-            existing_identity_hiding=bool(state.get("identity_hiding", False)),
-            app_settings=app_settings,
-            llm_client=llm_client,
-        )
-    finally:
-        if owned_db is not None:
-            owned_db.close()
+    result = classify_grievance_category(
+        db=None,
+        original_text=state.get("original_text", ""),
+        normalised_text=state.get("normalised_text", ""),
+        grievance_description=state.get("grievance_description"),
+        issue_type=state.get("issue_type"),
+        department_hint=state.get("department_hint"),
+        detected_language=state.get("detected_language") or state.get("language_hint") or "en",
+        language_confidence=float(state.get("language_confidence", 1.0) or 1.0),
+        language_fallback_used=bool(state.get("language_fallback_used", False)),
+        extraction_fallback_used=bool(state.get("extraction_fallback_used", False)),
+        existing_sensitive=bool(state.get("sensitive", False)),
+        existing_identity_hiding=bool(state.get("identity_hiding", False)),
+        app_settings=app_settings,
+        llm_client=llm_client,
+        preloaded_categories=preloaded_categories,
+    )
+
+    if result.classification_fallback_used:
+        record_ai_fallback("classification")
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     trace_entry = WorkflowStepTraceEntry(

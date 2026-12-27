@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.models import CategoryMaster
+from app.services.cache_service import get_cached_category_map
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,11 @@ def evaluate_category_policy(
     confidence: float,
 ) -> PolicyEvaluation:
     """Evaluate policy gates deterministically using Category Master as source of truth."""
-    category = db.get(CategoryMaster, category_id) if category_id else None
+    category = None
+    if category_id:
+        category = get_cached_category_map(db).get(category_id)
+        if category is None:
+            category = db.get(CategoryMaster, category_id)
 
     if category is None:
         return PolicyEvaluation(
