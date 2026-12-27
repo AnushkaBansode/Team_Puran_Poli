@@ -4,9 +4,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.security import ActorRole, StaffRole
+from app.core.security import ActorRole, StaffRole, StaffTier
 
 _EMAIL_FORMAT_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_STAFF_USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{3,80}$")
 
 
 def validate_password_strength_rules(password: str) -> str:
@@ -34,6 +35,68 @@ class StaffLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     role: StaffRole
     department_id: str | None = Field(default=None, max_length=16)
+
+
+class StaffProvisionRequest(BaseModel):
+    """Authorized staff account provisioning payload (never exposes public registration)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=3, max_length=80)
+    full_name: str = Field(min_length=2, max_length=120)
+    staff_tier: StaffTier
+    department_id: str | None = Field(default=None, max_length=16)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def _validate_staff_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not _STAFF_USERNAME_RE.match(cleaned):
+            raise ValueError(
+                "Username must be 3-80 characters using letters, digits, '.', '_', '@', or '-'."
+            )
+        return cleaned
+
+    @field_validator("full_name")
+    @classmethod
+    def _validate_staff_full_name(cls, value: str) -> str:
+        cleaned = " ".join(value.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def _validate_staff_password(cls, value: str) -> str:
+        return validate_password_strength_rules(value)
+
+    @model_validator(mode="after")
+    def _validate_department_assignment(self) -> "StaffProvisionRequest":
+        dept = (self.department_id or "").strip() or None
+        self.department_id = dept
+        if self.staff_tier in {"DEPARTMENT_OFFICER", "DEPARTMENT_SUPERVISOR"}:
+            if not dept:
+                raise ValueError(
+                    f"department_id is required when provisioning {self.staff_tier}."
+                )
+        elif dept is not None:
+            raise ValueError(
+                f"department_id must be omitted for {self.staff_tier}."
+            )
+        return self
+
+
+class StaffProvisionResponse(BaseModel):
+    staff_id: str
+    username: str
+    full_name: str
+    role: StaffRole
+    staff_tier: StaffTier
+    department_id: str | None
+    is_active: bool
+    provisioned_by: str
+    created_at: datetime
 
 
 class CitizenSessionRequest(BaseModel):

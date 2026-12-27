@@ -58,10 +58,10 @@ def enforce_officer_department_scope(
     *,
     active_settings: Settings | None = None,
 ) -> None:
-    """Enforce department-level authorization for OFFICER actors."""
-    if actor.actor_type != "OFFICER":
+    """Enforce department-level authorization for OFFICER and department-scoped SUPERVISOR actors."""
+    if actor.actor_type not in {"OFFICER", "SUPERVISOR"}:
         return
-    if active_settings is not None and active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" and active_settings is not None and active_settings.is_production() and not actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -69,7 +69,7 @@ def enforce_officer_department_scope(
     if actor.department_id and grievance.department_id != actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only access grievances assigned to their department.",
+            detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only access grievances assigned to their department.",
         )
 
 
@@ -281,10 +281,10 @@ def assign_grievance_department(
     active_settings: Settings | None = None,
     expected_version: int | None = None,
 ) -> Grievance:
-    if actor.actor_type == "OFFICER" and actor.department_id and department_id != actor.department_id:
+    if actor.actor_type in {"OFFICER", "SUPERVISOR"} and actor.department_id and department_id != actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="CROSS_DEPARTMENT_REASSIGN_FORBIDDEN: Officers cannot reassign grievances outside their department.",
+            detail="CROSS_DEPARTMENT_REASSIGN_FORBIDDEN: Department staff cannot reassign grievances outside their department.",
         )
     dept = db.get(Department, department_id)
     if dept is None:

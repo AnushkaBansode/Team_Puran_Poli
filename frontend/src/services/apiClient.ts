@@ -106,7 +106,22 @@ export function getApiBaseUrl(): string {
   return (configured && configured.trim().length > 0 ? configured : DEFAULT_BASE_URL).replace(/\/+$/, '');
 }
 
+let devStaffPreviewActive = false;
+
+export function isDevStaffPreviewActive(): boolean {
+  return import.meta.env.DEV && !import.meta.env.PROD && devStaffPreviewActive;
+}
+
+export function setDevStaffPreviewActive(enabled: boolean): void {
+  if (!import.meta.env.DEV || import.meta.env.PROD) {
+    devStaffPreviewActive = false;
+    return;
+  }
+  devStaffPreviewActive = enabled;
+}
+
 export function isDemoPreviewEnabled(): boolean {
+  if (isDevStaffPreviewActive()) return true;
   const raw = import.meta.env.VITE_DEMO_PREVIEW_MODE as string | undefined;
   if (raw === 'false') return false;
   return true;
@@ -125,6 +140,7 @@ export class ApiError extends Error {
 }
 
 export function shouldFallbackToPreview(error: unknown): boolean {
+  if (isDevStaffPreviewActive()) return true;
   return isDemoPreviewEnabled() && !(error instanceof ApiError);
 }
 
@@ -340,6 +356,15 @@ export function canRoleAccessPortal(
   citizenAuthenticated = hasActiveCitizenSession()
 ): boolean {
   if (session) {
+    if (portal === 'admin') {
+      return session.role === 'SUPERVISOR' && !session.departmentId;
+    }
+    if (portal === 'human-review') {
+      return (
+        session.role === 'HUMAN_REVIEWER' ||
+        (session.role === 'SUPERVISOR' && !session.departmentId)
+      );
+    }
     return PORTAL_ALLOWED_ROLES[portal].includes(session.role);
   }
   if (citizenAuthenticated) {
@@ -675,6 +700,10 @@ export async function ensureRoleAuthToken(
     return ensureCitizenAuthToken(forceRefresh);
   }
 
+  if (isDevStaffPreviewActive()) {
+    return 'dev-preview-token';
+  }
+
   const storageKey = `${ROLE_AUTH_STORAGE_PREFIX}${actorType}`;
   if (!forceRefresh) {
     const cached = safeReadSessionStorage(storageKey);
@@ -765,6 +794,10 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const url = `${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
   const { idempotencyKey, requiresAuth, authRole = 'CITIZEN', ...fetchOptions } = options;
+
+  if (requiresAuth && authRole !== 'CITIZEN' && isDevStaffPreviewActive()) {
+    throw new Error('Development visual preview mode uses local sample preview data.');
+  }
 
   const buildHeaders = async (forceRefreshToken = false): Promise<Headers> => {
     const headers = new Headers(fetchOptions.headers);

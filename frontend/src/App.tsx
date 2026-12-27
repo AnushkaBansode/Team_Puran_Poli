@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { LanguageProvider } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
+import { DevStaffPreviewShell } from './components/auth/DevStaffPreviewShell';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 import { NandedLandingPage } from './pages/public/NandedLandingPage';
 import { RegisterPage } from './pages/public/RegisterPage';
@@ -167,6 +168,37 @@ export function AppRoutes() {
               </ProtectedRoute>
             }
           />
+
+          {/* Local Development-Only Staff Visual Preview Routes (disabled in production) */}
+          {import.meta.env.DEV && !import.meta.env.PROD && (
+            <>
+              <Route path="/dev-preview/officer" element={<DevStaffPreviewShell portal="officer" />}>
+                <Route index element={<Navigate to="dashboard" replace />} />
+                <Route path="dashboard" element={<OfficerOverviewPage />} />
+                <Route path="assigned-grievances" element={<OfficerAssignedPage />} />
+                <Route path="grievance-details/:id" element={<OfficerGrievanceDetailPage />} />
+              </Route>
+              <Route path="/dev-preview/department" element={<DevStaffPreviewShell portal="department" />}>
+                <Route index element={<Navigate to="dashboard" replace />} />
+                <Route path="dashboard" element={<DepartmentDashboardPage />} />
+                <Route path="department-analytics" element={<DepartmentAnalyticsPage />} />
+                <Route path="officer-performance" element={<DepartmentOfficerPerformancePage />} />
+              </Route>
+              <Route path="/dev-preview/human-review" element={<DevStaffPreviewShell portal="human-review" />}>
+                <Route index element={<Navigate to="dashboard" replace />} />
+                <Route path="dashboard" element={<HumanReviewDashboardPage />} />
+                <Route path="sensitive-cases" element={<SensitiveCasesPage />} />
+              </Route>
+              <Route path="/dev-preview/admin" element={<DevStaffPreviewShell portal="admin" />}>
+                <Route index element={<Navigate to="dashboard" replace />} />
+                <Route path="dashboard" element={<AdminDashboardPage />} />
+                <Route path="departments" element={<AdminDepartmentsPage />} />
+                <Route path="analytics" element={<AdminAnalyticsPage />} />
+                <Route path="escalations" element={<AdminEscalationsPage />} />
+                <Route path="audit-logs" element={<AdminAuditLogsPage />} />
+              </Route>
+            </>
+          )}
 
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
           <Route path="*" element={<NotFoundPage />} />

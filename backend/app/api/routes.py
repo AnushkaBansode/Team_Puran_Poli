@@ -20,12 +20,15 @@ from app.core.security import (
     create_citizen_session_context,
     get_current_actor,
     get_optional_actor,
+    provision_staff_account,
     register_citizen_account,
+    require_district_admin,
     require_roles,
 )
 from app.db.models import (
     AuditEvent,
     CategoryMaster,
+    CitizenAccount,
     Department,
     Escalation,
     Grievance,
@@ -34,6 +37,7 @@ from app.db.models import (
     Incident,
     Notification,
     SlaPrediction,
+    StaffAccount,
     StatusHistory,
 )
 from app.db.session import get_db
@@ -64,6 +68,8 @@ from app.schemas.api_models import (
     ResetPasswordResponse,
     SlaSweepSummaryOut,
     StaffLoginRequest,
+    StaffProvisionRequest,
+    StaffProvisionResponse,
     StatusHistoryOut,
     SupervisorDashboardOut,
     TokenRequest,
@@ -901,6 +907,7 @@ def login_staff_user(
             password=payload.password,
             role=payload.role,
             department_id=payload.department_id,
+            db=db,
         )
         if staff_ctx.department_id is not None:
             dept_count = int(db.scalar(select(func.count()).select_from(Department)) or 0)
@@ -977,6 +984,128 @@ def get_authenticated_actor_identity(
     )
 
 
+@router.post("/auth/staff/provision", response_model=StaffProvisionResponse, status_code=status.HTTP_201_CREATED)
+def provision_staff_user_endpoint(
+    payload: StaffProvisionRequest,
+    actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> StaffProvisionResponse:
+    """Create an individual staff account with District Administrator / Collector authorization."""
+    try:
+        account = provision_staff_account(
+            db,
+            username=payload.username,
+            full_name=payload.full_name,
+            staff_tier=payload.staff_tier,
+            department_id=payload.department_id,
+            password=payload.password,
+            provisioned_by=actor.actor_id,
+        )
+    except HTTPException as exc:
+        db.rollback()
+        write_audit_event(
+            db,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            action="STAFF_ACCOUNT_PROVISION_REJECTED",
+            entity_type="staff_account",
+            entity_id="redacted",
+            reasoning_summary=(
+                f"Staff provisioning rejected for tier={payload.staff_tier} (status={exc.status_code})."
+            ),
+            policy_rule="DISTRICT_ADMIN_STAFF_PROVISIONING",
+            result="DENIED",
+        )
+        db.commit()
+        raise exc
+
+    write_audit_event(
+        db,
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        action="STAFF_ACCOUNT_PROVISIONED",
+        entity_type="staff_account",
+        entity_id=account.staff_id,
+        reasoning_summary=(
+            f"Provisioned staff account '{account.username}' with tier={account.staff_tier} "
+            f"(role={account.role}"
+            + (f", department={account.department_id})." if account.department_id else ", district-wide).")
+        ),
+        policy_rule="DISTRICT_ADMIN_STAFF_PROVISIONING",
+        result="ALLOWED",
+    )
+    db.commit()
+    db.refresh(account)
+
+    return StaffProvisionResponse(
+        staff_id=account.staff_id,
+        username=account.username,
+        full_name=account.full_name,
+        role=account.role,  # type: ignore[arg-type]
+        staff_tier=account.staff_tier,  # type: ignore[arg-type]
+        department_id=account.department_id,
+        is_active=account.is_active,
+        provisioned_by=account.provisioned_by,
+        created_at=account.created_at,
+    )
+
+
+@router.get("/auth/staff", response_model=list[StaffProvisionResponse])
+def list_provisioned_staff_accounts(
+    _actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> list[StaffProvisionResponse]:
+    """List non-secret provisioned staff accounts for District Administrator oversight."""
+    rows = db.scalars(select(StaffAccount).order_by(StaffAccount.created_at.asc())).all()
+    return [
+        StaffProvisionResponse(
+            staff_id=r.staff_id,
+            username=r.username,
+            full_name=r.full_name,
+            role=r.role,  # type: ignore[arg-type]
+            staff_tier=r.staff_tier,  # type: ignore[arg-type]
+            department_id=r.department_id,
+            is_active=r.is_active,
+            provisioned_by=r.provisioned_by,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/auth/citizens/{account_id}/verify")
+def verify_citizen_account_endpoint(
+    account_id: str,
+    actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Allow an authorized District Administrator to verify a pending citizen account."""
+    account = db.scalar(select(CitizenAccount).where(CitizenAccount.account_id == account_id))
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Citizen account not found.")
+    account.is_verified = True
+    account.verification_status = "VERIFIED"
+    account.updated_at = datetime.now(timezone.utc)
+    write_audit_event(
+        db,
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        action="CITIZEN_ACCOUNT_VERIFIED",
+        entity_type="citizen_account",
+        entity_id=account.account_id,
+        reasoning_summary="Citizen account marked verified by District Administrator.",
+        policy_rule="CITIZEN_VERIFICATION_ADMIN_APPROVAL",
+        result="ALLOWED",
+    )
+    db.commit()
+    return {
+        "account_id": account.account_id,
+        "actor_id": account.actor_id,
+        "is_verified": account.is_verified,
+        "verification_status": account.verification_status,
+    }
+
+
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(
     request: Request,
@@ -1011,8 +1140,8 @@ def list_historical_grievances(
 ) -> list[HistoricalGrievanceOut]:
     active_settings = _resolve_runtime_settings(request)
     stmt = select(HistoricalGrievance)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1021,12 +1150,12 @@ def list_historical_grievances(
             if department_id and department_id != actor.department_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only query historical cases in their department.",
+                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only query historical cases in their department.",
                 )
             stmt = stmt.where(HistoricalGrievance.department_id == actor.department_id)
     if category_id:
         stmt = stmt.where(HistoricalGrievance.category_id == category_id)
-    if department_id and (actor.actor_type != "OFFICER" or not actor.department_id):
+    if department_id and (actor.actor_type not in {"OFFICER", "SUPERVISOR"} or not actor.department_id):
         stmt = stmt.where(HistoricalGrievance.department_id == department_id)
     rows = db.scalars(
         stmt.order_by(HistoricalGrievance.grievance_id.asc()).offset(offset).limit(limit)
@@ -1095,8 +1224,8 @@ def list_grievances(
 ) -> list[GrievanceDetailOut]:
     active_settings = _resolve_runtime_settings(request)
     stmt = select(Grievance)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1105,12 +1234,12 @@ def list_grievances(
             if department_id and department_id != actor.department_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only list grievances in their department.",
+                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only list grievances in their department.",
                 )
             stmt = stmt.where(Grievance.department_id == actor.department_id)
     if status_filter:
         stmt = stmt.where(Grievance.status == status_filter)
-    if department_id and (actor.actor_type != "OFFICER" or not actor.department_id):
+    if department_id and (actor.actor_type not in {"OFFICER", "SUPERVISOR"} or not actor.department_id):
         stmt = stmt.where(Grievance.department_id == department_id)
     if urgency:
         stmt = stmt.where(Grievance.urgency == urgency)
@@ -1302,8 +1431,8 @@ def get_incident(
     linked_rows = list(
         db.scalars(select(Grievance).where(Grievance.root_incident_id == incident.incident_id)).all()
     )
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1311,7 +1440,7 @@ def get_incident(
         if actor.department_id and not any(g.department_id == actor.department_id for g in linked_rows):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Incident does not belong to officer's authorized department.",
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Incident does not belong to actor's authorized department.",
             )
     linked_refs = [g.public_reference for g in linked_rows]
     privileged_mask_view = actor.actor_type in {"HUMAN_REVIEWER", "SUPERVISOR"}
@@ -1335,9 +1464,14 @@ def list_human_reviews(
     decision: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
+    actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
     db: Session = Depends(get_db),
 ) -> list[HumanReviewOut]:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HUMAN_REVIEW_ACCESS_FORBIDDEN: Department supervisors cannot access restricted human-review queues.",
+        )
     stmt = select(HumanReview)
     if decision:
         stmt = stmt.where(HumanReview.decision == decision)
@@ -1394,6 +1528,11 @@ def submit_human_review_decision(
     actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
     db: Session = Depends(get_db),
 ) -> HumanReviewOut:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HUMAN_REVIEW_ACCESS_FORBIDDEN: Department supervisors cannot record human-review decisions.",
+        )
     review, g = record_human_review_decision_tx(
         db,
         review_id=review_id,
@@ -1432,8 +1571,8 @@ def _fetch_audit_events(
     offset: int = 0,
 ) -> list[AuditEventOut]:
     stmt = select(AuditEvent)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1553,11 +1692,11 @@ def get_supervisor_sla_dashboard(
         )
 
     effective_dept_id = department_id
-    if actor.actor_type == "OFFICER" and actor.department_id:
+    if actor.actor_type in {"OFFICER", "SUPERVISOR"} and actor.department_id:
         if department_id and department_id != actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only query SLA dashboard metrics for their department.",
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only query SLA dashboard metrics for their department.",
             )
         effective_dept_id = actor.department_id
 
@@ -1878,10 +2017,15 @@ def list_notifications(
 @router.post("/dashboard/sla-risk/sweep", response_model=SlaSweepSummaryOut)
 def trigger_sla_sweep(
     request: Request,
-    _actor: ActorContext = Depends(require_roles("SUPERVISOR", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> SlaSweepSummaryOut:
     """Trigger an authorized idempotent SLA sweep to detect approaching/overdue deadlines."""
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: District-wide SLA sweep requires District Administrator authorization.",
+        )
     active_settings = _resolve_runtime_settings(request)
     summary = run_periodic_sla_sweep(
         db,

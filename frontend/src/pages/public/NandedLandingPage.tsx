@@ -159,19 +159,22 @@ export function NandedLandingPage() {
 
   const resolveAuthorizedDestination = (
     verifiedRole: StaffRole | 'CITIZEN',
-    selectedPortalHint?: PortalId
+    selectedPortalHint?: PortalId,
+    verifiedDepartmentId?: string | null
   ): string => {
     if (
       routeState?.from &&
       routeState.portal &&
-      PORTAL_ALLOWED_ROLES[routeState.portal].includes(verifiedRole)
+      PORTAL_ALLOWED_ROLES[routeState.portal].includes(verifiedRole) &&
+      !(routeState.portal === 'admin' && Boolean(verifiedDepartmentId)) &&
+      !(routeState.portal === 'human-review' && verifiedRole === 'SUPERVISOR' && Boolean(verifiedDepartmentId))
     ) {
       return routeState.from;
     }
     if (verifiedRole === 'CITIZEN') return '/citizen/dashboard';
     if (verifiedRole === 'OFFICER') return '/officer/dashboard';
     if (verifiedRole === 'HUMAN_REVIEWER') return '/human-review/dashboard';
-    if (selectedPortalHint === 'department') return '/department/dashboard';
+    if (verifiedDepartmentId || selectedPortalHint === 'department') return '/department/dashboard';
     return '/admin/dashboard';
   };
 
@@ -182,7 +185,7 @@ export function NandedLandingPage() {
         navigate(PORTAL_DEFAULT_ROUTE[targetPortal]);
         return;
       }
-      navigate(resolveAuthorizedDestination(currentStaff.role));
+      navigate(resolveAuthorizedDestination(currentStaff.role, undefined, currentStaff.departmentId));
       return;
     }
     if (currentCitizen) {
@@ -293,7 +296,18 @@ export function NandedLandingPage() {
         preferredPortal,
       });
       setPassword('');
-      navigate(resolveAuthorizedDestination(verified.role, preferredPortal), { replace: true });
+      const resolvedPortal: PortalId =
+        verified.role === 'SUPERVISOR'
+          ? verified.departmentId
+            ? 'department'
+            : preferredPortal === 'department'
+              ? 'department'
+              : 'admin'
+          : preferredPortal;
+      navigate(
+        resolveAuthorizedDestination(verified.role, resolvedPortal, verified.departmentId),
+        { replace: true }
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : t.landing.authFailedError);
     } finally {
