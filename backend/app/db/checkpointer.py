@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Iterable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -11,10 +12,11 @@ from langgraph.checkpoint.serde.base import CipherProtocol, SerializerProtocol
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg import Connection
+from psycopg import OperationalError as PsycopgOperationalError
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
-from app.core.config import Settings, settings
+from app.core.config import Settings, is_transaction_pooler_url, settings
 
 REQUIRED_CHECKPOINT_TABLES: tuple[str, ...] = (
     "checkpoint_migrations",
@@ -97,6 +99,40 @@ def _checkpoint_pool_kwargs() -> dict[str, object]:
     }
 
 
+def describe_checkpoint_connection_compatibility(
+    app_settings: Settings = settings,
+) -> dict[str, object]:
+    """Summarize verified Session Mode vs unverified Transaction Mode readiness for PostgresSaver."""
+    runtime_mode = (
+        app_settings.resolved_connection_mode(for_migrations=False)
+        if app_settings.is_postgres_configured()
+        else app_settings.db_connection_mode
+    )
+    mig_raw = app_settings.migration_database_url.strip()
+    migration_mode = (
+        app_settings.resolved_connection_mode(for_migrations=True)
+        if (mig_raw or app_settings.is_postgres_configured())
+        else "session"
+    )
+    return {
+        "runtime_mode": runtime_mode,
+        "migration_mode": migration_mode,
+        "migration_separation_active": bool(mig_raw),
+        "checkpoint_kwargs": {
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": "dict_row",
+        },
+        "session_mode_verified": True,
+        "transaction_mode_compatible": False,
+        "transaction_mode_blockers": [
+            "prepare_threshold=0 prepares every query immediately and fails under PgBouncer transaction pooling",
+            "PostgresSaver.put/put_writes use conn.pipeline() with autocommit=True (unverified on port 6543)",
+            "PostgresSaver.setup() runs CREATE INDEX CONCURRENTLY requiring Session/Direct connection",
+        ],
+    }
+
+
 def setup_postgres_checkpoint_tables(
     app_settings: Settings = settings,
     *,
@@ -104,6 +140,11 @@ def setup_postgres_checkpoint_tables(
 ) -> None:
     """Idempotently initialize LangGraph PostgresSaver tables using autocommit connection."""
     pg_uri = app_settings.resolve_checkpoint_postgres_uri(for_migrations=for_migrations)
+    if for_migrations and is_transaction_pooler_url(pg_uri):
+        raise RuntimeError(
+            "LangGraph checkpoint DDL setup (CREATE INDEX CONCURRENTLY) requires a Session Mode (:5432) "
+            "or Direct MIGRATION_DATABASE_URL, not Transaction Mode (:6543)."
+        )
     with Connection.connect(pg_uri, **_checkpoint_pool_kwargs()) as conn:
         saver = PostgresSaver(conn, serde=build_strict_jsonplus_serializer())
         saver.setup()
@@ -117,13 +158,39 @@ class CheckpointManager:
         app_settings: Settings = settings,
         *,
         allow_in_memory_fallback: bool = False,
-        min_pool_size: int = 1,
-        max_pool_size: int = 4,
+        min_pool_size: int | None = None,
+        max_pool_size: int | None = None,
+        pool_timeout_seconds: float | None = None,
+        pool_max_idle_seconds: float | None = None,
     ) -> None:
         self._settings = app_settings
         self._allow_in_memory_fallback = allow_in_memory_fallback
-        self._min_pool_size = min_pool_size
-        self._max_pool_size = max_pool_size
+        self._min_pool_size = (
+            app_settings.checkpoint_pool_min_size if min_pool_size is None else min_pool_size
+        )
+        self._max_pool_size = (
+            app_settings.checkpoint_pool_max_size if max_pool_size is None else max_pool_size
+        )
+        self._pool_timeout_seconds = (
+            app_settings.checkpoint_pool_timeout_seconds
+            if pool_timeout_seconds is None
+            else pool_timeout_seconds
+        )
+        self._pool_max_idle_seconds = (
+            app_settings.checkpoint_pool_max_idle_seconds
+            if pool_max_idle_seconds is None
+            else pool_max_idle_seconds
+        )
+        if self._min_pool_size < 0:
+            raise ValueError("checkpoint min_pool_size cannot be negative.")
+        if self._max_pool_size < 1:
+            raise ValueError("checkpoint max_pool_size must be at least 1.")
+        if self._max_pool_size < self._min_pool_size:
+            raise ValueError("checkpoint max_pool_size must be >= min_pool_size.")
+        if self._pool_timeout_seconds <= 0:
+            raise ValueError("checkpoint pool_timeout_seconds must be greater than 0.")
+        if self._pool_max_idle_seconds <= 0:
+            raise ValueError("checkpoint pool_max_idle_seconds must be greater than 0.")
         self._pool: ConnectionPool | None = None
         self._checkpointer: BaseCheckpointSaver | None = None
 
@@ -154,15 +221,37 @@ class CheckpointManager:
         # Fail closed if encryption key is absent/invalid before opening a PostgreSQL pool.
         serde = build_checkpoint_serializer(self._settings, require_encryption=True)
         pg_uri = self._settings.resolve_checkpoint_postgres_uri(for_migrations=False)
-        self._pool = ConnectionPool(
-            conninfo=pg_uri,
-            min_size=self._min_pool_size,
-            max_size=self._max_pool_size,
-            open=True,
-            kwargs=_checkpoint_pool_kwargs(),
-        )
-        self._checkpointer = PostgresSaver(self._pool, serde=serde)
-        return self._checkpointer
+        attempts = max(1, int(getattr(self._settings, "db_startup_retry_attempts", 2)))
+        last_exc: Exception | None = None
+        for attempt in range(attempts):
+            pool: ConnectionPool | None = None
+            try:
+                pool = ConnectionPool(
+                    conninfo=pg_uri,
+                    min_size=self._min_pool_size,
+                    max_size=self._max_pool_size,
+                    timeout=self._pool_timeout_seconds,
+                    max_idle=self._pool_max_idle_seconds,
+                    open=True,
+                    kwargs=_checkpoint_pool_kwargs(),
+                )
+                self._pool = pool
+                self._checkpointer = PostgresSaver(self._pool, serde=serde)
+                return self._checkpointer
+            except (PsycopgOperationalError, PoolTimeout, OSError) as exc:
+                last_exc = exc
+                if pool is not None:
+                    try:
+                        pool.close()
+                    except Exception:
+                        pass
+                self._pool = None
+                self._checkpointer = None
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(min(0.5, 0.1 * (2**attempt)))
+        assert last_exc is not None
+        raise last_exc
 
     def get_checkpointer(self) -> BaseCheckpointSaver:
         """Return active checkpointer instance, starting it if needed."""
@@ -188,8 +277,14 @@ class CheckpointManager:
         return {table: (table in present) for table in REQUIRED_CHECKPOINT_TABLES}
 
     def shutdown(self) -> None:
-        """Close the PostgreSQL connection pool cleanly."""
+        """Close the PostgreSQL connection pool cleanly and reset cached handles."""
         if self._pool is not None:
-            self._pool.close()
+            try:
+                self._pool.close()
+            finally:
+                self._pool = None
+                self._checkpointer = None
+        else:
+            self._checkpointer = None
             self._pool = None
         self._checkpointer = None

@@ -25,21 +25,34 @@ Copy-Item .env.example .env
 - `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT=mastermind-ai`, `LANGCHAIN_ENDPOINT=https://api.smith.langchain.com`
 - `CHROMA_PERSIST_DIRECTORY=./data/chroma`, `SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib`
 
+- `TRUSTED_PROXY_CIDRS` — Comma-separated or JSON list of reverse-proxy CIDRs (e.g., Render edge CIDRs) authorized to forward `X-Forwarded-For`. Leave empty if traffic hits the ASGI server directly.
+- `RATE_LIMIT_BACKEND=database`, `RATE_LIMIT_SENSITIVE_FAIL_CLOSED=true` — PostgreSQL-shared distributed rate limiter failing closed (`503`) on sensitive auth endpoints during DB outage.
+- `MASTER_CACHE_ENABLED=true`, `MASTER_CACHE_TTL_SECONDS=300.0`, `MASTER_CACHE_SYNC_INTERVAL_SECONDS=5.0` — Cross-worker versioned reference cache.
+- `SLA_SCHEDULER_LEASE_NAME=sla_periodic_sweep`, `SLA_SCHEDULER_LEASE_TTL_SECONDS=90.0`, `SLA_SCHEDULER_LEASE_RENEW_INTERVAL_SECONDS=25.0` — Single-leader DB lease settings across backend replicas.
+
 ---
 
-## 2. Database Migrations & Persistent Artifacts
+## 2. Database Migrations, Persistent Artifacts & Controlled Migration Procedure
 
-Run Alembic schema migrations safely without overwriting existing Supabase data:
+> **CRITICAL SCHEMA GATE:** Live Supabase currently sits at **`0007_intake_session_leases`**. Migrations `0008_grievance_review_concurrency`, `0009_distributed_sla_scheduler`, and `0010_caching_rate_limiting_indexes` MUST be applied before deploying updated ORM backend code.
 
-```powershell
-python -m alembic -c backend/alembic.ini upgrade head
-```
-
-Verify current head (`0003_production_indexes`):
-
-```powershell
-python -m alembic -c backend/alembic.ini current
-```
+### 10-Step Controlled Migration & Verification Runbook (Manual Operator Execution)
+1. **Database Backup:** Create a full Supabase snapshot / `pg_dump` backup prior to DDL changes.
+2. **Migration Dependency Verification:** Inspect `python -m alembic -c backend/alembic.ini current` (expected: `0007_intake_session_leases`) and `python -m alembic -c backend/alembic.ini history` (`0007 -> 0008 -> 0009 -> 0010`).
+3. **Controlled Migration Execution (Session/Direct Connection):** Using `MIGRATION_DATABASE_URL` (`:5432`, `DB_CONNECTION_MODE=session`), run:
+   ```powershell
+   python -m alembic -c backend/alembic.ini upgrade head
+   ```
+4. **Schema Verification:** Confirm `python -m alembic -c backend/alembic.ini current` reports `0010_caching_rate_limiting_indexes (head)`, verify `version` columns (`grievances`, `human_reviews`), `scheduler_leases`, `rate_limit_counters`, `cache_versions`, and Phase 6 composite indexes exist.
+5. **Live PostgreSQL Concurrency Tests:** Run row-lock and lease takeover checks against PostgreSQL:
+   `python -m pytest tests/test_phase2_step3_1_durable_leases_and_fencing.py tests/test_phase2_step4_2_human_review_concurrency.py tests/test_phase2_step4_3_grievance_concurrency.py tests/test_phase2_step4_4_incident_sla_concurrency.py -v`
+6. **Distributed Scheduler Tests:** Run `python -m pytest tests/test_phase5_distributed_sla_scheduler.py::test_postgresql_distributed_scheduler_lease_and_fencing -v`.
+7. **Distributed Rate-Limiter & Cache Tests:** Run `python -m pytest tests/test_phase6_caching_ratelimit_api.py::test_postgresql_distributed_rate_limit_and_cache_version -v`.
+8. **Backend Deployment:** Deploy backend container/service (`UVICORN_WORKERS=1`, `DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=2`, `CHECKPOINT_POOL_MIN_SIZE=1`, `CHECKPOINT_POOL_MAX_SIZE=2` to stay within Supabase's 15-client Session Pooler cap across up to 2 replicas + migration buffer).
+9. **Health & Readiness Verification:** Probe `GET /api/health` and `GET /api/health/ready?strict=true` -> confirm HTTP `200`, `health_state: "operational"`, `database.dialect: "postgresql"`, `checkpointer.persistent_postgres: true`, `sla_model.status: "ready"`, and `rag_vector_store.status: "ready"`.
+10. **Rollback Procedure:** Stop new backend traffic / revert backend container tag to previous release first, then downgrade schema safely using:
+    `python -m alembic -c backend/alembic.ini downgrade 0007_intake_session_leases`
+    (or restore pre-migration backup snapshot if post-deployment writes need point-in-time recovery).
 
 Verify/seed official master datasets (`20` departments, `30` categories, `800` synthetic historical grievances) and local AI artifacts (mounted on persistent storage at `/app/data/chroma` and `/app/data/models` in containers):
 
@@ -92,9 +105,11 @@ docker compose up -d
 Optional one-shot migration / artifact population inside the container:
 ```powershell
 docker compose exec backend python -m alembic -c backend/alembic.ini upgrade head
-docker compose exec backend python scripts/index_historical_grievances.py
+docker compose exec backend python scripts/index_historical_grievances.py --ensure-ready
 docker compose exec backend python scripts/train_sla_model.py
 ```
+
+> **Persistence & Startup Guard:** `mastermind_chroma` persists ChromaDB vectors across container restarts on a single Docker host. Cloud platforms without durable local volumes require mounting a persistent disk at `/app/data/chroma` (or setting `AUTO_BUILD_LOCAL_ARTIFACTS=true` on boot, which verifies vectorizer integrity, collection existence, and `indexed_vectors > 0` before indexing only when missing/empty/invalid). When `AUTO_BUILD_LOCAL_ARTIFACTS=false`, missing volumes intentionally keep RAG in truthful `degraded` readiness.
 
 Check container status and readiness:
 ```powershell
@@ -107,9 +122,9 @@ curl.exe -s http://127.0.0.1:8080/api/health/ready
 ## 5. Production Hosting Recommendations (Not Yet Deployed to Cloud)
 
 No cloud deployment has been executed yet. Recommended split architecture:
-1. **Database:** Supabase Managed PostgreSQL (`Session Pooler` URI for `MIGRATION_DATABASE_URL`, `Session` or `Transaction Pooler` for runtime `DATABASE_URL`).
-2. **Backend (Container):** Render Web Service / Railway / Fly.io / Cloud Run built from `backend/Dockerfile` with persistent disk mounted at `/app/data` (for `/app/data/chroma` and `/app/data/models`) and healthcheck path `/api/health/ready`. Set `RUN_MIGRATIONS_ON_STARTUP=false` for multi-replica zero-downtime deploys and run `python -m alembic -c backend/alembic.ini upgrade head` in a release job.
-3. **Frontend:** Static site on Vercel / Netlify (`VITE_API_BASE_URL=https://<backend-domain>`, `VITE_DEMO_PREVIEW_MODE=false`) OR Nginx container from `frontend/Dockerfile`.
+1. **Database:** Supabase Managed PostgreSQL (`Session Pooler :5432` URI for `MIGRATION_DATABASE_URL` and runtime `DATABASE_URL`; LangGraph `PostgresSaver` relies on `autocommit=True` + `prepare_threshold=0`, which requires Session Mode rather than Transaction Mode `:6543`). Enforce SSL (`sslmode=require`) and size pool limits to stay within the 15-client Session Pooler limit.
+2. **Backend (Container):** Render Web Service built from `backend/Dockerfile` with persistent disk mounted at `/app/data` (for `/app/data/chroma` and `/app/data/models`), HTTPS enforced by Render edge, `TRUSTED_PROXY_CIDRS` configured to Render's reverse-proxy CIDR, `CORS_ORIGINS` locked strictly to the Vercel frontend origin, `AUTO_BUILD_LOCAL_ARTIFACTS=true` on initial empty-disk boot, `RUN_MIGRATIONS_ON_STARTUP=false`, and healthcheck path `/api/health/ready`. Allocate at least 1 GB RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/sklearn models).
+3. **Frontend:** Static SPA deployed on Vercel (`npm run build` / `vite build`, `VITE_API_BASE_URL=https://<render-backend-domain>`, `VITE_DEMO_PREVIEW_MODE=false`, SPA rewrite fallback to `/index.html`, HTTPS enforced by Vercel).
 
 ---
 
