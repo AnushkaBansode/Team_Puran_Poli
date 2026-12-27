@@ -124,9 +124,9 @@ curl.exe -s http://127.0.0.1:8080/api/health/ready
 No cloud deployment has been executed yet. Target split architecture:
 1. **Database:** Existing Supabase Managed PostgreSQL (`Session Pooler :5432` URI for `MIGRATION_DATABASE_URL` and runtime `DATABASE_URL`; LangGraph `PostgresSaver` relies on `autocommit=True` + `prepare_threshold=0`, which requires Session Mode rather than Transaction Mode `:6543`). Enforce SSL (`sslmode=require`) and size pool limits (`DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=2`, `CHECKPOINT_POOL_MIN_SIZE=1`, `CHECKPOINT_POOL_MAX_SIZE=2`) to stay within Supabase's 15-client Session Pooler cap. Live schema sits at `0010_cache_ratelimit_indexes (head)`.
 2. **Backend (Render Native Python Runtime — NOT Docker):**
-   - **Runtime:** Python `3.13`
+   - **Runtime:** Python `3.13.13` (pinned via repository root `.python-version`; also set `PYTHON_VERSION=3.13.13` in Render Dashboard so Render does not default to Python `3.14.x`, where `scipy==1.15.2` / `scikit-learn==1.6.1` lack `cp314` binary wheels)
    - **Root Directory:** repository root (`.`)
-   - **Build Command:** `pip install -r backend/requirements.txt`
+   - **Build Command:** `pip install --only-binary=:all: -r backend/requirements.txt` (or `pip install -r backend/requirements.txt` on Python `3.13.13`, using prebuilt `cp313` binary wheels with no Fortran compiler needed)
    - **Start Command:** `python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path:** `/api/health/ready`
    - **Instance Sizing:** At least `1 GB` RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/scikit-learn); keep `--workers 1`.
@@ -145,6 +145,7 @@ No cloud deployment has been executed yet. Target split architecture:
 
 **Render Backend Service:**
 ```ini
+PYTHON_VERSION=3.13.13
 APP_ENV=production
 DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
 MIGRATION_DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
