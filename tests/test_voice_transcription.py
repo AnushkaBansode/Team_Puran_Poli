@@ -19,8 +19,10 @@ from app.db.base import Base  # noqa: E402
 from app.db.session import build_engine  # noqa: E402
 from app.main import create_application  # noqa: E402
 from app.services.llm_client import (  # noqa: E402
+    GeminiInvocationError,
     GeminiStructuredClient,
     GeminiTranscriptionSchema,
+    classify_gemini_error,
 )
 
 
@@ -310,3 +312,149 @@ def test_transcribe_endpoint_validation_rbac_and_failure_modes(voice_transcribe_
         files={"audio_file": ("voice.webm", b"WEBM", "audio/webm")},
     )
     assert missing_key.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("code", "payload", "expected_category", "expected_status"),
+    [
+        (
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "message": "API key not valid. Please pass a valid API key. AIzaSecretLeakExample123456",
+                    "status": "INVALID_ARGUMENT",
+                    "details": [{"reason": "API_KEY_INVALID"}],
+                }
+            },
+            "authentication",
+            "INVALID_ARGUMENT",
+        ),
+        (
+            403,
+            {
+                "error": {
+                    "code": 403,
+                    "message": "Your API key was reported as leaked. Please use another API key.",
+                    "status": "PERMISSION_DENIED",
+                }
+            },
+            "permission",
+            "PERMISSION_DENIED",
+        ),
+        (
+            404,
+            {
+                "error": {
+                    "code": 404,
+                    "message": "models/gemini-3.5-flash is not found for API version v1beta.",
+                    "status": "NOT_FOUND",
+                }
+            },
+            "invalid_model",
+            "NOT_FOUND",
+        ),
+        (
+            429,
+            {
+                "error": {
+                    "code": 429,
+                    "message": "Resource has been exhausted (e.g. check quota).",
+                    "status": "RESOURCE_EXHAUSTED",
+                }
+            },
+            "quota",
+            "RESOURCE_EXHAUSTED",
+        ),
+        (
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "message": "Unable to process input image/audio stream with Bearer secretTok999",
+                    "status": "INVALID_ARGUMENT",
+                }
+            },
+            "invalid_request",
+            "INVALID_ARGUMENT",
+        ),
+        (
+            418,
+            {
+                "error": {
+                    "code": 418,
+                    "message": "Unrecognized client error",
+                    "status": "FAILED_PRECONDITION",
+                }
+            },
+            "other_client_error",
+            "FAILED_PRECONDITION",
+        ),
+    ],
+)
+def test_gemini_client_error_classification_and_redaction(
+    code: int,
+    payload: dict[str, object],
+    expected_category: str,
+    expected_status: str,
+):
+    from google.genai.errors import ClientError
+
+    err = ClientError(code, payload)
+    diag = classify_gemini_error(err, model_name="gemini-3.5-flash")
+    assert diag["category"] == expected_category
+    assert diag["http_status"] == code
+    assert diag["provider_code"] == expected_status
+    assert diag["model"] == "gemini-3.5-flash"
+    assert "AIzaSecretLeakExample123456" not in diag["provider_message"]
+    assert "secretTok999" not in diag["provider_message"]
+
+
+def test_transcribe_audio_logs_safe_structured_client_error_diagnostics(caplog: pytest.LogCaptureFixture):
+    from google.genai.errors import ClientError
+
+    secret_key = "AIzaTestSuperSecretKey999999"
+    cfg = Settings(
+        _env_file=None,
+        gemini_api_key=secret_key,
+        gemini_model="gemini-3.5-flash",
+        gemini_max_retries=0,
+    )
+
+    def _fail_client_error(*, model, contents, config):
+        raise ClientError(
+            403,
+            {
+                "error": {
+                    "code": 403,
+                    "status": "PERMISSION_DENIED",
+                    "message": f"Access denied for api_key={secret_key} Bearer rawTok123",
+                }
+            },
+        )
+
+    client = GeminiStructuredClient(
+        app_settings=cfg,
+        client_factory=lambda _k, _t: _FakeGenAiClient(_fail_client_error),
+    )
+
+    with caplog.at_level("WARNING", logger="app.services.llm_client"):
+        with pytest.raises(GeminiInvocationError):
+            client.transcribe_audio(
+                audio_bytes=b"SENSITIVE_AUDIO_PAYLOAD_BYTES",
+                mime_type="audio/webm",
+                language_hint="mr",
+            )
+
+    assert len(caplog.records) == 1
+    rec = caplog.records[0]
+    msg = rec.getMessage()
+    assert "ClientError" in msg
+    assert "category=permission" in msg
+    assert "http_status=403" in msg
+    assert "provider_code=PERMISSION_DENIED" in msg
+    assert "model=gemini-3.5-flash" in msg
+    assert secret_key not in msg
+    assert "rawTok123" not in msg
+    assert "SENSITIVE_AUDIO_PAYLOAD_BYTES" not in msg
+    assert getattr(rec, "gemini_error", {}).get("category") == "permission"
