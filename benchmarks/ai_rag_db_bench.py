@@ -89,7 +89,7 @@ def run_ai_rag_and_db_microbenchmarks(
         rate_limit_enabled=True,
         pool_size=3,
         max_overflow=2,
-        pool_timeout=2.0,
+        pool_timeout=15.0,
     )
     SessionMaker = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 

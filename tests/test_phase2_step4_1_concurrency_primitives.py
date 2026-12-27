@@ -126,7 +126,7 @@ def test_alembic_migration_0008_upgrade_and_downgrade_preserves_data(
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "0008_grievance_review_concurrency"
+    assert mod.revision == "0008_concurrency_versioning"
     assert mod.down_revision == "0007_intake_session_leases"
 
     db_file = tmp_path / "alembic_41.db"
@@ -167,7 +167,7 @@ def test_alembic_migration_0008_upgrade_and_downgrade_preserves_data(
             )
 
         # Upgrade to 0008 and confirm existing records preserved with version=1
-        command.upgrade(cfg, "0008_grievance_review_concurrency")
+        command.upgrade(cfg, "0008_concurrency_versioning")
         insp_after = inspect(engine)
         assert "version" in {c["name"] for c in insp_after.get_columns("grievances")}
         assert "version" in {c["name"] for c in insp_after.get_columns("human_reviews")}

@@ -55,7 +55,7 @@ def _seed_isolated_benchmark_db(db_url: str, *, grievance_count: int = 36) -> di
         live_settings.database_url = db_url
         live_settings.migration_database_url = ""
         cfg = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
-        alembic_command.upgrade(cfg, "0010_caching_rate_limiting_indexes")
+        alembic_command.upgrade(cfg, "0010_cache_ratelimit_indexes")
     finally:
         live_settings.database_url = prev_db_url
         live_settings.migration_database_url = prev_mig_url
