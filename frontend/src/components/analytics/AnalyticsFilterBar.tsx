@@ -11,6 +11,7 @@ import {
 import {
   localizeCategoryName,
   localizeDepartmentName,
+  localizeLocationText,
   localizeStatus,
   type AnalyticsCopy,
 } from '../../i18n/analyticsCopy';
@@ -84,10 +85,10 @@ export function AnalyticsFilterBar({
     });
   }
   if (applied.taluka) {
-    activeChips.push({ key: 'taluka', label: `${copy.filters.taluka}: ${applied.taluka}` });
+    activeChips.push({ key: 'taluka', label: `${copy.filters.taluka}: ${localizeLocationText(copy, applied.taluka)}` });
   }
   if (applied.locality) {
-    activeChips.push({ key: 'locality', label: `${copy.filters.locality}: ${applied.locality}` });
+    activeChips.push({ key: 'locality', label: `${copy.filters.locality}: ${localizeLocationText(copy, applied.locality)}` });
   }
   if (applied.status) {
     activeChips.push({
@@ -360,14 +361,14 @@ export function AnalyticsFilterBar({
             name="taluka"
             disabled={disabled}
             value={draft.taluka}
-            title={draft.taluka || copy.filters.allTalukas}
+            title={draft.taluka ? localizeLocationText(copy, draft.taluka) : copy.filters.allTalukas}
             onChange={(e) => onDraftChange({ taluka: e.target.value })}
             className={selectBase}
           >
             <option value="">{copy.filters.allTalukas}</option>
             {(options?.talukas ?? []).map((taluka) => (
               <option key={taluka} value={taluka}>
-                {taluka}
+                {localizeLocationText(copy, taluka)}
               </option>
             ))}
           </select>
@@ -382,14 +383,14 @@ export function AnalyticsFilterBar({
             name="locality"
             disabled={disabled}
             value={draft.locality}
-            title={draft.locality || copy.filters.allLocalities}
+            title={draft.locality ? localizeLocationText(copy, draft.locality) : copy.filters.allLocalities}
             onChange={(e) => onDraftChange({ locality: e.target.value })}
             className={selectBase}
           >
             <option value="">{copy.filters.allLocalities}</option>
             {(options?.localities ?? []).map((loc) => (
               <option key={loc} value={loc}>
-                {loc}
+                {localizeLocationText(copy, loc)}
               </option>
             ))}
           </select>
@@ -442,6 +443,15 @@ export function AnalyticsFilterBar({
           </button>
         </div>
       </form>
+
+      {isDirty && !validationError ? (
+        <p
+          role="status"
+          className="mt-2.5 text-xs font-medium text-indigo-800 dark:text-indigo-200"
+        >
+          {copy.filters.unsavedChangesHint}
+        </p>
+      ) : null}
 
       {validationError ? (
         <p role="alert" className="mt-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">

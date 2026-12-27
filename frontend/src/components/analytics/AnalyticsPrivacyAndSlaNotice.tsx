@@ -46,6 +46,18 @@ export function AnalyticsPrivacyAndSlaNotice({
     localizedNotices.push(copy.privacyPanel.noticeResidualRisk);
   }
 
+  const hasSeededTestModel = sla.model_versions.some((v) =>
+    /^(seeded-test|test-|mock-)/i.test(v.trim())
+  );
+  const hasUnknownModel = sla.model_versions.some((v) => {
+    const clean = v.trim();
+    return (
+      !clean.startsWith('sklearn-sla-predictor-v1') &&
+      clean !== 'deterministic-sla-fallback-v1' &&
+      !/^(seeded-test|test-|mock-)/i.test(clean)
+    );
+  });
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
       {/* SLA Compliance & Provenance */}
@@ -64,6 +76,16 @@ export function AnalyticsPrivacyAndSlaNotice({
             {sla.is_synthetic_model ? (
               <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 {copy.slaPanel.syntheticModelBadge}
+              </span>
+            ) : null}
+            {hasSeededTestModel ? (
+              <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-200">
+                {copy.slaPanel.seededTestModelBadge}
+              </span>
+            ) : null}
+            {hasUnknownModel ? (
+              <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-800 dark:bg-slate-700 dark:text-slate-100">
+                {copy.slaPanel.unknownModelBadge}
               </span>
             ) : null}
           </div>

@@ -109,7 +109,7 @@ export function AnalyticsLocationDistribution({
           {copy.charts.noDataInSection}
         </p>
       ) : viewMode === 'chart' ? (
-        <div className="space-y-3 lg:max-h-[320px] lg:overflow-y-auto lg:pr-1">
+        <div className="space-y-3 [scrollbar-color:rgba(100,116,139,0.45)_transparent] [scrollbar-width:thin] lg:max-h-[320px] lg:overflow-y-auto lg:pr-1 dark:[scrollbar-color:rgba(148,163,184,0.35)_#0D132B]">
           {items.map((loc) => {
             const talukaLabel = localizeLocationText(copy, loc.taluka, loc.is_protected_location);
             const localityLabel = loc.locality
@@ -192,7 +192,7 @@ export function AnalyticsLocationDistribution({
             <MoveHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{copy.tables.scrollHint}</span>
           </p>
-          <div className="overflow-x-auto lg:max-h-[320px] lg:overflow-y-auto">
+          <div className="overflow-x-auto [scrollbar-color:rgba(100,116,139,0.45)_transparent] [scrollbar-width:thin] lg:max-h-[320px] lg:overflow-y-auto dark:[scrollbar-color:rgba(148,163,184,0.35)_#0D132B]">
             <table className="w-full min-w-[460px] text-left text-xs">
               <thead className="sticky top-0 bg-white dark:bg-[#111735]">
                 <tr className="border-b border-slate-200 text-[11px] uppercase tracking-[0.06em] text-slate-600 dark:border-slate-700 dark:text-slate-300">

@@ -165,7 +165,7 @@ export function AnalyticsMonthlyTrendChart({
             </p>
           ) : null}
 
-          <div className="overflow-x-auto pb-1">
+          <div className="overflow-x-auto pb-1 [scrollbar-color:rgba(100,116,139,0.45)_transparent] [scrollbar-width:thin] dark:[scrollbar-color:rgba(148,163,184,0.35)_#0D132B]">
             <svg
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
               className="h-auto max-h-[210px] w-full min-w-[560px]"
@@ -339,7 +339,7 @@ export function AnalyticsMonthlyTrendChart({
             <MoveHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{copy.tables.scrollHint}</span>
           </p>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto [scrollbar-color:rgba(100,116,139,0.45)_transparent] [scrollbar-width:thin] dark:[scrollbar-color:rgba(148,163,184,0.35)_#0D132B]">
             <table className="w-full min-w-[440px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] uppercase tracking-[0.06em] text-slate-600 dark:border-slate-700 dark:text-slate-300">

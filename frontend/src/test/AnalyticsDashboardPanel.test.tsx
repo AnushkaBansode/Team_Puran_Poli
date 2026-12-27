@@ -132,59 +132,65 @@ describe('AnalyticsDashboardPanel', () => {
     expect(within(geoSection).getByText('<5')).toBeInTheDocument();
   });
 
-  it('validates date range, applies shared filters, switches datasets, and resets cleanly', async () => {
-    const fetchSummary = vi.fn().mockImplementation(async (filters) =>
-      filters.dataset === 'synthetic_history' ? PREVIEW_SYNTHETIC_SUMMARY : PREVIEW_LIVE_SUMMARY
-    );
-    const client: AnalyticsServiceClient = {
-      fetchSummary,
-      fetchExportBundle: vi.fn().mockResolvedValue(buildPreviewExportBundle(PREVIEW_LIVE_SUMMARY)),
-    };
+  it(
+    'validates date range, applies shared filters, switches datasets, and resets cleanly',
+    { timeout: 10000 }, // Narrow timeout override: runs ~2.8s isolated, hits ~5.4s under 5-file parallel load
+    async () => {
+      const fetchSummary = vi.fn().mockImplementation(async (filters) =>
+        filters.dataset === 'synthetic_history' ? PREVIEW_SYNTHETIC_SUMMARY : PREVIEW_LIVE_SUMMARY
+      );
+      const client: AnalyticsServiceClient = {
+        fetchSummary,
+        fetchExportBundle: vi.fn().mockResolvedValue(buildPreviewExportBundle(PREVIEW_LIVE_SUMMARY)),
+      };
 
-    renderWithProviders(client);
-    await waitFor(() => expect(fetchSummary).toHaveBeenCalledTimes(1));
+      renderWithProviders(client);
+      await waitFor(() => expect(fetchSummary).toHaveBeenCalledTimes(1));
 
-    // Invalid date range blocks API call
-    fireEvent.change(screen.getByLabelText('From Date'), { target: { value: '2026-12-20' } });
-    fireEvent.change(screen.getByLabelText('To Date'), { target: { value: '2026-12-01' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Filters' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('From Date must be on or before To Date.');
-    expect(fetchSummary).toHaveBeenCalledTimes(1);
+      // Invalid date range blocks API call
+      fireEvent.change(screen.getByLabelText('From Date'), { target: { value: '2026-12-20' } });
+      expect(
+        screen.getByText('Filter selections changed — click Apply Filters to update results.')
+      ).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('To Date'), { target: { value: '2026-12-01' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Apply Filters' }));
+      expect(screen.getByRole('alert')).toHaveTextContent('From Date must be on or before To Date.');
+      expect(fetchSummary).toHaveBeenCalledTimes(1);
 
-    // Valid filters + dataset switch
-    fireEvent.change(screen.getByLabelText('From Date'), { target: { value: '2026-07-01' } });
-    fireEvent.change(screen.getByLabelText('To Date'), { target: { value: '2026-12-31' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Synthetic Archive (Demo)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Filters' }));
+      // Valid filters + dataset switch
+      fireEvent.change(screen.getByLabelText('From Date'), { target: { value: '2026-07-01' } });
+      fireEvent.change(screen.getByLabelText('To Date'), { target: { value: '2026-12-31' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Synthetic Archive (Demo)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Apply Filters' }));
 
-    await waitFor(() => {
-      expect(fetchSummary).toHaveBeenCalledTimes(2);
+      await waitFor(() => {
+        expect(fetchSummary).toHaveBeenCalledTimes(2);
+      });
+      expect(fetchSummary).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          dataset: 'synthetic_history',
+          date_from: '2026-07-01',
+          date_to: '2026-12-31',
+        }),
+        expect.anything()
+      );
+      expect(
+        screen.getByText(/Viewing synthetic test data \(SYNTHETIC_DEMO\)/)
+      ).toBeInTheDocument();
+      expect(screen.getAllByText('Not Available (historical archive)').length).toBeGreaterThanOrEqual(1);
+      const kpiRegionSyn = screen.getByLabelText('Key grievance performance indicators');
+      expect(within(kpiRegionSyn).getByText('Resolved Past SLA')).toBeInTheDocument();
+      expect(within(kpiRegionSyn).getByText('Historical SLA')).toBeInTheDocument();
+      expect(within(kpiRegionSyn).queryByText('Confirmed Overdue')).not.toBeInTheDocument();
+      expect(within(kpiRegionSyn).getByText(/18 within SLA/)).toBeInTheDocument();
+
+      // Reset returns to live empty filters
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      await waitFor(() => {
+        expect(fetchSummary).toHaveBeenCalledTimes(3);
+      });
+      expect(fetchSummary).toHaveBeenLastCalledWith(EMPTY_ANALYTICS_FILTERS, expect.anything());
     });
-    expect(fetchSummary).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        dataset: 'synthetic_history',
-        date_from: '2026-07-01',
-        date_to: '2026-12-31',
-      }),
-      expect.anything()
-    );
-    expect(
-      screen.getByText(/Viewing synthetic test data \(SYNTHETIC_DEMO\)/)
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Not Available (historical archive)').length).toBeGreaterThanOrEqual(1);
-    const kpiRegionSyn = screen.getByLabelText('Key grievance performance indicators');
-    expect(within(kpiRegionSyn).getByText('Resolved Past SLA')).toBeInTheDocument();
-    expect(within(kpiRegionSyn).getByText('Historical SLA')).toBeInTheDocument();
-    expect(within(kpiRegionSyn).queryByText('Confirmed Overdue')).not.toBeInTheDocument();
-    expect(within(kpiRegionSyn).getByText(/18 within SLA/)).toBeInTheDocument();
-
-    // Reset returns to live empty filters
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    await waitFor(() => {
-      expect(fetchSummary).toHaveBeenCalledTimes(3);
-    });
-    expect(fetchSummary).toHaveBeenLastCalledWith(EMPTY_ANALYTICS_FILTERS, expect.anything());
-  });
 
   it('exports aggregate CSV using /api/analytics/export-bundle with metadata and suppression', async () => {
     const fetchExportBundle = vi
@@ -244,13 +250,13 @@ describe('AnalyticsDashboardPanel', () => {
     const sla = live.sla_performance;
     expect(
       (sla.confirmed_overdue_open_count ?? 0) +
-        (sla.open_within_deadline_count ?? 0) +
-        (sla.open_missing_due_at_count ?? 0)
+      (sla.open_within_deadline_count ?? 0) +
+      (sla.open_missing_due_at_count ?? 0)
     ).toBe(61);
     expect(
       (sla.confirmed_overdue_resolved_count ?? 0) +
-        (sla.resolved_within_sla_count ?? 0) +
-        (sla.resolved_missing_sla_baseline_count ?? 0)
+      (sla.resolved_within_sla_count ?? 0) +
+      (sla.resolved_missing_sla_baseline_count ?? 0)
     ).toBe(85);
     const riskBandSum = Object.values(sla.risk_band_counts_open_non_overdue ?? {}).reduce(
       (s, v) => s + v,
@@ -575,7 +581,7 @@ describe('AnalyticsDashboardPanel', () => {
     expect(screen.getAllByText('स्वच्छता').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('पाइपलाइन रिसाव एवं कम दबाव').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('नागरिक जानकारी की प्रतीक्षा').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/लाइव समूहीकरण:/)).toBeInTheDocument();
+    expect(screen.getByText(/लाइव वर्गीकरण:/)).toBeInTheDocument();
     expect(screen.getByText(/सभी नागरिक पहचानकर्ता/)).toBeInTheDocument();
     expect(screen.getByText(/मासिक प्रवृत्तियाँ Asia\/Kolkata/)).toBeInTheDocument();
     expect(screen.getByText(/कृत्रिम प्रीव्यू डेटा:/)).toBeInTheDocument();
@@ -590,7 +596,7 @@ describe('AnalyticsDashboardPanel', () => {
     const { unmount: unmountMr } = renderWithProviders(client);
     expect(screen.getByText('तक्रार विश्लेषण व नियंत्रण डॅशबोर्ड')).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByText('पुष्ट कालबाह्य प्रकरणे')).toBeInTheDocument()
+      expect(screen.getByText('मुदत उलटलेल्या तक्रारी')).toBeInTheDocument()
     );
     expect(screen.getAllByText('प्रलंबित तक्रारी').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('निकाली काढलेल्या तक्रारी').length).toBeGreaterThanOrEqual(1);
@@ -598,8 +604,8 @@ describe('AnalyticsDashboardPanel', () => {
     expect(screen.getAllByText('पाणीपुरवठा').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('स्वच्छता').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('जलवाहिनी गळती व कमी दाब').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('नागरिकांच्या माहितीची प्रतीक्षा').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/थेट समूहीकरण:/)).toBeInTheDocument();
+    expect(screen.getAllByText('नागरिकांकडून माहिती मिळण्याची प्रतीक्षा').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/थेट वर्गीकरण:/)).toBeInTheDocument();
     expect(screen.getByText(/सर्व नागरिक ओळखकर्ता/)).toBeInTheDocument();
     expect(screen.getByText(/मासिक प्रवृत्ती Asia\/Kolkata/)).toBeInTheDocument();
     expect(screen.getByText(/कृत्रिम प्रीव्यू डेटा:/)).toBeInTheDocument();
@@ -612,6 +618,10 @@ describe('AnalyticsDashboardPanel', () => {
       fetchSummary: vi.fn().mockResolvedValue({
         ...PREVIEW_SYNTHETIC_SUMMARY,
         warnings: [...PREVIEW_SYNTHETIC_SUMMARY.warnings, 'RAW_BACKEND_NOTICE_XYZ'],
+        sla_performance: {
+          ...PREVIEW_SYNTHETIC_SUMMARY.sla_performance,
+          model_versions: ['seeded-test-ml-v1', 'custom-vendor-v9'],
+        },
       }),
       fetchExportBundle: vi.fn(),
     };
@@ -621,6 +631,8 @@ describe('AnalyticsDashboardPanel', () => {
     );
     expect(screen.getByText('RAW_BACKEND_NOTICE_XYZ')).toBeInTheDocument();
     expect(screen.getByText(/कृत्रिम चाचणी डेटा \(SYNTHETIC_DEMO\):/)).toBeInTheDocument();
+    expect(screen.getByText('कृत्रिम चाचणी अंदाज')).toBeInTheDocument();
+    expect(screen.getByText('असत्यापित / अज्ञात मॉडेल')).toBeInTheDocument();
     unmountSynMr();
 
     // Verify Sign In CTA localization on 401 in Marathi
