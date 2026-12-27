@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+    gemini_max_retries: int = Field(default=1, ge=0, le=3)
+    db_startup_retry_attempts: int = Field(default=2, ge=1, le=5)
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""
     langsmith_project: str = "mastermind-ai"
@@ -100,13 +102,37 @@ class Settings(BaseSettings):
     password_reset_base_url: str = "http://localhost:5174/forgot-password"
     password_reset_token_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
     rate_limit_enabled: bool = True
+    rate_limit_backend: Literal["database", "memory"] = "database"
+    rate_limit_sensitive_fail_closed: bool = True
+    trusted_proxy_cidrs: list[str] = Field(default_factory=list)
     auth_rate_limit_requests: int = Field(default=60, ge=1, le=5000)
     auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    auth_login_rate_limit_requests: int = Field(default=20, ge=1, le=5000)
+    auth_register_rate_limit_requests: int = Field(default=15, ge=1, le=5000)
+    auth_register_rate_limit_window_seconds: int = Field(default=300, ge=1, le=86400)
+    auth_reset_rate_limit_requests: int = Field(default=10, ge=1, le=5000)
+    auth_reset_rate_limit_window_seconds: int = Field(default=300, ge=1, le=86400)
     intake_rate_limit_requests: int = Field(default=60, ge=1, le=5000)
     intake_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    voice_rate_limit_requests: int = Field(default=20, ge=1, le=5000)
+    voice_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    ai_endpoint_rate_limit_requests: int = Field(default=30, ge=1, le=5000)
+    ai_endpoint_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    public_api_rate_limit_requests: int = Field(default=120, ge=1, le=10000)
+    public_api_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    master_cache_enabled: bool = True
+    master_cache_ttl_seconds: float = Field(default=300.0, ge=0.05, le=86400.0)
+    master_cache_sync_interval_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
+    dashboard_cache_ttl_seconds: float = Field(default=15.0, ge=0.05, le=300.0)
+    slow_request_threshold_ms: float = Field(default=500.0, ge=10.0, le=60000.0)
+    slow_query_threshold_ms: float = Field(default=100.0, ge=5.0, le=30000.0)
     voice_max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     sla_sweep_enabled: bool = True
     sla_sweep_interval_seconds: float = Field(default=300.0, ge=0.05, le=86400.0)
+    sla_sweep_batch_size: int = Field(default=100, ge=1, le=2000)
+    sla_scheduler_lease_name: str = Field(default="sla_periodic_sweep", min_length=1, max_length=64)
+    sla_scheduler_lease_ttl_seconds: float = Field(default=90.0, ge=0.1, le=3600.0)
+    sla_scheduler_lease_renew_interval_seconds: float = Field(default=25.0, ge=0.02, le=600.0)
     sla_warning_hours: float = Field(default=24.0, ge=1.0, le=720.0)
     sla_escalation_hours: float = Field(default=12.0, ge=0.5, le=720.0)
     intake_lease_ttl_seconds: float = Field(default=60.0, ge=0.1, le=3600.0)

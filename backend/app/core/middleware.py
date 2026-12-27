@@ -1,21 +1,29 @@
-"""Reliability, correlation, rate-limiting, and sanitized error-handling middleware (Stage 5.1)."""
+"""Reliability, correlation, distributed rate-limiting, timing, and error-handling middleware (Phase 6)."""
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
 import logging
 import re
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import InterfaceError, OperationalError, TimeoutError as SQLAlchemyTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings, settings
+from app.services.rate_limit_service import (
+    DistributedRateLimiter,
+    RateLimitDecision,
+    SlidingWindowRateLimiter,
+    extract_client_ip,
+)
 
 logger = logging.getLogger("mastermind.security")
 
@@ -46,73 +54,65 @@ def sanitize_public_error_text(detail: object) -> str:
     return _SECRET_LEAK_RE.sub("[REDACTED]", text)[:300]
 
 
-class SlidingWindowRateLimiter:
-    """Thread-safe in-memory sliding-window rate limiter keyed by (bucket, client_ip)."""
-
-    def __init__(self, app_settings: Settings = settings) -> None:
-        self._settings = app_settings
-        self._lock = threading.Lock()
-        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-
-    def _bucket_policy(self, path: str) -> tuple[str, int, int] | None:
-        if path.startswith("/api/auth/"):
-            return (
-                "auth",
-                int(self._settings.auth_rate_limit_requests),
-                int(self._settings.auth_rate_limit_window_seconds),
-            )
-        if path.startswith("/api/intake/"):
-            return (
-                "intake",
-                int(self._settings.intake_rate_limit_requests),
-                int(self._settings.intake_rate_limit_window_seconds),
-            )
-        return None
-
-    def check(self, *, path: str, client_ip: str, now: float | None = None) -> tuple[bool, int, int, int]:
-        """Record a request if permitted.
-
-        Returns `(allowed, limit, remaining, retry_after_seconds)`.
-        """
-        if not self._settings.rate_limit_enabled:
-            return True, 0, 0, 0
-
-        policy = self._bucket_policy(path)
-        if policy is None:
-            return True, 0, 0, 0
-
-        bucket, max_requests, window_seconds = policy
-        current = now if now is not None else time.monotonic()
-        cutoff = current - window_seconds
-        key = (bucket, client_ip or "unknown")
-
-        with self._lock:
-            queue = self._hits[key]
-            while queue and queue[0] <= cutoff:
-                queue.popleft()
-
-            if len(queue) >= max_requests:
-                oldest = queue[0]
-                retry_after = max(1, int(window_seconds - (current - oldest)) + 1)
-                return False, max_requests, 0, retry_after
-
-            queue.append(current)
-            remaining = max(0, max_requests - len(queue))
-            return True, max_requests, remaining, 0
-
-    def reset(self) -> None:
-        """Clear all recorded windows (primarily for deterministic automated testing)."""
-        with self._lock:
-            self._hits.clear()
+_PERF_LOGGER = logging.getLogger("mastermind.performance")
 
 
-def _extract_client_ip(request: Request) -> str:
-    forwarded_for = (request.headers.get("X-Forwarded-For") or "").strip()
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+def _extract_client_ip(
+    request: Request,
+    *,
+    app_settings: Settings = settings,
+) -> str:
+    return extract_client_ip(request, trusted_proxy_cidrs=app_settings.trusted_proxy_cidrs)
+
+
+def _install_query_timing_hooks(app: FastAPI, *, db_engine: Engine | None, app_settings: Settings) -> None:
+    """Attach thread-safe SQL duration telemetry on runtime engines without exposing SQL params."""
+    perf_lock = threading.Lock()
+    perf_state: dict[str, Any] = {
+        "total_queries": 0,
+        "slow_queries": 0,
+        "max_query_ms": 0.0,
+        "last_request_ms": 0.0,
+        "slow_requests": 0,
+        "total_requests": 0,
+        "status_2xx": 0,
+        "status_4xx": 0,
+        "status_5xx": 0,
+        "auth_failures": 0,
+        "rate_limited_429": 0,
+        "lock_contention_409": 0,
+        "pool_timeouts": 0,
+        "db_errors": 0,
+    }
+    app.state.perf_metrics = perf_state
+    app.state.perf_lock = perf_lock
+
+    if db_engine is None or getattr(db_engine, "_mastermind_perf_hooked", False):
+        return
+
+    threshold_ms = float(app_settings.slow_query_threshold_ms)
+
+    @event.listens_for(db_engine, "before_cursor_execute")
+    def _before_sql(conn, cursor, statement, parameters, context, executemany):
+        if context is not None:
+            context._mastermind_sql_start = time.perf_counter()
+
+    @event.listens_for(db_engine, "after_cursor_execute")
+    def _after_sql(conn, cursor, statement, parameters, context, executemany):
+        started = getattr(context, "_mastermind_sql_start", None) if context is not None else None
+        if started is None:
+            return
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        with perf_lock:
+            perf_state["total_queries"] += 1
+            if elapsed_ms > perf_state["max_query_ms"]:
+                perf_state["max_query_ms"] = round(elapsed_ms, 2)
+            if elapsed_ms >= threshold_ms:
+                perf_state["slow_queries"] += 1
+                verb = str(statement or "").lstrip().split(" ", 1)[0].upper()[:16]
+                _PERF_LOGGER.warning("Slow SQL query detected op=%s duration_ms=%.2f", verb, elapsed_ms)
+
+    db_engine._mastermind_perf_hooked = True  # type: ignore[attr-defined]
 
 
 def _apply_security_headers(response: Response, *, request_id: str, path: str) -> None:
@@ -124,45 +124,134 @@ def _apply_security_headers(response: Response, *, request_id: str, path: str) -
         response.headers.setdefault("Cache-Control", "no-store")
 
 
-def install_reliability_middleware(app: FastAPI, *, app_settings: Settings = settings) -> None:
-    """Attach X-Request-ID correlation, sliding-window rate limiting, and sanitized error handlers."""
+def install_reliability_middleware(
+    app: FastAPI,
+    *,
+    app_settings: Settings = settings,
+    db_engine: Engine | None = None,
+) -> None:
+    """Attach X-Request-ID correlation, distributed rate limiting, latency telemetry, and sanitized handlers."""
     limiter = getattr(app.state, "rate_limiter", None)
-    if not isinstance(limiter, SlidingWindowRateLimiter):
-        limiter = SlidingWindowRateLimiter(app_settings=app_settings)
+    if not isinstance(limiter, (DistributedRateLimiter, SlidingWindowRateLimiter)):
+        limiter = DistributedRateLimiter(app_settings=app_settings, db_engine=db_engine)
         app.state.rate_limiter = limiter
+    elif isinstance(limiter, DistributedRateLimiter) and db_engine is not None:
+        limiter.attach_engine(db_engine)
+
+    _install_query_timing_hooks(app, db_engine=db_engine, app_settings=app_settings)
 
     @app.middleware("http")
     async def request_correlation_and_rate_limit_middleware(
         request: Request,
         call_next: Callable[[Request], Response],
     ) -> Response:
+        req_started = time.perf_counter()
         request_id = resolve_request_id(request)
         path = request.url.path
         active_limiter = getattr(request.app.state, "rate_limiter", limiter)
+        client_ip = _extract_client_ip(request, app_settings=app_settings)
 
-        allowed, limit, remaining, retry_after = active_limiter.check(
-            path=path,
-            client_ip=_extract_client_ip(request),
-        )
-        if not allowed:
-            resp = JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "error": "rate_limit_exceeded",
-                    "detail": "Rate limit exceeded. Please wait before retrying.",
-                    "request_id": request_id,
-                },
-                headers={
-                    "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(limit),
-                    "X-RateLimit-Remaining": "0",
-                },
+        if hasattr(active_limiter, "check_request"):
+            decision: RateLimitDecision = active_limiter.check_request(
+                path=path,
+                client_ip=client_ip,
+                method=request.method,
             )
+            allowed = decision.allowed
+            limit = decision.limit
+            remaining = decision.remaining
+            retry_after = decision.retry_after_seconds
+            fail_closed = decision.fail_closed
+        else:
+            allowed, limit, remaining, retry_after = active_limiter.check(
+                path=path,
+                client_ip=client_ip,
+            )
+            fail_closed = False
+
+        if not allowed:
+            if fail_closed:
+                resp = JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={
+                        "error": "rate_limiter_unavailable",
+                        "detail": "Authentication rate protection is temporarily unavailable. Please retry shortly.",
+                        "request_id": request_id,
+                    },
+                    headers={"Retry-After": str(retry_after)},
+                )
+            else:
+                resp = JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={
+                        "error": "rate_limit_exceeded",
+                        "detail": "Rate limit exceeded. Please wait before retrying.",
+                        "request_id": request_id,
+                    },
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "X-RateLimit-Limit": str(limit),
+                        "X-RateLimit-Remaining": "0",
+                    },
+                )
+            perf_lock_early = getattr(request.app.state, "perf_lock", None)
+            perf_state_early = getattr(request.app.state, "perf_metrics", None)
+            if perf_lock_early is not None and isinstance(perf_state_early, dict):
+                with perf_lock_early:
+                    perf_state_early["total_requests"] += 1
+                    if fail_closed:
+                        perf_state_early["status_5xx"] += 1
+                    else:
+                        perf_state_early["status_4xx"] += 1
+                        perf_state_early["rate_limited_429"] += 1
             _apply_security_headers(resp, request_id=request_id, path=path)
             return resp
 
         try:
             response = await call_next(request)
+        except SQLAlchemyTimeoutError as exc:
+            perf_lock_err = getattr(request.app.state, "perf_lock", None)
+            perf_state_err = getattr(request.app.state, "perf_metrics", None)
+            if perf_lock_err is not None and isinstance(perf_state_err, dict):
+                with perf_lock_err:
+                    perf_state_err["pool_timeouts"] += 1
+                    perf_state_err["db_errors"] += 1
+            logger.warning(
+                "Database connection pool exhausted request_id=%s path=%s exc_type=%s",
+                request_id,
+                path,
+                type(exc).__name__,
+            )
+            response = JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "error": "database_pool_exhausted",
+                    "detail": "Database connection capacity is temporarily saturated. Please retry shortly.",
+                    "request_id": request_id,
+                },
+                headers={"Retry-After": "5"},
+            )
+        except (OperationalError, InterfaceError) as exc:
+            perf_lock_err = getattr(request.app.state, "perf_lock", None)
+            perf_state_err = getattr(request.app.state, "perf_metrics", None)
+            if perf_lock_err is not None and isinstance(perf_state_err, dict):
+                with perf_lock_err:
+                    perf_state_err["db_errors"] += 1
+            logger.warning(
+                "Database temporary connection error request_id=%s path=%s exc_type=%s",
+                request_id,
+                path,
+                type(exc).__name__,
+            )
+            response = JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "error": "database_unavailable",
+                    "detail": "Database connectivity is temporarily unavailable. Please retry shortly.",
+                    "request_id": request_id,
+                },
+                headers={"Retry-After": "5"},
+            )
         except Exception as exc:
             logger.exception(
                 "Unhandled server exception request_id=%s path=%s exc_type=%s",
@@ -179,6 +268,37 @@ def install_reliability_middleware(app: FastAPI, *, app_settings: Settings = set
                 },
             )
 
+        elapsed_ms = round((time.perf_counter() - req_started) * 1000.0, 2)
+        perf_lock = getattr(request.app.state, "perf_lock", None)
+        perf_state = getattr(request.app.state, "perf_metrics", None)
+        if perf_lock is not None and isinstance(perf_state, dict):
+            with perf_lock:
+                perf_state["last_request_ms"] = elapsed_ms
+                perf_state["total_requests"] += 1
+                sc = int(response.status_code)
+                if 200 <= sc < 300:
+                    perf_state["status_2xx"] += 1
+                elif 400 <= sc < 500:
+                    perf_state["status_4xx"] += 1
+                    if sc in {401, 403}:
+                        perf_state["auth_failures"] += 1
+                    elif sc == 409:
+                        perf_state["lock_contention_409"] += 1
+                    elif sc == 429:
+                        perf_state["rate_limited_429"] += 1
+                elif sc >= 500:
+                    perf_state["status_5xx"] += 1
+                if elapsed_ms >= float(app_settings.slow_request_threshold_ms):
+                    perf_state["slow_requests"] += 1
+                    _PERF_LOGGER.warning(
+                        "Slow API request method=%s path=%s duration_ms=%.2f request_id=%s",
+                        request.method,
+                        path,
+                        elapsed_ms,
+                        request_id,
+                    )
+
+        response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.2f}"
         if limit > 0:
             response.headers.setdefault("X-RateLimit-Limit", str(limit))
             response.headers.setdefault("X-RateLimit-Remaining", str(remaining))

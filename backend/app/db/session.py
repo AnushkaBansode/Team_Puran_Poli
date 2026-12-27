@@ -1,10 +1,38 @@
 from collections.abc import Generator
+import time
+from typing import Callable, TypeVar
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, normalize_database_url, settings
+
+_T = TypeVar("_T")
+
+
+def execute_with_retry(
+    operation: Callable[[], _T],
+    *,
+    max_attempts: int = 2,
+    base_delay_seconds: float = 0.05,
+) -> _T:
+    """Retry transient DB connectivity/driver errors with bounded exponential backoff."""
+    attempts = max(1, int(max_attempts))
+    delay = max(0.0, float(base_delay_seconds))
+    last_exc: Exception | None = None
+    for idx in range(attempts):
+        try:
+            return operation()
+        except (OperationalError, InterfaceError) as exc:
+            last_exc = exc
+            if idx + 1 >= attempts:
+                raise
+            if delay > 0:
+                time.sleep(min(1.0, delay * (2**idx)))
+    assert last_exc is not None
+    raise last_exc
 
 
 def build_engine(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Iterable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -11,8 +12,9 @@ from langgraph.checkpoint.serde.base import CipherProtocol, SerializerProtocol
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg import Connection
+from psycopg import OperationalError as PsycopgOperationalError
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.core.config import Settings, is_transaction_pooler_url, settings
 
@@ -219,17 +221,37 @@ class CheckpointManager:
         # Fail closed if encryption key is absent/invalid before opening a PostgreSQL pool.
         serde = build_checkpoint_serializer(self._settings, require_encryption=True)
         pg_uri = self._settings.resolve_checkpoint_postgres_uri(for_migrations=False)
-        self._pool = ConnectionPool(
-            conninfo=pg_uri,
-            min_size=self._min_pool_size,
-            max_size=self._max_pool_size,
-            timeout=self._pool_timeout_seconds,
-            max_idle=self._pool_max_idle_seconds,
-            open=True,
-            kwargs=_checkpoint_pool_kwargs(),
-        )
-        self._checkpointer = PostgresSaver(self._pool, serde=serde)
-        return self._checkpointer
+        attempts = max(1, int(getattr(self._settings, "db_startup_retry_attempts", 2)))
+        last_exc: Exception | None = None
+        for attempt in range(attempts):
+            pool: ConnectionPool | None = None
+            try:
+                pool = ConnectionPool(
+                    conninfo=pg_uri,
+                    min_size=self._min_pool_size,
+                    max_size=self._max_pool_size,
+                    timeout=self._pool_timeout_seconds,
+                    max_idle=self._pool_max_idle_seconds,
+                    open=True,
+                    kwargs=_checkpoint_pool_kwargs(),
+                )
+                self._pool = pool
+                self._checkpointer = PostgresSaver(self._pool, serde=serde)
+                return self._checkpointer
+            except (PsycopgOperationalError, PoolTimeout, OSError) as exc:
+                last_exc = exc
+                if pool is not None:
+                    try:
+                        pool.close()
+                    except Exception:
+                        pass
+                self._pool = None
+                self._checkpointer = None
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(min(0.5, 0.1 * (2**attempt)))
+        assert last_exc is not None
+        raise last_exc
 
     def get_checkpointer(self) -> BaseCheckpointSaver:
         """Return active checkpointer instance, starting it if needed."""
@@ -255,8 +277,14 @@ class CheckpointManager:
         return {table: (table in present) for table in REQUIRED_CHECKPOINT_TABLES}
 
     def shutdown(self) -> None:
-        """Close the PostgreSQL connection pool cleanly."""
+        """Close the PostgreSQL connection pool cleanly and reset cached handles."""
         if self._pool is not None:
-            self._pool.close()
+            try:
+                self._pool.close()
+            finally:
+                self._pool = None
+                self._checkpointer = None
+        else:
+            self._checkpointer = None
             self._pool = None
         self._checkpointer = None

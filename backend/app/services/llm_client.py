@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+import time
 from typing import Any, Callable, TypeVar
 
 from google import genai
@@ -40,6 +41,60 @@ class GeminiMalformedResponseError(ValueError):
 
 _GEMINI_CLIENT_LOCK = threading.Lock()
 _GEMINI_CLIENT_CACHE: dict[tuple[bytes, int], Any] = {}
+_AI_TELEMETRY_LOCK = threading.Lock()
+_AI_TELEMETRY: dict[str, Any] = {
+    "gemini_requests": 0,
+    "gemini_successes": 0,
+    "gemini_failures": 0,
+    "gemini_timeouts": 0,
+    "gemini_retries": 0,
+    "gemini_blocked_privacy": 0,
+    "last_error_type": None,
+    "fallbacks": {
+        "classification": 0,
+        "rag": 0,
+        "sla": 0,
+    },
+}
+
+
+def record_ai_fallback(component: str) -> None:
+    """Increment deterministic fallback activation counter for observability."""
+    with _AI_TELEMETRY_LOCK:
+        fallbacks = _AI_TELEMETRY["fallbacks"]
+        if component in fallbacks:
+            fallbacks[component] += 1
+
+
+def get_ai_telemetry_snapshot(*, reset: bool = False) -> dict[str, Any]:
+    """Return non-secret AI service and deterministic fallback telemetry counters."""
+    with _AI_TELEMETRY_LOCK:
+        snap = {
+            "gemini_requests": int(_AI_TELEMETRY["gemini_requests"]),
+            "gemini_successes": int(_AI_TELEMETRY["gemini_successes"]),
+            "gemini_failures": int(_AI_TELEMETRY["gemini_failures"]),
+            "gemini_timeouts": int(_AI_TELEMETRY["gemini_timeouts"]),
+            "gemini_retries": int(_AI_TELEMETRY["gemini_retries"]),
+            "gemini_blocked_privacy": int(_AI_TELEMETRY["gemini_blocked_privacy"]),
+            "last_error_type": _AI_TELEMETRY["last_error_type"],
+            "fallbacks": dict(_AI_TELEMETRY["fallbacks"]),
+        }
+        if reset:
+            _AI_TELEMETRY["gemini_requests"] = 0
+            _AI_TELEMETRY["gemini_successes"] = 0
+            _AI_TELEMETRY["gemini_failures"] = 0
+            _AI_TELEMETRY["gemini_timeouts"] = 0
+            _AI_TELEMETRY["gemini_retries"] = 0
+            _AI_TELEMETRY["gemini_blocked_privacy"] = 0
+            _AI_TELEMETRY["last_error_type"] = None
+            _AI_TELEMETRY["fallbacks"] = {"classification": 0, "rag": 0, "sla": 0}
+        return snap
+
+
+def _is_timeout_exception(exc: Exception) -> bool:
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    return "timeout" in name or "timed out" in msg or isinstance(exc, TimeoutError)
 
 
 def clear_gemini_client_cache() -> None:
@@ -123,6 +178,8 @@ class GeminiStructuredClient:
         Never logs API keys or raw user text, and refuses external calls if allow_external is False.
         """
         if not allow_external:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_blocked_privacy"] += 1
             raise GeminiUnavailableError(
                 "External Gemini processing is disabled for sensitive or identity-hiding input."
             )
@@ -135,32 +192,66 @@ class GeminiStructuredClient:
             response_schema=response_schema,
         )
 
-        try:
-            response = client.models.generate_content(
-                model=self._settings.gemini_model,
-                contents=prompt,
-                config=config,
-            )
-        except GeminiUnavailableError:
-            raise
-        except Exception as exc:
-            logger.warning("Gemini API call failed (%s); switching to fallback.", type(exc).__name__)
-            raise GeminiInvocationError(f"Gemini request failed: {type(exc).__name__}") from exc
+        max_retries = max(0, int(getattr(self._settings, "gemini_max_retries", 1)))
+        response: Any = None
+        last_exc: Exception | None = None
+        for attempt in range(max_retries + 1):
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_requests"] += 1
+                if attempt > 0:
+                    _AI_TELEMETRY["gemini_retries"] += 1
+            try:
+                response = client.models.generate_content(
+                    model=self._settings.gemini_model,
+                    contents=prompt,
+                    config=config,
+                )
+                break
+            except GeminiUnavailableError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                is_to = _is_timeout_exception(exc)
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_failures"] += 1
+                    if is_to:
+                        _AI_TELEMETRY["gemini_timeouts"] += 1
+                    _AI_TELEMETRY["last_error_type"] = type(exc).__name__
+                if attempt < max_retries:
+                    time.sleep(min(0.25, 0.02 * (2**attempt)))
+                    continue
+                logger.warning("Gemini API call failed (%s); switching to fallback.", type(exc).__name__)
+                raise GeminiInvocationError(f"Gemini request failed: {type(exc).__name__}") from exc
 
         parsed = getattr(response, "parsed", None)
         if parsed is not None:
             try:
-                return response_schema.model_validate(parsed)
+                validated = response_schema.model_validate(parsed)
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_successes"] += 1
+                return validated
             except ValidationError as exc:
+                with _AI_TELEMETRY_LOCK:
+                    _AI_TELEMETRY["gemini_failures"] += 1
+                    _AI_TELEMETRY["last_error_type"] = type(exc).__name__
                 raise GeminiMalformedResponseError("Gemini parsed payload failed schema validation.") from exc
 
         raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_failures"] += 1
+                _AI_TELEMETRY["last_error_type"] = "EmptyResponse"
             raise GeminiMalformedResponseError("Gemini returned an empty response.")
 
         try:
-            return response_schema.model_validate_json(raw_text)
+            validated = response_schema.model_validate_json(raw_text)
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_successes"] += 1
+            return validated
         except ValidationError as exc:
+            with _AI_TELEMETRY_LOCK:
+                _AI_TELEMETRY["gemini_failures"] += 1
+                _AI_TELEMETRY["last_error_type"] = type(exc).__name__
             raise GeminiMalformedResponseError("Gemini JSON response failed schema validation.") from exc
 
     def transcribe_audio(

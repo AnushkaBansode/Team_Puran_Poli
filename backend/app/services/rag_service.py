@@ -41,6 +41,7 @@ from app.agents.intake_state import (
 from app.core.config import Settings, settings
 from app.db.models import CategoryMaster, Grievance, HistoricalGrievance, PrecedentLink
 from app.services.audit_service import write_audit_event
+from app.services.llm_client import record_ai_fallback
 
 RAG_COLLECTION_NAME = "historical_grievances_v1"
 RAG_VECTORIZER_FILENAME = "tfidf_rag_pipeline.joblib"
@@ -750,6 +751,7 @@ def retrieve_historical_precedents(
     persist_path = resolve_chroma_persist_directory(persist_directory)
     vectorizer_path = persist_path / RAG_VECTORIZER_FILENAME
     if not persist_path.exists() or not vectorizer_path.exists() or not vectorizer_path.is_file():
+        record_ai_fallback("rag")
         return []
 
     try:
@@ -758,6 +760,7 @@ def retrieve_historical_precedents(
         total_indexed = int(collection.count())
     except Exception as exc:
         _evict_cached_chroma_client(persist_path)
+        record_ai_fallback("rag")
         logger.warning("RAG precedent lookup unavailable (%s); returning empty advisory list.", type(exc).__name__)
         return []
 
@@ -785,13 +788,26 @@ def retrieve_historical_precedents(
         if redact_for_citizen:
             where_filter = {"$and": [{"sensitive": False}, {"identity_hiding": False}]}
 
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=fetch_k,
-            where=where_filter,
-            include=["metadatas", "distances"],
-        )
+        try:
+            results = collection.query(
+                query_embeddings=[query_embedding],
+                n_results=fetch_k,
+                where=where_filter,
+                include=["metadatas", "distances"],
+            )
+        except Exception:
+            # Evict stale cached ChromaDB handle once and retry before graceful fallback
+            _evict_cached_chroma_client(persist_path)
+            _client_retry, collection_retry = _get_cached_chroma_collection(persist_path)
+            results = collection_retry.query(
+                query_embeddings=[query_embedding],
+                n_results=fetch_k,
+                where=where_filter,
+                include=["metadatas", "distances"],
+            )
     except Exception as exc:
+        _evict_cached_chroma_client(persist_path)
+        record_ai_fallback("rag")
         logger.warning("RAG vector query failed safely (%s); returning empty advisory list.", type(exc).__name__)
         return []
 

@@ -103,7 +103,11 @@ def create_application(
         lifespan=lifespan,
     )
 
-    install_reliability_middleware(application, app_settings=app_settings)
+    install_reliability_middleware(
+        application,
+        app_settings=app_settings,
+        db_engine=runtime_engine,
+    )
 
     application.add_middleware(
         CORSMiddleware,

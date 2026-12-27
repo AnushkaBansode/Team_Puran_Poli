@@ -287,6 +287,7 @@ class AssignGrievanceRequest(BaseModel):
     agent_name: str | None = None
     model_version: str | None = None
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class UpdateStatusRequest(BaseModel):
@@ -304,6 +305,7 @@ class UpdateStatusRequest(BaseModel):
     agent_name: str | None = None
     model_version: str | None = None
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class LinkIncidentRequest(BaseModel):
@@ -316,6 +318,7 @@ class LinkIncidentRequest(BaseModel):
 class HumanReviewDecisionRequest(BaseModel):
     decision: Literal["APPROVED", "REASSIGNED", "INFO_REQUESTED"]
     reason: str = Field(min_length=3)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class StatusHistoryOut(BaseModel):

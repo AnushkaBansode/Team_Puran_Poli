@@ -21,11 +21,13 @@ from app.agents.language_agent import (
 from app.core.config import Settings, settings
 from app.db.models import CategoryMaster
 from app.db.session import SessionLocal
+from app.services.cache_service import get_cached_category_records
 from app.services.llm_client import (
     GeminiInvocationError,
     GeminiMalformedResponseError,
     GeminiStructuredClient,
     GeminiUnavailableError,
+    record_ai_fallback,
 )
 
 # Weighted keyword signals strictly mapped onto official CategoryMaster IDs (C001-C030).
@@ -156,8 +158,8 @@ class CategoryClassificationResult(BaseModel):
 
 
 def fetch_official_categories(db: Session) -> list[OfficialCategoryOption]:
-    """Load the authoritative Category Master catalog from the database."""
-    rows = db.scalars(select(CategoryMaster).order_by(CategoryMaster.category_id.asc())).all()
+    """Load the authoritative Category Master catalog via TTL cache without department fields."""
+    rows = get_cached_category_records(db)
     if not rows:
         raise RuntimeError(
             "Official CategoryMaster table is empty; cannot classify without authoritative categories."
@@ -585,6 +587,9 @@ def category_classification_node(
         llm_client=llm_client,
         preloaded_categories=preloaded_categories,
     )
+
+    if result.classification_fallback_used:
+        record_ai_fallback("classification")
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     trace_entry = WorkflowStepTraceEntry(
