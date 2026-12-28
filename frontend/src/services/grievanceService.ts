@@ -1,9 +1,12 @@
 import {
   ApiError,
   apiRequest,
+  getCitizenPortalAuthRole,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   getSavedCitizenReferences,
   isDemoPreviewEnabled,
+  isDistrictAdminSession,
   saveCitizenReference,
   setActiveIntakeRequestId,
   setLastPublicReference,
@@ -455,7 +458,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/sessions', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -473,7 +476,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/text', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -512,7 +515,7 @@ export const grievanceService = {
       return await apiRequest<VoiceTranscriptionResponse>('/api/intake/voice/transcribe', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: formData,
         signal: controller.signal,
       });
@@ -569,7 +572,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/voice', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: formData,
       });
       setActiveIntakeRequestId(response.request_id);
@@ -597,6 +600,7 @@ export const grievanceService = {
     return apiRequest<IntakeDraftResponse>(`/api/intake/sessions/${encodeURIComponent(requestId)}`, {
       method: 'GET',
       requiresAuth: true,
+      authRole: getCitizenPortalAuthRole(),
     });
   },
 
@@ -607,6 +611,7 @@ export const grievanceService = {
         {
           method: 'POST',
           requiresAuth: true,
+          authRole: getCitizenPortalAuthRole(),
           body: JSON.stringify({ response_text: responseText }),
         }
       );
@@ -634,7 +639,7 @@ export const grievanceService = {
       const raw = await apiRequest<RawBackendRecord>(`/api/intake/${encodeURIComponent(requestId)}/confirm`, {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         idempotencyKey: requestId,
         body: JSON.stringify({
           confirmed: true,
@@ -790,19 +795,20 @@ export const grievanceService = {
 
   async getGrievanceByReference(
     referenceOrId: string,
-    authRole: ActorType = 'CITIZEN'
+    authRole?: ActorType
   ): Promise<GrievanceCase | null> {
+    const effectiveAuthRole = authRole ?? getCitizenPortalAuthRole();
     try {
       const raw = await apiRequest<RawBackendRecord>(`/api/grievances/${encodeURIComponent(referenceOrId)}`, {
         requiresAuth: true,
-        authRole,
+        authRole: effectiveAuthRole,
       });
       const audits =
-        authRole === 'CITIZEN'
+        effectiveAuthRole === 'CITIZEN'
           ? []
           : await apiRequest<AuditEvent[]>(
               `/api/audit-logs?entity_id=${encodeURIComponent(raw.grievance_id)}`,
-              { requiresAuth: true, authRole }
+              { requiresAuth: true, authRole: effectiveAuthRole }
             ).catch(() => [] as AuditEvent[]);
       return normalizeGrievanceCase(raw, audits);
     } catch (error) {
@@ -822,6 +828,10 @@ export const grievanceService = {
   },
 
   async listCitizenScopedGrievances(): Promise<GrievanceCase[]> {
+    const explicitStaff = getExplicitStaffSession();
+    if (isDistrictAdminSession(explicitStaff)) {
+      return this.listGrievances({ limit: 50 }, 'SUPERVISOR');
+    }
     const refs = new Set<string>(getSavedCitizenReferences());
     try {
       const notifRows = await apiRequest<RawBackendRecord[]>('/api/notifications?limit=50', {

@@ -12,6 +12,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { NANDED_ASSETS } from '../../constants/nandedMedia';
 import { grievanceService } from '../../services/grievanceService';
+import { getExplicitStaffSession } from '../../services/apiClient';
 import type { GrievanceCase } from '../../types/grievance';
 import { RiskBadge, SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
 import {
@@ -273,7 +274,7 @@ export function CitizenDashboardPage() {
         </div>
 
         <div className="space-y-4">
-          <NotificationCenter authRole="CITIZEN" inline />
+          <NotificationCenter authRole={getExplicitStaffSession()?.role ?? 'CITIZEN'} inline />
           <UnavailableBanner
             title={t.citizenPortal.feedbackTitle}
             detail={t.citizenPortal.feedbackUnavailable}
