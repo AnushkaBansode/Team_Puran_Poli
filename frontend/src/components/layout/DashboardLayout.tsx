@@ -72,7 +72,7 @@ const PORTAL_HOME: Record<PortalId, string> = {
 const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
   citizen: 'CITIZEN',
   officer: 'OFFICER',
-  department: 'OFFICER',
+  department: 'SUPERVISOR',
   'human-review': 'HUMAN_REVIEWER',
   admin: 'SUPERVISOR',
 };
@@ -269,12 +269,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
     ? allSwitchItems.filter((item) => item.id !== 'citizen')
     : allSwitchItems.filter((item) => canRoleAccessPortal(staffSession, item.id, citizenAuthed));
 
-  const effectiveNotifRole: ActorType =
-    portal === 'citizen'
-      ? 'CITIZEN'
-      : isDevPreview
-        ? PORTAL_DEFAULT_ROLE[portal]
-        : staffSession?.role ?? PORTAL_DEFAULT_ROLE[portal];
+  const effectiveNotifRole: ActorType = isDevPreview
+    ? PORTAL_DEFAULT_ROLE[portal]
+    : staffSession?.role ?? (portal === 'citizen' ? 'CITIZEN' : PORTAL_DEFAULT_ROLE[portal]);
 
   const backendOnline = authMode === 'development' || authMode === 'production';
 
@@ -334,34 +331,36 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           ))}
         </nav>
 
-        {/* Portal Switcher */}
-        <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-          {(!collapsed || isDrawer) && (
-            <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
-              {t.shell.portalSwitcher}
-            </p>
-          )}
-          <div className="space-y-1">
-            {portalSwitchItems.map((p) => {
-              const active = p.id === portal;
-              return (
-                <Link
-                  key={p.id}
-                  to={p.to}
-                  title={p.label}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
-                    active
-                      ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
-                      : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
-                  }`}
-                >
-                  <span className="shrink-0">{p.icon}</span>
-                  {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
-                </Link>
-              );
-            })}
+        {/* Portal Switcher: visible only when actor has multiple authorized portals (or dev preview) */}
+        {(isDevPreview || portalSwitchItems.length > 1) && (
+          <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
+            {(!collapsed || isDrawer) && (
+              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
+                {t.shell.portalSwitcher}
+              </p>
+            )}
+            <div className="space-y-1">
+              {portalSwitchItems.map((p) => {
+                const active = p.id === portal;
+                return (
+                  <Link
+                    key={p.id}
+                    to={p.to}
+                    title={p.label}
+                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
+                      active
+                        ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
+                        : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
+                    }`}
+                  >
+                    <span className="shrink-0">{p.icon}</span>
+                    {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
+                  </Link>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Sidebar footer: status + staff session controls */}

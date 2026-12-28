@@ -211,12 +211,11 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByText(/Privacy Guarantee:/i)).toBeInTheDocument();
     unauthAdmin.unmount();
 
-    // Scenario 4: authenticated citizen trying /admin/dashboard sees 403 Access Denied
+    // Scenario 4: authenticated citizen trying /admin/dashboard redirects cleanly to Citizen Dashboard
     renderAt('/admin/dashboard');
     await waitFor(() => {
-      expect(screen.getByText('403 Forbidden')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
     });
-    expect(screen.getByText(/access restricted for current role/i)).toBeInTheDocument();
   });
 
   it('Scenario 5 & Negative-Hours SLA: enforces backend 403 on unauthorized officer scope and displays negative remaining_hours as OVERDUE (Red)', async () => {
@@ -642,10 +641,12 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect((screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी|Email Address \/ Staff Actor ID/i) as HTMLInputElement).value).toBe('');
     resumeView.unmount();
 
-    // 6. Registered citizen cannot enter staff/admin portals
+    // 6. Registered citizen attempting staff/admin portals redirects back to Citizen Dashboard
     const adminAttempt = renderAt('/admin/dashboard');
     await waitFor(() => {
-      expect(screen.getByText(/403|अस्वीकृत|Unauthorized/i)).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /तुमचा आवाज\. तुमचे नांदेड\./i })
+      ).toBeInTheDocument();
     });
     adminAttempt.unmount();
 

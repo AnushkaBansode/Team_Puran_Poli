@@ -40,12 +40,14 @@ export const STAFF_AUTH_REQUIRED_EVENT = 'mastermind:staff-auth-required';
 export const STAFF_AUTH_CHANGED_EVENT = 'mastermind:staff-auth-changed';
 
 export const PORTAL_ALLOWED_ROLES: Record<PortalId, Array<StaffRole | 'CITIZEN'>> = {
-  citizen: ['CITIZEN', 'OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER'],
+  citizen: ['CITIZEN', 'SUPERVISOR'], // SUPERVISOR strictly limited to District Admin (!departmentId)
   officer: ['OFFICER', 'SUPERVISOR'],
-  department: ['OFFICER', 'SUPERVISOR'],
-  'human-review': ['HUMAN_REVIEWER', 'SUPERVISOR'],
-  admin: ['SUPERVISOR'],
+  department: ['SUPERVISOR'], // Department Supervisor & District Admin only (never OFFICER)
+  'human-review': ['HUMAN_REVIEWER', 'SUPERVISOR'], // SUPERVISOR strictly limited to District Admin
+  admin: ['SUPERVISOR'], // District Admin (!departmentId) only
 };
+
+const ALL_PORTALS: PortalId[] = ['citizen', 'officer', 'department', 'human-review', 'admin'];
 
 interface StoredCitizenAuth {
   actorId: string;
@@ -346,9 +348,26 @@ export function startPreviewCitizenSession(): void {
   notifyWindowEvent(STAFF_AUTH_CHANGED_EVENT, null);
 }
 
+export function isDistrictAdminSession(session: StoredStaffSession | null): boolean {
+  return Boolean(session && session.role === 'SUPERVISOR' && !session.departmentId);
+}
+
+export function isDepartmentSupervisorSession(session: StoredStaffSession | null): boolean {
+  return Boolean(session && session.role === 'SUPERVISOR' && Boolean(session.departmentId));
+}
+
+export function getCitizenPortalAuthRole(): ActorType {
+  const explicit = getExplicitStaffSession();
+  if (isDistrictAdminSession(explicit)) {
+    return 'SUPERVISOR';
+  }
+  return 'CITIZEN';
+}
+
 export function logoutAllSessions(): void {
   clearCitizenAuthToken();
   safeWriteSessionStorage(CITIZEN_AUTH_STORAGE_KEY, null);
+  setActiveIntakeRequestId(null);
   logoutStaffAccount();
 }
 
@@ -358,21 +377,48 @@ export function canRoleAccessPortal(
   citizenAuthenticated = hasActiveCitizenSession()
 ): boolean {
   if (session) {
-    if (portal === 'admin') {
-      return session.role === 'SUPERVISOR' && !session.departmentId;
+    if (isDistrictAdminSession(session)) {
+      return true;
     }
-    if (portal === 'human-review') {
-      return (
-        session.role === 'HUMAN_REVIEWER' ||
-        (session.role === 'SUPERVISOR' && !session.departmentId)
-      );
+    if (isDepartmentSupervisorSession(session)) {
+      return portal === 'department' || portal === 'officer';
     }
-    return PORTAL_ALLOWED_ROLES[portal].includes(session.role);
+    if (session.role === 'OFFICER') {
+      return portal === 'officer';
+    }
+    if (session.role === 'HUMAN_REVIEWER') {
+      return portal === 'human-review';
+    }
+    return false;
   }
   if (citizenAuthenticated) {
-    return PORTAL_ALLOWED_ROLES[portal].includes('CITIZEN');
+    return portal === 'citizen';
   }
   return false;
+}
+
+export function getAuthorizedPortals(
+  session: StoredStaffSession | null,
+  citizenAuthenticated = hasActiveCitizenSession()
+): PortalId[] {
+  return ALL_PORTALS.filter((portal) => canRoleAccessPortal(session, portal, citizenAuthenticated));
+}
+
+export function getDefaultDashboardRoute(
+  session: StoredStaffSession | null,
+  citizenAuthenticated = hasActiveCitizenSession()
+): string {
+  if (session) {
+    if (session.role === 'OFFICER') return '/officer/dashboard';
+    if (session.role === 'HUMAN_REVIEWER') return '/human-review/dashboard';
+    if (session.role === 'SUPERVISOR') {
+      return session.departmentId ? '/department/dashboard' : '/admin/dashboard';
+    }
+  }
+  if (citizenAuthenticated) {
+    return '/citizen/dashboard';
+  }
+  return '/';
 }
 
 export function isAnySessionAuthenticated(): boolean {
@@ -693,6 +739,9 @@ export async function ensureRoleAuthToken(
   forceRefresh = false
 ): Promise<string> {
   if (actorType === 'CITIZEN') {
+    if (getExplicitStaffSession()) {
+      throw new ApiError(403, 'Staff session cannot initiate an anonymous citizen token.');
+    }
     if (forceRefresh && getCitizenAuthKind() === 'registered') {
       // Never silently downgrade an expired registered citizen account to an anonymous session
       safeWriteSessionStorage(CITIZEN_AUTH_STORAGE_KEY, null);

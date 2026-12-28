@@ -22,11 +22,12 @@ import {
 import { BackendStatusIndicator } from '../../components/common/BackendStatusIndicator';
 import {
   ApiError,
+  canRoleAccessPortal,
   ensureCitizenAuthToken,
+  getDefaultDashboardRoute,
   isDemoPreviewEnabled,
   loginCitizenAccount,
   loginStaffAccount,
-  PORTAL_ALLOWED_ROLES,
   saveLoginHint,
   startPreviewCitizenSession,
 } from '../../services/apiClient';
@@ -141,20 +142,32 @@ export function NandedLandingPage() {
     selectedPortalHint?: PortalId,
     verifiedDepartmentId?: string | null
   ): string => {
+    const candidateStaff =
+      verifiedRole === 'CITIZEN'
+        ? null
+        : {
+            role: verifiedRole,
+            actorId: 'verified',
+            departmentId: verifiedDepartmentId ?? null,
+          };
+    const isCitizen = verifiedRole === 'CITIZEN';
     if (
       routeState?.from &&
       routeState.portal &&
-      PORTAL_ALLOWED_ROLES[routeState.portal].includes(verifiedRole) &&
-      !(routeState.portal === 'admin' && Boolean(verifiedDepartmentId)) &&
-      !(routeState.portal === 'human-review' && verifiedRole === 'SUPERVISOR' && Boolean(verifiedDepartmentId))
+      canRoleAccessPortal(candidateStaff, routeState.portal, isCitizen)
     ) {
       return routeState.from;
     }
-    if (verifiedRole === 'CITIZEN') return '/citizen/dashboard';
-    if (verifiedRole === 'OFFICER') return '/officer/dashboard';
-    if (verifiedRole === 'HUMAN_REVIEWER') return '/human-review/dashboard';
-    if (verifiedDepartmentId || selectedPortalHint === 'department') return '/department/dashboard';
-    return '/admin/dashboard';
+    if (
+      verifiedRole === 'SUPERVISOR' &&
+      !verifiedDepartmentId &&
+      selectedPortalHint &&
+      canRoleAccessPortal(candidateStaff, selectedPortalHint, false) &&
+      selectedPortalHint === 'department'
+    ) {
+      return '/department/dashboard';
+    }
+    return getDefaultDashboardRoute(candidateStaff, isCitizen);
   };
 
   const handleCitizenSessionStart = async () => {

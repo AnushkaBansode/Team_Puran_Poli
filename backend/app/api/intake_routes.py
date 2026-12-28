@@ -19,7 +19,7 @@ from app.agents.intake_state import (
 )
 from app.agents.language_agent import detect_protected_complaint_flags
 from app.core.config import Settings, settings
-from app.core.security import ActorContext, require_roles
+from app.core.security import ActorContext, require_citizen_or_district_admin, require_roles
 from app.db.checkpointer import CheckpointManager
 from app.db.models import (
     AuditEvent,
@@ -629,7 +629,7 @@ def _run_intake_workflow(
 @router.post("/text", response_model=IntakeDraftResponse)
 def start_text_intake(
     payload: IntakeTextRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -803,12 +803,12 @@ async def transcribe_voice_audio(
     language_hint: SupportedLanguage = Form(default="en"),
     sensitive_hint: bool = Form(default=False),
     allow_external_transcription: bool = Form(default=True),
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
     app_settings: Settings = Depends(get_intake_settings),
 ) -> VoiceTranscriptionResponse:
     """Validate uploaded/recorded audio and return an editable multilingual transcript before analysis."""
-    del actor  # Enforced via require_roles("CITIZEN") dependency
+    del actor  # Enforced via require_citizen_or_district_admin dependency
     raw_bytes, base_mime = await _validate_and_read_audio_upload(
         audio_file,
         app_settings=app_settings,
@@ -843,7 +843,7 @@ async def start_voice_intake(
     transcript_override: str = Form(default=""),
     sensitive_hint: bool = Form(default=False),
     allow_external_transcription: bool = Form(default=True),
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -890,7 +890,7 @@ async def start_voice_intake(
 @router.post("/sessions", response_model=IntakeDraftResponse, status_code=status.HTTP_201_CREATED)
 def create_intake_workflow_session(
     payload: IntakeTextRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -915,7 +915,7 @@ def create_intake_workflow_session(
 @router.get("/sessions/{request_id}", response_model=IntakeDraftResponse)
 def get_intake_session_state(
     request_id: str,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
 ) -> IntakeDraftResponse:
@@ -934,7 +934,7 @@ def get_intake_session_state(
 def submit_intake_clarification(
     request_id: str,
     payload: IntakeClarifyRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -1070,7 +1070,7 @@ def confirm_intake_submission(
     request_id: str,
     payload: IntakeConfirmRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),

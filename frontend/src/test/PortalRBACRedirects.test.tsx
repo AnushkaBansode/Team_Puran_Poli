@@ -63,13 +63,13 @@ describe('Five Portal Identity Login Redirection & Department RBAC Guards', () =
 
     const adminAttempt = renderAt('/admin/dashboard');
     await waitFor(() => {
-      expect(screen.getByText('403 Forbidden')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Department Operations Console/i })).toBeInTheDocument();
     });
     adminAttempt.unmount();
 
     const hrAttempt = renderAt('/human-review/dashboard');
     await waitFor(() => {
-      expect(screen.getByText('403 Forbidden')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Department Operations Console/i })).toBeInTheDocument();
     });
     hrAttempt.unmount();
 

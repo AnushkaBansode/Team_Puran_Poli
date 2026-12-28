@@ -190,14 +190,31 @@ def require_roles(*allowed_roles: ActorRole) -> Callable[[ActorContext], ActorCo
     return _dependency
 
 
+def is_district_admin(actor: ActorContext) -> bool:
+    """Return True only for district-wide administrators (SUPERVISOR with no department_id)."""
+    return actor.actor_type == "SUPERVISOR" and actor.department_id is None
+
+
 def require_district_admin(actor: ActorContext = Depends(get_current_actor)) -> ActorContext:
     """Restrict district-wide governance and provisioning to District Administrators (SUPERVISOR without dept)."""
-    if actor.actor_type != "SUPERVISOR" or actor.department_id is not None:
+    if not is_district_admin(actor):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="DISTRICT_ADMIN_REQUIRED: Operation requires District Administrator / Collector authorization.",
         )
     return actor
+
+
+def require_citizen_or_district_admin(
+    actor: ActorContext = Depends(get_current_actor),
+) -> ActorContext:
+    """Allow verified citizens and district-wide Administrators across Citizen Portal workflows."""
+    if actor.actor_type == "CITIZEN" or is_district_admin(actor):
+        return actor
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Role '{actor.actor_type}' is not authorised for this operation.",
+    )
 
 
 def hash_password(password: str, *, iterations: int = 200_000) -> str:

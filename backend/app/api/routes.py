@@ -1179,9 +1179,14 @@ def create_grievance_endpoint(
     payload: CreateGrievanceRequest,
     request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    actor: ActorContext = Depends(require_roles("CITIZEN", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("CITIZEN", "SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> GrievanceDetailOut:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Department supervisors cannot submit citizen grievances.",
+        )
     active_settings = _resolve_runtime_settings(request)
     grievance = create_confirmed_grievance(
         db,
@@ -1305,7 +1310,7 @@ def assign_grievance(
     id_or_ref: str,
     payload: AssignGrievanceRequest,
     request: Request,
-    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> GrievanceDetailOut:
     active_settings = _resolve_runtime_settings(request)

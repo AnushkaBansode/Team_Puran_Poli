@@ -407,7 +407,7 @@ describe('Administrator Staff Management Module', () => {
     );
     const deptSupView = renderAt('/admin/staff');
     await waitFor(() => {
-      expect(screen.getByText(/access restricted for current role/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Department Operations Console/i })).toBeInTheDocument();
     });
     deptSupView.unmount();
 
