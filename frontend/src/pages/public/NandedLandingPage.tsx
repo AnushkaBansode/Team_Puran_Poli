@@ -22,12 +22,7 @@ import {
 import { BackendStatusIndicator } from '../../components/common/BackendStatusIndicator';
 import {
   ApiError,
-  canRoleAccessPortal,
   ensureCitizenAuthToken,
-  getCitizenAuthKind,
-  getExplicitStaffSession,
-  getLoginHint,
-  hasActiveCitizenSession,
   isDemoPreviewEnabled,
   loginCitizenAccount,
   loginStaffAccount,
@@ -62,14 +57,6 @@ const ROLE_TO_BACKEND: Record<Exclude<UiPresentationRole, 'CITIZEN'>, StaffRole>
   DISTRICT_ADMIN: 'SUPERVISOR',
 };
 
-const PORTAL_DEFAULT_ROUTE: Record<PortalId, string> = {
-  citizen: '/citizen/dashboard',
-  officer: '/officer/dashboard',
-  department: '/department/dashboard',
-  'human-review': '/human-review/dashboard',
-  admin: '/admin/dashboard',
-};
-
 export function NandedLandingPage() {
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
@@ -78,16 +65,12 @@ export function NandedLandingPage() {
   const routeState =
     (location.state as { from?: string; portal?: PortalId } | null) ?? null;
 
-  const initialHint = getLoginHint();
-
-  const [uiRole, setUiRole] = useState<UiPresentationRole>(
-    initialHint?.uiRole ?? 'CITIZEN'
-  );
-  const [identifier, setIdentifier] = useState(initialHint?.identifier ?? '');
+  const [uiRole, setUiRole] = useState<UiPresentationRole>('CITIZEN');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [departmentId, setDepartmentId] = useState('');
-  const [rememberMe, setRememberMe] = useState(Boolean(initialHint));
+  const [rememberMe, setRememberMe] = useState(false);
 
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
   const [authMode, setAuthMode] = useState<BackendAuthMode>('unknown');
@@ -153,10 +136,6 @@ export function NandedLandingPage() {
     setAuthMode(mode);
   }, []);
 
-  const currentStaff = getExplicitStaffSession();
-  const currentCitizen = hasActiveCitizenSession();
-  const citizenAuthKind = currentCitizen ? getCitizenAuthKind() : null;
-
   const resolveAuthorizedDestination = (
     verifiedRole: StaffRole | 'CITIZEN',
     selectedPortalHint?: PortalId,
@@ -176,21 +155,6 @@ export function NandedLandingPage() {
     if (verifiedRole === 'HUMAN_REVIEWER') return '/human-review/dashboard';
     if (verifiedDepartmentId || selectedPortalHint === 'department') return '/department/dashboard';
     return '/admin/dashboard';
-  };
-
-  const handleContinueExisting = () => {
-    if (currentStaff) {
-      const targetPortal = currentStaff.preferredPortal;
-      if (targetPortal && canRoleAccessPortal(currentStaff, targetPortal, false)) {
-        navigate(PORTAL_DEFAULT_ROUTE[targetPortal]);
-        return;
-      }
-      navigate(resolveAuthorizedDestination(currentStaff.role, undefined, currentStaff.departmentId));
-      return;
-    }
-    if (currentCitizen) {
-      navigate('/citizen/dashboard');
-    }
   };
 
   const handleCitizenSessionStart = async () => {
@@ -452,26 +416,6 @@ export function NandedLandingPage() {
                   {t.landing.authWelcome}
                 </h2>
               </div>
-
-              {/* Active Session Resume Prompt */}
-              {(currentStaff || currentCitizen) && (
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-400/35 bg-emerald-950/50 px-4 py-3 text-sm">
-                  <span className="font-medium text-emerald-200">
-                    {currentStaff
-                      ? `${currentStaff.role} (${currentStaff.actorId})`
-                      : citizenAuthKind === 'registered'
-                        ? t.landing.activeRegisteredCitizenLabel
-                        : t.landing.activeCitizenSessionLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleContinueExisting}
-                    className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-sm font-bold text-[#0B1026] hover:bg-emerald-400"
-                  >
-                    {t.landing.enterPortalBtn}
-                  </button>
-                </div>
-              )}
 
               {errorMessage && (
                 <div

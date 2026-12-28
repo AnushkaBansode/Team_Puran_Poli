@@ -22,6 +22,7 @@ import {
   Sparkles,
   Sun,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -247,6 +248,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             to: `${routePrefix}/admin/audit-logs`,
             label: t.portals.admin.nav.auditLogs,
             icon: <Scale className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/staff`,
+            label: t.portals.admin.nav.staff,
+            icon: <UserCog className="h-4 w-4" />,
           },
         ];
     }
