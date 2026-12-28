@@ -2,6 +2,8 @@ import type {
   ActorType,
   BackendAuthMode,
   PortalId,
+  StaffAccountRecord,
+  StaffProvisionPayload,
   StaffRole,
   SupportedLanguage,
   UiPresentationRole,
@@ -783,12 +785,68 @@ export async function getAuthIdentity(authRole: ActorType): Promise<{
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   let detail = `HTTP ${response.status}`;
   try {
-    const payload = (await response.json()) as { detail?: string; message?: string };
-    detail = payload.detail ?? payload.message ?? detail;
+    const payload = (await response.json()) as {
+      detail?: string | Array<{ msg?: string }>;
+      message?: string;
+    };
+    if (typeof payload.detail === 'string' && payload.detail.trim()) {
+      detail = payload.detail;
+    } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
+      const messages = payload.detail
+        .map((item) => item?.msg?.replace(/^Value error,\s*/i, '').trim())
+        .filter((msg): msg is string => Boolean(msg));
+      if (messages.length > 0) {
+        detail = messages.join(' ');
+      }
+    } else if (typeof payload.message === 'string' && payload.message.trim()) {
+      detail = payload.message;
+    }
   } catch {
     // Keep fallback status detail
   }
   return new ApiError(response.status, detail);
+}
+
+export async function listStaffAccounts(): Promise<StaffAccountRecord[]> {
+  try {
+    return await apiRequest<StaffAccountRecord[]>('/api/auth/staff', {
+      method: 'GET',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  } catch (error) {
+    if (isDevStaffPreviewActive()) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+export async function provisionStaffAccount(
+  payload: StaffProvisionPayload
+): Promise<StaffAccountRecord> {
+  if (isDevStaffPreviewActive()) {
+    throw new ApiError(403, 'Staff account provisioning is disabled in local UI preview mode.');
+  }
+  const requiresDepartment =
+    payload.staff_tier === 'DEPARTMENT_OFFICER' ||
+    payload.staff_tier === 'DEPARTMENT_SUPERVISOR';
+  const cleanDepartmentId = requiresDepartment
+    ? (payload.department_id ?? '').trim() || null
+    : null;
+
+  return apiRequest<StaffAccountRecord>('/api/auth/staff/provision', {
+    method: 'POST',
+    requiresAuth: true,
+    authRole: 'SUPERVISOR',
+    body: JSON.stringify({
+      username: payload.username.trim(),
+      full_name: payload.full_name.trim(),
+      staff_tier: payload.staff_tier,
+      department_id: cleanDepartmentId,
+      password: payload.password,
+    }),
+  });
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {

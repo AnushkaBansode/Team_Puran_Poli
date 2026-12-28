@@ -29,6 +29,7 @@ import { AdminDepartmentsPage } from './pages/admin/AdminDepartmentsPage';
 import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
+import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -157,6 +158,7 @@ export function AppRoutes() {
             <Route path="analytics" element={<AdminAnalyticsPage />} />
             <Route path="escalations" element={<AdminEscalationsPage />} />
             <Route path="audit-logs" element={<AdminAuditLogsPage />} />
+            <Route path="staff" element={<AdminStaffPage />} />
           </Route>
           <Route
             path="/supervisor"
@@ -196,6 +198,7 @@ export function AppRoutes() {
                 <Route path="analytics" element={<AdminAnalyticsPage />} />
                 <Route path="escalations" element={<AdminEscalationsPage />} />
                 <Route path="audit-logs" element={<AdminAuditLogsPage />} />
+                <Route path="staff" element={<AdminStaffPage />} />
               </Route>
             </>
           )}

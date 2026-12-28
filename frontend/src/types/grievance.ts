@@ -16,12 +16,37 @@ export type RiskBand = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type UrgencyLevel = 'low' | 'medium' | 'high';
 export type ActorType = 'AI_SYSTEM' | 'CITIZEN' | 'OFFICER' | 'SUPERVISOR' | 'HUMAN_REVIEWER';
 export type StaffRole = 'OFFICER' | 'SUPERVISOR' | 'HUMAN_REVIEWER';
+export type StaffTier =
+  | 'DEPARTMENT_OFFICER'
+  | 'DEPARTMENT_SUPERVISOR'
+  | 'HUMAN_REVIEWER'
+  | 'DISTRICT_ADMIN';
 export type UiPresentationRole =
   | 'CITIZEN'
   | 'DEPARTMENT_OFFICER'
   | 'DEPARTMENT_SUPERVISOR'
   | 'HUMAN_REVIEWER'
   | 'DISTRICT_ADMIN';
+
+export interface StaffAccountRecord {
+  staff_id: string;
+  username: string;
+  full_name: string;
+  role: StaffRole;
+  staff_tier: StaffTier;
+  department_id: string | null;
+  is_active: boolean;
+  provisioned_by: string;
+  created_at: string;
+}
+
+export interface StaffProvisionPayload {
+  username: string;
+  full_name: string;
+  staff_tier: StaffTier;
+  department_id?: string | null;
+  password: string;
+}
 export type PortalId = 'citizen' | 'officer' | 'department' | 'human-review' | 'admin';
 export type BackendAuthMode = 'development' | 'production' | 'unknown';
 

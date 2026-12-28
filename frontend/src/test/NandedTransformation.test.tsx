@@ -635,9 +635,11 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(window.sessionStorage.getItem('mastermind_citizen_auth')).toContain('jwt-registered-meera');
     view.unmount();
 
-    // 5. Navigating back to '/' recognizes active registered citizen session distinctly
+    // 5. Navigating back to '/' requires explicit credentials with zero active-session banner or Enter Portal shortcut
     const resumeView = renderAt('/');
-    expect(screen.getByText(/नोंदणीकृत नागरिक म्हणून प्रवेश/i)).toBeInTheDocument();
+    expect(screen.queryByText(/नोंदणीकृत नागरिक म्हणून प्रवेश/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /पोर्टलमध्ये प्रवेश करा|enter portal/i })).not.toBeInTheDocument();
+    expect((screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी|Email Address \/ Staff Actor ID/i) as HTMLInputElement).value).toBe('');
     resumeView.unmount();
 
     // 6. Registered citizen cannot enter staff/admin portals
