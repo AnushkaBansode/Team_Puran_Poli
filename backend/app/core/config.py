@@ -11,8 +11,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RAW_DIR = PROJECT_ROOT / "data" / "raw"
+DEFAULT_MODELS_DIR = PROJECT_ROOT / "data" / "models"
+DEFAULT_SLA_MODEL_PATH = DEFAULT_MODELS_DIR / "sla_breach_model_v1.joblib"
 DEFAULT_PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 DEFAULT_SQLITE_PATH = DEFAULT_PROCESSED_DIR / "mastermind_dev.db"
+_CONTAINER_SLA_MODEL_PATH = "/app/data/models/sla_breach_model_v1.joblib"
 
 _EPHEMERAL_DEV_SECRET = secrets.token_urlsafe(32)
 
@@ -322,7 +325,16 @@ class Settings(BaseSettings):
     def resolve_sla_model_path(self, override_path: Path | str | None = None) -> Path:
         """Resolve configured SLA model path cleanly across any working directory."""
         raw_value = override_path if override_path is not None else self.sla_model_path
-        candidate = Path(str(raw_value).strip())
+        raw_text = str(raw_value or "").strip()
+        if not raw_text:
+            return DEFAULT_SLA_MODEL_PATH
+        candidate = Path(raw_text)
+        if raw_text.replace("\\", "/") == _CONTAINER_SLA_MODEL_PATH:
+            if candidate.is_file():
+                return candidate
+            if DEFAULT_SLA_MODEL_PATH.is_file():
+                return DEFAULT_SLA_MODEL_PATH
+            return candidate
         if candidate.is_absolute():
             return candidate
         if candidate.exists():

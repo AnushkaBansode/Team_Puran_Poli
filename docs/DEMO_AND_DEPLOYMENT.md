@@ -130,11 +130,12 @@ No cloud deployment has been executed yet. Target split architecture:
    - **Start Command:** `python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path:** `/api/health/ready`
    - **Instance Sizing:** At least `1 GB` RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/scikit-learn); keep `--workers 1`.
-   - **Render Persistent Disk:**
-     - Mount Path: `/app/data`
-     - `CHROMA_PERSIST_DIRECTORY=/app/data/chroma`
-     - `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib`
-     - On initial empty persistent disk boot, populate/verify artifacts on `/app/data` (e.g., via Render one-off shell/command: `python scripts/index_historical_grievances.py --ensure-ready --persist-dir /app/data/chroma` and copy/train `sla_breach_model_v1.joblib` at `/app/data/models/sla_breach_model_v1.joblib`). Do not assume RAG or SLA model readiness until `GET /api/health/ready?strict=true` is verified after deployment.
+   - **SLA Model Artifact & Persistent Disk:**
+     - `SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib` — Use the version-controlled `data/models/sla_breach_model_v1.joblib` artifact (`~5.6 KB`) bundled in the repository so Render Native Python resolves it immediately without relying on an ephemeral filesystem or an empty `/app/data` mount. (If `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib` is configured for Docker compatibility and that container path is absent on Render Native Python, `Settings.resolve_sla_model_path()` also safely resolves to the bundled repository artifact.)
+     - **Render Persistent Disk (for ChromaDB vectors):**
+       - Mount Path: `/app/data`
+       - `CHROMA_PERSIST_DIRECTORY=/app/data/chroma`
+       - On initial empty persistent disk boot, populate/verify RAG vectors on `/app/data/chroma` via Render shell: `python scripts/index_historical_grievances.py --ensure-ready --persist-dir /app/data/chroma`. Do not claim RAG readiness until `GET /api/health/ready?strict=true` shows `rag_vector_store.status == "ready"`.
 3. **Frontend (Vercel Static SPA):**
    - **Root Directory:** `frontend`
    - **Build Command:** `npm run build` (`tsc -b && vite build`)
@@ -174,7 +175,7 @@ RATE_LIMIT_BACKEND=database
 RATE_LIMIT_SENSITIVE_FAIL_CLOSED=true
 
 CHROMA_PERSIST_DIRECTORY=/app/data/chroma
-SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib
+SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib
 SLA_SWEEP_ENABLED=true
 SLA_SWEEP_INTERVAL_SECONDS=300
 
