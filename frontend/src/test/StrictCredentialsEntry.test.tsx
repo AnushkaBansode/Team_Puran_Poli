@@ -225,7 +225,7 @@ describe('Strict Credentials-Only Portal Entry', () => {
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
     });
     citizenView.unmount();
 
@@ -269,7 +269,7 @@ describe('Strict Credentials-Only Portal Entry', () => {
         uiRole: 'CITIZEN',
         username: 'citizen@nanded.example.in',
         password: 'CitizenPass#1',
-        expectedHeading: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i,
+        expectedHeading: /Welcome to Your Citizen Portal/i,
       },
       {
         uiRole: 'DEPARTMENT_OFFICER',

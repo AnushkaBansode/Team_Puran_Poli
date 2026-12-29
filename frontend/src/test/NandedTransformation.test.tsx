@@ -212,7 +212,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
     });
     expect(screen.getByText(/Privacy Guarantee:/i)).toBeInTheDocument();
     unauthAdmin.unmount();
@@ -220,7 +220,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     // Scenario 4: authenticated citizen trying /admin/dashboard redirects cleanly to Citizen Dashboard
     renderAt('/admin/dashboard');
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
     });
   });
 
@@ -515,7 +515,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /पोर्टलवर प्रवेश करा/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /तुमचा आवाज/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /तुमच्या नागरिक पोर्टलवर स्वागत आहे/i })).toBeInTheDocument();
     });
     expect(citizenLoginBodies[0]).toMatchObject({ language_hint: 'mr' });
     expect(window.localStorage.getItem('mastermind_lang')).toBe('mr');
@@ -656,7 +656,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /पोर्टलवर प्रवेश करा/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /तुमचा आवाज/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /तुमच्या नागरिक पोर्टलवर स्वागत आहे/i })).toBeInTheDocument();
     });
     expect(citizenLoginPayloads[1]).toEqual({
       email: 'meera@nanded.example.in',
@@ -683,7 +683,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     const adminAttempt = renderAt('/admin/dashboard');
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: /तुमचा आवाज\. तुमचे नांदेड\./i })
+        screen.getByRole('heading', { name: /तुमच्या नागरिक पोर्टलवर स्वागत आहे/i })
       ).toBeInTheDocument();
     });
     adminAttempt.unmount();

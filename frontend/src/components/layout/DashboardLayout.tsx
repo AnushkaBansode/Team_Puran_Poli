@@ -79,9 +79,10 @@ const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
 
 export function DashboardLayout({ portal, devPreview = false, children }: DashboardLayoutProps) {
   const isDevPreview = devPreview && import.meta.env.DEV && !import.meta.env.PROD;
+  const isCitizenPortal = portal === 'citizen';
   const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -98,6 +99,30 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!isCitizenPortal) return;
+    try {
+      const pref = window.localStorage.getItem('mastermind_citizen_theme_pref');
+      if (pref !== 'dark') {
+        setTheme('light');
+      }
+    } catch {
+      setTheme('light');
+    }
+  }, [isCitizenPortal, setTheme]);
+
+  const handlePortalThemeToggle = () => {
+    if (isCitizenPortal) {
+      const nextTheme = theme === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem('mastermind_citizen_theme_pref', nextTheme);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    toggleTheme();
+  };
 
   useEffect(() => {
     let active = true;
@@ -320,8 +345,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
               className={({ isActive }) =>
                 `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
                   isActive
-                    ? 'border border-indigo-300 bg-indigo-600 text-white shadow-sm dark:border-violet-300/40 dark:bg-gradient-to-r dark:from-[#818CF8]/30 dark:to-[#A78BFA]/25 dark:text-[#F5F3FF]'
-                    : 'text-slate-700 hover:bg-indigo-50/90 dark:text-[#D8DCEB]/85 dark:hover:bg-violet-500/15 dark:hover:text-[#F5F3FF]'
+                    ? isCitizenPortal
+                      ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
+                      : 'border border-indigo-300 bg-indigo-600 text-white shadow-sm dark:border-violet-300/40 dark:bg-gradient-to-r dark:from-[#818CF8]/30 dark:to-[#A78BFA]/25 dark:text-[#F5F3FF]'
+                    : isCitizenPortal
+                      ? 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                      : 'text-slate-700 hover:bg-indigo-50/90 dark:text-[#D8DCEB]/85 dark:hover:bg-violet-500/15 dark:hover:text-[#F5F3FF]'
                 }`
               }
             >
@@ -363,9 +392,15 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         )}
       </div>
 
-      {/* Sidebar footer: status + staff session controls */}
-      <div className="space-y-2 border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-        {(!collapsed || isDrawer) && (
+      {/* Sidebar footer: technical status (staff only) + compact session controls */}
+      <div
+        className={`space-y-2 border-t pt-3 ${
+          isCitizenPortal
+            ? 'border-slate-200 dark:border-slate-800'
+            : 'border-indigo-200/70 dark:border-violet-400/20'
+        }`}
+      >
+        {!isCitizenPortal && (!collapsed || isDrawer) && (
           <div className="midnights-subcard rounded-xl px-3 py-2 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-[#0B1026] dark:text-[#F5F3FF]">
@@ -428,12 +463,18 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                 </button>
               </div>
             ) : citizenAuthed ? (
-              <div className="midnights-subcard flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
+              <div
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] ${
+                  isCitizenPortal
+                    ? 'border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
+                    : 'midnights-subcard'
+                }`}
+              >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-emerald-700 dark:text-emerald-300">
+                  <p className="truncate font-semibold text-teal-800 dark:text-teal-300">
                     {t.auth.citizenSessionBadge}
                   </p>
-                  <p className="truncate font-mono text-[10px] text-slate-600 dark:text-[#D8DCEB]/75">
+                  <p className="truncate font-mono text-[10px] text-slate-600 dark:text-slate-300">
                     {getCitizenSessionDisplay() ?? 'Citizen'}
                   </p>
                 </div>
@@ -441,7 +482,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   type="button"
                   onClick={handleSignOut}
                   aria-label={t.auth.signOutBtn}
-                  className="rounded-lg border border-indigo-200 p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200"
+                  className={`rounded-lg border p-1.5 transition ${
+                    isCitizenPortal
+                      ? 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      : 'border-indigo-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200'
+                  }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -462,15 +507,23 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
   );
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#F5F3FF] text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]">
-      <CelestialSkyOverlay />
+    <div
+      className={`relative min-h-screen overflow-x-clip ${
+        isCitizenPortal
+          ? 'civic-portal bg-[#F8F7F4] text-[#0F172A] dark:bg-[#0B1324] dark:text-slate-100'
+          : 'bg-[#F5F3FF] text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]'
+      }`}
+    >
+      {!isCitizenPortal && <CelestialSkyOverlay />}
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Persistent Sidebar */}
         <aside
-          className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r border-indigo-200/75 bg-white/80 backdrop-blur-md transition-all duration-200 dark:border-violet-400/20 dark:bg-[#0E132E]/88 ${
-            collapsed ? 'lg:w-20' : 'lg:w-68'
-          }`}
+          className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r transition-all duration-200 ${
+            isCitizenPortal
+              ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A]'
+              : 'border-indigo-200/75 bg-white/80 backdrop-blur-md dark:border-violet-400/20 dark:bg-[#0E132E]/88'
+          } ${collapsed ? 'lg:w-20' : 'lg:w-68'}`}
         >
           <div className="sticky top-0 h-screen overflow-y-auto midnights-scroll">
             {sidebarContent(false)}
@@ -481,10 +534,16 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {mobileOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
-              className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-950/50"
               onClick={() => setMobileOpen(false)}
             />
-            <aside className="relative z-10 h-full w-72 max-w-[85vw] overflow-y-auto border-r border-indigo-200 bg-white dark:border-violet-400/30 dark:bg-[#0E132E]">
+            <aside
+              className={`relative z-10 h-full w-72 max-w-[85vw] overflow-y-auto border-r ${
+                isCitizenPortal
+                  ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A]'
+                  : 'border-indigo-200 bg-white dark:border-violet-400/30 dark:bg-[#0E132E]'
+              }`}
+            >
               {sidebarContent(true)}
             </aside>
           </div>
@@ -493,22 +552,40 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {/* Workspace Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Header */}
-          <header className="sticky top-0 z-30 border-b border-indigo-200/75 bg-white/82 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-violet-400/20 dark:bg-[#0B1026]/85">
+          <header
+            className={`sticky top-0 z-30 border-b px-4 py-3 sm:px-6 ${
+              isCitizenPortal
+                ? 'border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-[#0F172A]/95'
+                : 'border-indigo-200/75 bg-white/82 backdrop-blur-md dark:border-violet-400/20 dark:bg-[#0B1026]/85'
+            }`}
+          >
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileOpen(true)}
                   aria-label={t.shell.openMenu}
-                  className="rounded-xl border border-indigo-200 bg-white p-2 text-[#0B1026] lg:hidden dark:border-violet-400/25 dark:bg-[#171B3D] dark:text-[#F5F3FF]"
+                  className={`rounded-xl border p-2 lg:hidden ${
+                    isCitizenPortal
+                      ? 'border-slate-200 bg-white text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      : 'border-indigo-200 bg-white text-[#0B1026] dark:border-violet-400/25 dark:bg-[#171B3D] dark:text-[#F5F3FF]'
+                  }`}
                 >
                   <Menu className="h-4 w-4" />
                 </button>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+                  <p
+                    className={`truncate text-sm font-bold ${
+                      isCitizenPortal ? 'text-[#0F172A] dark:text-white' : 'text-[#0B1026] dark:text-[#F5F3FF]'
+                    }`}
+                  >
                     {portalMeta.name}
                   </p>
-                  <p className="hidden truncate text-[11px] text-slate-600 sm:block dark:text-[#D8DCEB]/75">
+                  <p
+                    className={`hidden truncate text-[11px] sm:block ${
+                      isCitizenPortal ? 'text-slate-500 dark:text-slate-400' : 'text-slate-600 dark:text-[#D8DCEB]/75'
+                    }`}
+                  >
                     {portalMeta.subtitle}
                   </p>
                 </div>
@@ -524,7 +601,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   aria-label={t.nav.languageLabel}
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-                  className="rounded-xl border border-indigo-200 bg-white/85 px-2.5 py-1.5 text-xs font-semibold text-[#0B1026] focus:border-violet-400 focus:outline-none dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]"
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold focus:outline-none ${
+                    isCitizenPortal
+                      ? 'border-slate-200 bg-white text-[#0F172A] focus:border-teal-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      : 'border-indigo-200 bg-white/85 text-[#0B1026] focus:border-violet-400 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]'
+                  }`}
                 >
                   <option value="en">EN</option>
                   <option value="mr">मराठी</option>
@@ -534,12 +615,16 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                 {/* Theme Toggle */}
                 <button
                   type="button"
-                  onClick={toggleTheme}
+                  onClick={handlePortalThemeToggle}
                   aria-label={theme === 'dark' ? t.nav.themeToLight : t.nav.themeToDark}
                   title={theme === 'dark' ? t.nav.themeToLight : t.nav.themeToDark}
-                  className="rounded-xl border border-indigo-200 bg-white/85 p-2 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15"
+                  className={`rounded-xl border p-2 transition ${
+                    isCitizenPortal
+                      ? 'border-slate-200 bg-white text-[#0F172A] hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+                      : 'border-indigo-200 bg-white/85 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15'
+                  }`}
                 >
-                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
+                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
                 </button>
 
                 {/* Notifications */}
@@ -550,7 +635,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-rose-950/40 dark:hover:text-rose-200"
+                    className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      isCitizenPortal
+                        ? 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        : 'border-indigo-200 bg-white/85 text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-rose-950/40 dark:hover:text-rose-200'
+                    }`}
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     {t.auth.signOutBtn}
@@ -566,11 +655,23 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           </main>
 
           {/* Footer */}
-          <footer className="border-t border-indigo-200/70 px-4 py-4 text-xs text-slate-600 sm:px-6 dark:border-violet-400/15 dark:text-[#D8DCEB]/70">
+          <footer
+            className={`border-t px-4 py-4 text-xs sm:px-6 ${
+              isCitizenPortal
+                ? 'border-slate-200 bg-white/60 text-slate-600 dark:border-slate-800 dark:bg-[#0F172A]/60 dark:text-slate-400'
+                : 'border-indigo-200/70 text-slate-600 dark:border-violet-400/15 dark:text-[#D8DCEB]/70'
+            }`}
+          >
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MastermindLogo className="h-5 w-5 shrink-0" />
-                <span className="mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] font-bold">
+                <span
+                  className={
+                    isCitizenPortal
+                      ? 'font-bold text-[#0F172A] dark:text-white'
+                      : "mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] font-bold"
+                  }
+                >
                   {t.brand.name}
                 </span>
                 <span>·</span>

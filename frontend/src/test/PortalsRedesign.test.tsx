@@ -132,6 +132,8 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     await waitFor(() => {
       expect(screen.getAllByText('GRV-2026-CIT1').length).toBeGreaterThanOrEqual(1);
     });
+    expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Live API Connected|Backend Preview/i)).not.toBeInTheDocument();
     expect(screen.getByText(/satisfaction ratings and formal appeal submission endpoints are not configured/i)).toBeInTheDocument();
     dashView.unmount();
 
@@ -139,10 +141,17 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     expect(screen.getByText(/document & image attachment storage is not yet enabled/i)).toBeInTheDocument();
     intakeView.unmount();
 
+    vi.stubEnv('VITE_DEMO_PREVIEW_MODE', 'false');
+    const trackEmptyView = renderAt('/citizen/track-grievance');
+    expect(screen.getByText(/Ready to Look Up Your Grievance/i)).toBeInTheDocument();
+    trackEmptyView.unmount();
+    vi.unstubAllEnvs();
+
     renderAt('/citizen/grievance-history');
     await waitFor(() => {
-      expect(screen.getByText('Street Lighting')).toBeInTheDocument();
+      expect(screen.getAllByText('Street Lighting').length).toBeGreaterThanOrEqual(1);
     });
+    expect(screen.getAllByRole('link', { name: /View Details/i }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('hydrates Officer 12-section detail (precedents + duplicate_candidates) and avoids redundant PATCH /assign when department is unchanged', async () => {

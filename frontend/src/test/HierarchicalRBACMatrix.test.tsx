@@ -114,7 +114,7 @@ describe('Hierarchical 5-Portal RBAC Matrix & Sidebar Navigation', () => {
 
     const citView = renderAt('/citizen/dashboard');
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
     });
     expect(screen.queryByText(/Switch Portal/i)).not.toBeInTheDocument();
     citView.unmount();
@@ -127,7 +127,7 @@ describe('Hierarchical 5-Portal RBAC Matrix & Sidebar Navigation', () => {
     ]) {
       const v = renderAt(forbidden);
       await waitFor(() => {
-        expect(screen.getByRole('heading', { name: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /Welcome to Your Citizen Portal/i })).toBeInTheDocument();
       });
       v.unmount();
     }
@@ -259,7 +259,7 @@ describe('Hierarchical 5-Portal RBAC Matrix & Sidebar Navigation', () => {
 
     // Switching across all 4 other portals works with the existing jwt-collector without creating mastermind_citizen_auth
     for (const target of [
-      { route: '/citizen/dashboard', heading: /Your Voice\. Your Nanded\. Your Right to Be Heard\./i },
+      { route: '/citizen/dashboard', heading: /Welcome to Your Citizen Portal/i },
       { route: '/officer/dashboard', heading: /Officer Workbench/i },
       { route: '/department/dashboard', heading: /Department Operations Console/i },
       { route: '/human-review/dashboard', heading: /Human-in-the-Loop Governance Queue/i },

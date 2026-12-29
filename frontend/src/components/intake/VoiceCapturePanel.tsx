@@ -239,12 +239,12 @@ export function VoiceCapturePanel({
   };
 
   return (
-    <div className="midnights-subcard space-y-4 rounded-xl p-5">
+    <div className="space-y-4 rounded-xl border border-slate-200 bg-[#F8F7F4] p-5 dark:border-slate-800 dark:bg-slate-900">
       <div>
-        <h3 className="text-sm font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+        <h3 className="text-sm font-semibold text-[#0F172A] dark:text-white">
           {t.intake.voiceTitle}
         </h3>
-        <p className="mt-1 text-xs leading-relaxed text-[#171B3D]/75 dark:text-[#D8DCEB]/80">
+        <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           {t.intake.voiceSubtitle}
         </p>
       </div>
@@ -255,7 +255,7 @@ export function VoiceCapturePanel({
             type="button"
             onClick={startRecording}
             disabled={isTranscribing}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#A78BFA]/45 bg-[#171B3D] px-3.5 py-2 text-xs font-semibold text-[#F5F3FF] shadow-xs transition-all duration-150 hover:bg-[#23295C] disabled:opacity-60 dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026] dark:hover:brightness-110"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1E293B] disabled:opacity-60 dark:bg-teal-700 dark:hover:bg-teal-600"
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
             <span>{t.intake.voiceStart}</span>
@@ -264,15 +264,15 @@ export function VoiceCapturePanel({
           <button
             type="button"
             onClick={stopRecording}
-            className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+            className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
           >
             <Square className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t.intake.voiceStop}</span>
           </button>
         )}
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#818CF8]/35 bg-white/85 px-3.5 py-2 text-xs font-semibold text-[#171B3D] transition-all duration-150 hover:border-[#A78BFA] hover:bg-[#F5F3FF] dark:border-[#A78BFA]/30 dark:bg-[#171B3D] dark:text-[#D8DCEB] dark:hover:border-[#A78BFA] dark:hover:text-[#F5F3FF]">
-          <Upload className="h-4 w-4 text-[#818CF8] dark:text-[#A78BFA]" aria-hidden="true" />
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+          <Upload className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
           <span>{t.intake.voiceUpload}</span>
           <input
             type="file"
@@ -291,9 +291,9 @@ export function VoiceCapturePanel({
             type="button"
             onClick={() => void runSpeechTranscription(capturedAudioBlob)}
             disabled={isTranscribing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#818CF8]/45 bg-white/90 px-3 py-2 text-xs font-semibold text-[#171B3D] transition-all duration-150 hover:border-[#A78BFA] hover:bg-[#F5F3FF] disabled:opacity-60 dark:border-[#A78BFA]/40 dark:bg-[#171B3D] dark:text-[#F5F3FF]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           >
-            <RotateCcw className="h-3.5 w-3.5 text-[#818CF8] dark:text-[#A78BFA]" aria-hidden="true" />
+            <RotateCcw className="h-3.5 w-3.5 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
             <span>{transcriptionError ? t.intake.voiceRetryTranscribe : t.intake.voiceTranscribeAction}</span>
           </button>
         ) : null}
@@ -302,9 +302,9 @@ export function VoiceCapturePanel({
           type="button"
           onClick={populatePreviewTranscript}
           disabled={isRecording || isTranscribing}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#A78BFA]/50 bg-[#A78BFA]/15 px-3 py-2 text-xs font-semibold text-[#4C1D95] transition-all duration-150 hover:bg-[#A78BFA]/25 disabled:opacity-60 dark:border-[#A78BFA]/45 dark:bg-[#A78BFA]/15 dark:text-[#F5F3FF] dark:hover:bg-[#A78BFA]/25"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-200"
         >
-          <Wand2 className="h-3.5 w-3.5 text-[#818CF8] dark:text-[#A78BFA]" aria-hidden="true" />
+          <Wand2 className="h-3.5 w-3.5 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           <span>{t.intake.voiceTranscribeDemo}</span>
         </button>
       </div>
@@ -316,15 +316,15 @@ export function VoiceCapturePanel({
       ) : null}
 
       {audioFileName ? (
-        <p className="text-xs text-[#171B3D]/80 dark:text-[#D8DCEB]">
-          Audio ready: <span className="font-semibold text-[#0B1026] dark:text-[#A78BFA]">{audioFileName}</span>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Audio ready: <span className="font-semibold text-[#0F172A] dark:text-teal-300">{audioFileName}</span>
         </p>
       ) : null}
 
       {isTranscribing ? (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-[#818CF8]/40 bg-indigo-50/90 px-3 py-2 text-xs font-medium text-indigo-950 dark:border-indigo-400/35 dark:bg-indigo-950/50 dark:text-indigo-200"
+          className="flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-900 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           <span>{t.intake.voiceTranscribing}</span>
@@ -334,7 +334,7 @@ export function VoiceCapturePanel({
       {transcribedInfo ? (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-400/60 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-500/45 dark:bg-emerald-950/50 dark:text-emerald-200"
+          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-700/50 dark:bg-emerald-950/40 dark:text-emerald-200"
         >
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
           <span>
@@ -346,7 +346,7 @@ export function VoiceCapturePanel({
       {micWarning ? (
         <p
           role="alert"
-          className="rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/50 dark:text-amber-200"
+          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-200"
         >
           {micWarning}
         </p>
@@ -355,7 +355,7 @@ export function VoiceCapturePanel({
       {transcriptionError ? (
         <div
           role="alert"
-          className="space-y-1 rounded-lg border border-rose-300/80 bg-rose-50 px-3 py-2 text-xs text-rose-900 dark:border-rose-500/45 dark:bg-rose-950/50 dark:text-rose-200"
+          className="space-y-1 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 dark:border-rose-600/50 dark:bg-rose-950/40 dark:text-rose-200"
         >
           <p className="font-medium">{transcriptionError}</p>
           <p className="text-[11px] opacity-90">{t.intake.voiceTranscribeFailedFallbackHint}</p>
@@ -365,17 +365,17 @@ export function VoiceCapturePanel({
       <div>
         <label
           htmlFor="voice-transcript-editor"
-          className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+          className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
         >
           {t.intake.voiceTranscriptLabel}
         </label>
         <textarea
           id="voice-transcript-editor"
-          rows={3}
+          rows={4}
           value={transcript}
           onChange={(e) => onTranscriptChange(e.target.value)}
           placeholder={t.intake.voiceTranscriptPlaceholder}
-          className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] placeholder:text-[#171B3D]/45 transition-colors focus:border-[#A78BFA] focus:ring-2 focus:ring-[#A78BFA]/20 focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF] dark:placeholder:text-[#D8DCEB]/45"
+          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
         />
       </div>
     </div>
