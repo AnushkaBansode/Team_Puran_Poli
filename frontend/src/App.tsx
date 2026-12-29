@@ -28,6 +28,7 @@ import { AdminDepartmentsPage } from './pages/admin/AdminDepartmentsPage';
 import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
+import { CivicAlertsDevPreviewPage } from './pages/citizen/CivicAlertsDevPreviewPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -167,6 +168,11 @@ export function AppRoutes() {
               </ProtectedRoute>
             }
           />
+
+          {/* Local Development-Only Visual Preview Routes (disabled in production) */}
+          {import.meta.env.DEV && !import.meta.env.PROD && (
+            <Route path="/dev-preview/citizen/civic-alerts" element={<CivicAlertsDevPreviewPage />} />
+          )}
 
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
           <Route path="*" element={<NotFoundPage />} />
