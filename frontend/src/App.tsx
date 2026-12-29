@@ -31,6 +31,7 @@ import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { RecurringHotspotsPage } from './pages/shared/RecurringHotspotsPage';
+import { CivicAlertsDevPreviewPage } from './pages/citizen/CivicAlertsDevPreviewPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -177,6 +178,7 @@ export function AppRoutes() {
           {/* Local Development-Only Staff Visual Preview Routes (disabled in production) */}
           {import.meta.env.DEV && !import.meta.env.PROD && (
             <>
+              <Route path="/dev-preview/citizen/civic-alerts" element={<CivicAlertsDevPreviewPage />} />
               <Route path="/dev-preview/officer" element={<DevStaffPreviewShell portal="officer" />}>
                 <Route index element={<Navigate to="dashboard" replace />} />
                 <Route path="dashboard" element={<OfficerOverviewPage />} />

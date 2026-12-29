@@ -15,6 +15,7 @@ import { grievanceService } from '../../services/grievanceService';
 import { getExplicitStaffSession } from '../../services/apiClient';
 import type { GrievanceCase } from '../../types/grievance';
 import { RiskBadge, SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
+import { CivicAlertsSection } from '../../components/civic-alerts/CivicAlertsSection';
 import {
   Breadcrumbs,
   DataTable,
@@ -207,6 +208,8 @@ export function CitizenDashboardPage() {
           </Link>
         </div>
       </section>
+
+      <CivicAlertsSection />
 
       <div className="midnights-subcard flex items-start gap-2.5 rounded-2xl border border-emerald-400/30 px-4 py-3 text-xs text-slate-700 dark:text-[#D8DCEB]/85">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
