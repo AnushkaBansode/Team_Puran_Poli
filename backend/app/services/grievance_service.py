@@ -481,17 +481,59 @@ def update_grievance_status(
             if new_status in SENSITIVE_BLOCKED_STATUSES:
                 from sqlalchemy import inspect as sa_inspect
                 from app.db.models import FieldVerification, GrievanceEvidence
+                from app.services.evidence_policy import normalize_evidence_mode
                 from app.services.field_verification_orm import SqlAlchemyEvidenceRepository
                 from app.services.field_verification_service import FieldVerificationService
                 from app.services.field_verification_wiring import actor_context_to_ref, resolve_policy_from_db
+
+                e04_policy = resolve_policy_from_db(db, grievance)
+                effective_e04_mode, e04_mode_fallback = normalize_evidence_mode(
+                    e04_policy.evidence_mode,
+                    policy_version=e04_policy.policy_version,
+                )
+                requires_e04_gate_by_policy = (
+                    effective_e04_mode == "before_after"
+                    or e04_mode_fallback
+                    or e04_policy.policy_version.strip().upper() == "UNKNOWN"
+                )
 
                 bind = db.get_bind()
                 has_e04_tables = bind is not None and all(
                     sa_inspect(bind).has_table(t)
                     for t in ("grievance_evidence", "field_verifications", "field_evidence_approvals")
                 )
-                if has_e04_tables:
-                    e04_policy = resolve_policy_from_db(db, grievance)
+                if not has_e04_tables:
+                    if requires_e04_gate_by_policy:
+                        write_audit_event(
+                            db,
+                            actor_type=actor.actor_type,
+                            actor_id=actor.actor_id,
+                            agent_name=agent_name,
+                            model_version=model_version,
+                            action="ATTEMPT_RESOLVE_BLOCKED_FIELD_VERIFICATION_SCHEMA_UNAVAILABLE",
+                            entity_type="grievance",
+                            entity_id=grievance.grievance_id,
+                            confidence=confidence,
+                            reasoning_summary=(
+                                f"Blocked {new_status} transition because active policy "
+                                f"({e04_policy.policy_version}/{e04_policy.evidence_mode}) requires field "
+                                "verification, but Extension 04 tables are missing on this database."
+                            ),
+                            policy_rule="E04_SCHEMA_UNAVAILABLE",
+                            input_ref=grievance.status,
+                            output_ref=new_status,
+                            result="BLOCKED",
+                        )
+                        db.commit()
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=(
+                                "FIELD_VERIFICATION_SCHEMA_UNAVAILABLE: Mandatory before/after field "
+                                "verification tables are not migrated on this database. Resolution is "
+                                "blocked until the Extension 04 schema migration is applied."
+                            ),
+                        )
+                else:
                     has_any_ev = (
                         db.scalar(
                             select(GrievanceEvidence.evidence_id)
@@ -508,7 +550,7 @@ def update_grievance_status(
                         )
                         is not None
                     )
-                    if e04_policy.evidence_mode == "before_after" or has_any_ev or has_any_ver:
+                    if requires_e04_gate_by_policy or has_any_ev or has_any_ver:
                         e04_repo = SqlAlchemyEvidenceRepository(session=db, use_app_models=True)
                         # Storage unused during read-only gate check.
                         e04_svc = FieldVerificationService(repository=e04_repo, storage=None)  # type: ignore[arg-type]

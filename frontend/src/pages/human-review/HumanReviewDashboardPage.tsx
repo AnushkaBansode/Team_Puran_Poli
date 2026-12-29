@@ -26,6 +26,7 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import { FieldVerificationReviewCard } from '../../components/field-verification/FieldVerificationReviewCard';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -407,6 +408,17 @@ export function HumanReviewDashboardPage() {
                         </p>
                       </div>
                     </div>
+
+                    {task.policy.reason_codes.includes('FIELD_EVIDENCE_REVIEW_REQUIRED') ? (
+                      <FieldVerificationReviewCard
+                        grievanceIdOrRef={task.public_reference || task.grievance_id}
+                        authRole={getEffectiveStaffRole(['HUMAN_REVIEWER', 'SUPERVISOR'])}
+                        isSensitiveOrProtected={
+                          task.policy.sensitive || task.policy.identity_hiding
+                        }
+                        onDecisionRecorded={() => void loadTasks()}
+                      />
+                    ) : null}
 
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]">

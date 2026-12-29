@@ -55,11 +55,17 @@ from app.schemas.field_verification_models import (
 from app.services.audit_service import write_audit_event
 from app.services.concurrency_service import (
     ENTITY_NS_GRIEVANCE,
+    ENTITY_NS_HUMAN_REVIEW,
     lock_grievance_for_update,
+    lock_human_review_for_update,
     sqlite_entity_lock_scope,
 )
 from app.services.evidence_policy import EvidencePolicyProvider, build_policy_snapshot_from_mapping
-from app.services.evidence_storage import LocalSafeEvidenceStorage
+from app.services.evidence_storage import (
+    EvidenceStorageBackend,
+    LocalSafeEvidenceStorage,
+    build_configured_evidence_storage,
+)
 from app.services.field_verification_gemini import GeminiVisionAdapter
 from app.services.field_verification_orm import SqlAlchemyEvidenceRepository
 from app.services.field_verification_service import (
@@ -321,9 +327,39 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         policy: GrievancePolicySnapshot,
         now: datetime | None = None,
     ) -> ReviewApprovalRecord:
-        with sqlite_entity_lock_scope(self._db, [(ENTITY_NS_GRIEVANCE, grievance_id)]):
+        # Resolve linked HumanReview ID before lock acquisition so we follow the exact
+        # canonical lock order `(Grievance -> HumanReview)` used by grievance_service.py.
+        ver_lookup = self._db.get(FieldVerification, verification_id)
+        candidate_review_id: str | None = (
+            ver_lookup.linked_review_id
+            if (ver_lookup is not None and ver_lookup.grievance_id == grievance_id)
+            else None
+        )
+        if candidate_review_id is None:
+            pending_rows = list(
+                self._db.scalars(
+                    select(HumanReview).where(
+                        HumanReview.grievance_id == grievance_id,
+                        HumanReview.decision == "PENDING",
+                    )
+                )
+            )
+            for row in pending_rows:
+                try:
+                    codes = json.loads(row.reason_codes_json or "[]")
+                except Exception:
+                    codes = []
+                if isinstance(codes, list) and "FIELD_EVIDENCE_REVIEW_REQUIRED" in codes:
+                    candidate_review_id = row.review_id
+                    break
+
+        lock_entities: list[tuple[str, str]] = [(ENTITY_NS_GRIEVANCE, grievance_id)]
+        if candidate_review_id is not None:
+            lock_entities.append((ENTITY_NS_HUMAN_REVIEW, candidate_review_id))
+
+        with sqlite_entity_lock_scope(self._db, lock_entities):
             try:
-                lock_grievance_for_update(self._db, grievance_id)
+                grievance = lock_grievance_for_update(self._db, grievance_id)
                 saved = super().record_review_approval(
                     grievance_id=grievance_id,
                     verification_id=verification_id,
@@ -333,11 +369,133 @@ class TransactionalFieldVerificationService(FieldVerificationService):
                     policy=policy,
                     now=now,
                 )
+                self._sync_linked_human_review(
+                    grievance=grievance,
+                    candidate_review_id=candidate_review_id,
+                    verification_id=verification_id,
+                    saved=saved,
+                    actor=actor,
+                    policy=policy,
+                )
                 self._db.commit()
                 return saved
             except Exception:
                 self._db.rollback()
                 raise
+
+    def _sync_linked_human_review(
+        self,
+        *,
+        grievance: Grievance,
+        candidate_review_id: str | None,
+        verification_id: str,
+        saved: ReviewApprovalRecord,
+        actor: ActorRef,
+        policy: GrievancePolicySnapshot,
+    ) -> None:
+        """Transactionally synchronize linked HumanReview ONLY when no non-E04/sensitive holds remain."""
+        if candidate_review_id is None:
+            return
+        from app.services.grievance_service import ALLOWED_STATUS_TRANSITIONS
+
+        review = lock_human_review_for_update(self._db, candidate_review_id)
+        if review.grievance_id != grievance.grievance_id or review.decision != "PENDING":
+            return
+
+        latest = self.repository.get_latest_verification(grievance.grievance_id)
+        e04_codes: set[str] = {"FIELD_EVIDENCE_REVIEW_REQUIRED"}
+        if latest is not None and latest.verification_id == verification_id:
+            e04_codes.update(f.code for f in latest.suspicious)
+
+        try:
+            prior_raw = json.loads(review.reason_codes_json or "[]")
+            prior_codes = [str(c) for c in prior_raw] if isinstance(prior_raw, list) else []
+        except Exception:
+            prior_codes = []
+
+        remaining_non_e04 = [c for c in prior_codes if c not in e04_codes]
+        policy_holds_review = bool(
+            policy.sensitive
+            or policy.identity_hiding
+            or not policy.auto_resolution_allowed
+            or grievance.sensitive
+            or grievance.identity_hiding
+        )
+        if remaining_non_e04 or policy_holds_review:
+            write_audit_event(
+                self._db,
+                actor_type=actor.actor_type,  # type: ignore[arg-type]
+                actor_id=actor.actor_id,
+                agent_name="field_verification_engine",
+                model_version="e04-forensics-v1",
+                action="FIELD_EVIDENCE_LINKED_REVIEW_RETAINED",
+                entity_type="human_review",
+                entity_id=review.review_id,
+                reasoning_summary=(
+                    f"Recorded evidence decision={saved.decision} for {verification_id}, "
+                    "but kept linked HumanReview PENDING because unrelated or sensitive policy holds remain."
+                ),
+                policy_rule="E04_PRESERVE_UNRELATED_REVIEW_HOLDS",
+                input_ref=verification_id,
+                output_ref="PENDING",
+                result="RETAINED",
+            )
+            return
+
+        # All pending reason codes on this HumanReview belong solely to Extension 04.
+        # Synchronize decision and transition safely (NEVER auto-close to RESOLVED/CLOSED!).
+        review.decision = saved.decision
+        review.reviewer_id = actor.actor_id
+        review.reason = saved.reason
+        review.reviewed_at = saved.decided_at
+        review.version = int(review.version) + 1
+
+        target_status_map = {
+            "APPROVED": "IN_PROGRESS",
+            "INFO_REQUESTED": "WAITING_FOR_CITIZEN",
+            "REASSIGNED": "ASSIGNED",
+            "REJECTED": "IN_PROGRESS",
+        }
+        next_status = target_status_map.get(saved.decision, "IN_PROGRESS")
+        old_status = grievance.status
+        if old_status == "HUMAN_REVIEW" and next_status in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
+            grievance.status = next_status
+            if saved.decision == "APPROVED":
+                grievance.policy_decision = "AUTO_ELIGIBLE"
+            grievance.version = int(grievance.version) + 1
+            self._db.add(
+                StatusHistory(
+                    grievance_id=grievance.grievance_id,
+                    from_status=old_status,
+                    to_status=next_status,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    note=(
+                        f"Linked field-evidence review {saved.decision} "
+                        f"(verification={verification_id}); grievance NOT auto-closed."
+                    ),
+                    created_at=saved.decided_at,
+                )
+            )
+
+        write_audit_event(
+            self._db,
+            actor_type=actor.actor_type,  # type: ignore[arg-type]
+            actor_id=actor.actor_id,
+            agent_name="field_verification_engine",
+            model_version="e04-forensics-v1",
+            action="FIELD_EVIDENCE_LINKED_REVIEW_SYNCED",
+            entity_type="human_review",
+            entity_id=review.review_id,
+            reasoning_summary=(
+                f"Synchronized E04-only HumanReview {review.review_id} to decision={saved.decision}; "
+                f"grievance status {old_status} -> {grievance.status} (no auto-close)."
+            ),
+            policy_rule="E04_LINKED_REVIEW_SYNC",
+            input_ref=verification_id,
+            output_ref=saved.decision,
+            result="SUCCESS",
+        )
 
 
 def _resolve_active_settings(request: Request | None, fallback: Settings) -> Settings:
@@ -365,8 +523,22 @@ def build_production_fv_service(
         _STORAGE_WARNING_EMITTED = True
 
     repo = SqlAlchemyEvidenceRepository(session=db, use_app_models=True)
-    configured_dir = storage_dir or getattr(app_settings, "evidence_storage_dir", None) or DEFAULT_EVIDENCE_STORAGE_DIR
-    storage = LocalSafeEvidenceStorage(Path(configured_dir))
+    configured_dir = storage_dir or getattr(app_settings, "evidence_storage_dir", None)
+    storage: EvidenceStorageBackend
+    if configured_dir is not None:
+        storage = LocalSafeEvidenceStorage(Path(configured_dir))
+    else:
+        import os
+
+        if (os.getenv("EVIDENCE_STORAGE_BACKEND") or "").strip().lower() == "supabase":
+            storage = build_configured_evidence_storage(is_production=app_settings.is_production())
+        else:
+            if app_settings.is_production() and (
+                os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE") or ""
+            ).strip().lower() in {"1", "true", "yes"}:
+                storage = build_configured_evidence_storage(is_production=True)
+            else:
+                storage = LocalSafeEvidenceStorage(DEFAULT_EVIDENCE_STORAGE_DIR)
     vision_client = (
         GeminiVisionAdapter(GeminiStructuredClient(app_settings=app_settings))
         if enable_gemini and app_settings.gemini_api_key.strip()

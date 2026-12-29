@@ -40,7 +40,13 @@ import {
   HeroConstellationCorner,
   SectionSparkleDivider,
 } from '../components/common/CelestialDecor';
-import { Breadcrumbs, FileUpload } from '../components/ui';
+import {
+  fieldVerificationService,
+  generateIdempotencyKey,
+} from '../services/fieldVerificationService';
+import type { EvidencePublicOut } from '../types/fieldVerification';
+import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
+import { Breadcrumbs } from '../components/ui';
 
 type IntakeMode = 'text' | 'voice';
 type IntakeStage = 'input' | 'review' | 'receipt';
@@ -68,6 +74,37 @@ export function CitizenIntakePage() {
   const [gpsCoords, setGpsCoords] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [selectedEvidenceFile, setSelectedEvidenceFile] = useState<File | null>(null);
+  const [evidenceIdemKey, setEvidenceIdemKey] = useState<string | null>(null);
+  const [evidenceUploadBusy, setEvidenceUploadBusy] = useState(false);
+  const [evidenceUploadError, setEvidenceUploadError] = useState<string | null>(null);
+  const [uploadedEvidence, setUploadedEvidence] = useState<EvidencePublicOut | null>(null);
+
+  const uploadPendingEvidence = async (grievanceIdOrRef: string, file: File) => {
+    setEvidenceUploadBusy(true);
+    setEvidenceUploadError(null);
+    const key = evidenceIdemKey || generateIdempotencyKey('cit-intake-before');
+    setEvidenceIdemKey(key);
+    try {
+      const saved = await fieldVerificationService.uploadEvidence(
+        grievanceIdOrRef,
+        'BEFORE',
+        file,
+        'CITIZEN',
+        key
+      );
+      setUploadedEvidence(saved);
+      setSelectedEvidenceFile(null);
+      setEvidenceIdemKey(null);
+    } catch (err) {
+      setEvidenceUploadError(
+        err instanceof Error ? err.message : 'Unable to upload evidence photograph.'
+      );
+    } finally {
+      setEvidenceUploadBusy(false);
+    }
+  };
 
   useEffect(() => {
     grievanceService
@@ -216,6 +253,12 @@ export function CitizenIntakePage() {
       );
       setCreatedCase(submitted);
       setStage('receipt');
+      if (selectedEvidenceFile) {
+        await uploadPendingEvidence(
+          submitted.public_reference || submitted.grievance_id,
+          selectedEvidenceFile
+        );
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 410) {
         setActiveIntakeRequestId(null);
@@ -245,6 +288,11 @@ export function CitizenIntakePage() {
     setExplicitlyConfirmed(false);
     setCreatedCase(null);
     setErrorMessage(null);
+    setSelectedEvidenceFile(null);
+    setEvidenceIdemKey(null);
+    setEvidenceUploadBusy(false);
+    setEvidenceUploadError(null);
+    setUploadedEvidence(null);
   };
 
   const stepIndex = stage === 'input' ? 1 : stage === 'review' ? 2 : 3;
@@ -391,7 +439,16 @@ export function CitizenIntakePage() {
           )}
 
           <div className="mt-4">
-            <FileUpload />
+            <CitizenEvidenceUpload
+              mode="deferred"
+              selectedFile={selectedEvidenceFile}
+              onFileSelected={(file) => {
+                setSelectedEvidenceFile(file);
+                setEvidenceIdemKey(file ? generateIdempotencyKey('cit-intake-before') : null);
+                setEvidenceUploadError(null);
+                setUploadedEvidence(null);
+              }}
+            />
           </div>
 
           <div className="mt-6 flex justify-end">
@@ -809,6 +866,23 @@ export function CitizenIntakePage() {
           </section>
 
           <SectionSparkleDivider />
+
+          <CitizenEvidenceUpload
+            mode="track"
+            grievanceIdOrRef={createdCase.public_reference || createdCase.grievance_id}
+            uploadErrorExternal={evidenceUploadError}
+            uploadBusyExternal={evidenceUploadBusy}
+            uploadedEvidenceExternal={uploadedEvidence}
+            onRetryExternal={
+              selectedEvidenceFile
+                ? () =>
+                    void uploadPendingEvidence(
+                      createdCase.public_reference || createdCase.grievance_id,
+                      selectedEvidenceFile
+                    )
+                : undefined
+            }
+          />
 
           <div className="midnights-subcard flex items-start gap-2.5 rounded-2xl border border-emerald-400/35 p-4 text-xs text-slate-700 dark:text-[#D8DCEB]">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />

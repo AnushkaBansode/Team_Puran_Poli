@@ -18,6 +18,7 @@ import {
   HeroConstellationCorner,
   SectionSparkleDivider,
 } from '../components/common/CelestialDecor';
+import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
 import { Breadcrumbs, UnavailableBanner } from '../components/ui';
 
 const PREVIEW_REFERENCES = ['GRV-PREVIEW-001', 'GRV-PREVIEW-002', 'GRV-PREVIEW-003'];
@@ -273,6 +274,11 @@ export function CitizenTrackingPage() {
           </div>
 
           <SectionSparkleDivider />
+
+          <CitizenEvidenceUpload
+            mode="track"
+            grievanceIdOrRef={grievance.public_reference || grievance.grievance_id}
+          />
 
           <SlaRiskCard prediction={grievance.sla_prediction} />
           <ExplainabilityPanel data={grievance.explainability} />

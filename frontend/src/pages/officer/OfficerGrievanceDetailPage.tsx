@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Bell,
@@ -36,6 +36,8 @@ import {
   PrecedentEvidenceList,
 } from '../../components/explainability/ExplainabilityWidgets';
 import { SlaRiskCard } from '../../components/sla/SlaRiskCard';
+import { FieldVerificationPanel } from '../../components/field-verification/FieldVerificationPanel';
+import type { ResolutionGateEvaluation } from '../../types/fieldVerification';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -67,6 +69,10 @@ export function OfficerGrievanceDetailPage() {
     title: string;
     tone: 'primary' | 'danger' | 'amber';
   } | null>(null);
+  const [fvGate, setFvGate] = useState<ResolutionGateEvaluation | null>(null);
+  const handleGateChange = useCallback((nextGate: ResolutionGateEvaluation | null) => {
+    setFvGate(nextGate);
+  }, []);
 
   const loadDetail = async () => {
     if (!id) return;
@@ -192,6 +198,8 @@ export function OfficerGrievanceDetailPage() {
 
   const isResolveLockedByPolicy =
     item.sensitive || item.identity_hiding || item.policy.auto_close_blocked || item.status === 'HUMAN_REVIEW';
+  const isResolveLockedByFieldVerification = fvGate !== null && !fvGate.allowed;
+  const isResolveLocked = isResolveLockedByPolicy || isResolveLockedByFieldVerification;
 
   return (
     <div className="space-y-6">
@@ -298,6 +306,15 @@ export function OfficerGrievanceDetailPage() {
             </div>
           </section>
 
+          {/* Section 4b: Extension 04 — Field Verification & Anti-Spoofing */}
+          <FieldVerificationPanel
+            grievanceIdOrRef={item.public_reference || item.grievance_id}
+            authRole={getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER'])}
+            officerRemarks={remarks}
+            onGateChange={handleGateChange}
+            onStatusRefreshNeeded={() => void loadDetail()}
+          />
+
           {/* Section 5: SLA Prediction */}
           <SlaRiskCard prediction={item.sla_prediction} />
 
@@ -389,6 +406,18 @@ export function OfficerGrievanceDetailPage() {
               </div>
             )}
 
+            {isResolveLockedByFieldVerification && !isResolveLockedByPolicy && fvGate ? (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-900 dark:border-amber-400/35 dark:bg-amber-950/45 dark:text-amber-100"
+              >
+                <div className="flex items-start gap-2">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{fvGate.message}</span>
+                </div>
+              </div>
+            ) : null}
+
             {actionError && (
               <div
                 role="alert"
@@ -447,7 +476,7 @@ export function OfficerGrievanceDetailPage() {
                   <option
                     key={s}
                     value={s}
-                    disabled={isResolveLockedByPolicy && (s === 'RESOLVED' || s === 'CLOSED')}
+                    disabled={isResolveLocked && (s === 'RESOLVED' || s === 'CLOSED')}
                   >
                     {s}
                   </option>
@@ -512,7 +541,12 @@ export function OfficerGrievanceDetailPage() {
 
               <button
                 type="button"
-                disabled={actionBusy || isResolveLockedByPolicy}
+                disabled={actionBusy || isResolveLocked}
+                title={
+                  isResolveLockedByFieldVerification && fvGate
+                    ? fvGate.message
+                    : undefined
+                }
                 onClick={() =>
                   setPendingModalAction({
                     status: 'RESOLVED',

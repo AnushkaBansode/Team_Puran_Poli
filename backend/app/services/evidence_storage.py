@@ -1,12 +1,13 @@
-"""Private local evidence storage abstraction for Extension 04.
+"""Private evidence storage abstractions for Extension 04.
 
 SECURITY & DURABILITY NOTES:
 - Files are stored outside publicly served frontend directories using server-generated UUID keys.
-- Client-supplied filenames are NEVER used to construct filesystem paths.
-- Path traversal is blocked by resolving paths and enforcing `is_relative_to(root_dir)`.
-- Local filesystem storage is intended for local hackathon development and demo ONLY; it is NOT
-  a durable multi-replica production object store (a future Supabase/S3 adapter implements the
-  same EvidenceStorageBackend protocol).
+- Client-supplied filenames are NEVER used to construct filesystem paths or object keys.
+- Path traversal is blocked by validating keys and enforcing root containment.
+- LocalSafeEvidenceStorage is intended for local hackathon development and demo ONLY; it is NOT
+  a durable multi-replica production object store.
+- SupabasePrivateStorageBackend targets a PRIVATE Supabase Storage bucket using backend-only
+  service-role credentials over HTTPS (never constructs public bucket URLs).
 """
 
 from __future__ import annotations
@@ -15,8 +16,11 @@ import hashlib
 import os
 from pathlib import Path
 import re
-from typing import Protocol
+from typing import Any, Protocol
+from urllib.parse import quote, urlparse
 from uuid import uuid4
+
+import httpx
 
 _SAFE_EXT_MAP: dict[str, str] = {
     "PNG": ".png",
@@ -197,3 +201,216 @@ class LocalSafeEvidenceStorage:
                 target.unlink()
         except (StorageError, OSError):
             pass
+
+
+_SAFE_BUCKET_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$")
+_SAFE_OBJECT_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9._-]+)+$")
+_MIME_FOR_FORMAT: dict[str, str] = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "WEBP": "image/webp",
+    "BMP": "image/bmp",
+}
+
+
+class SupabasePrivateStorageBackend:
+    """Production-compatible private Supabase Storage adapter using httpx.
+
+    SECURITY GUARANTEES:
+    - Targets ONLY the authenticated private object API (`/storage/v1/object/{bucket}/{key}`).
+    - NEVER generates or returns public URLs (`/storage/v1/object/public/...`).
+    - Requires backend-only `service_role_key`; never logs or exposes credentials in exceptions.
+    - Validates object keys strictly against traversal and enforces bounded upload/download sizes.
+    """
+
+    def __init__(
+        self,
+        *,
+        supabase_url: str,
+        bucket_name: str,
+        service_role_key: str,
+        max_file_bytes: int = 5 * 1024 * 1024,
+        timeout_seconds: float = 15.0,
+        client: httpx.Client | None = None,
+    ) -> None:
+        cleaned_url = (supabase_url or "").strip().rstrip("/")
+        if not cleaned_url:
+            raise StorageError("SUPABASE_STORAGE_CONFIG_ERROR: SUPABASE_URL is required for private evidence storage.")
+        parsed = urlparse(cleaned_url)
+        is_local = parsed.hostname in {"127.0.0.1", "localhost"}
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and is_local):
+            raise StorageError(
+                "SUPABASE_STORAGE_CONFIG_ERROR: SUPABASE_URL must use HTTPS (http allowed only for localhost testing)."
+            )
+        if not parsed.netloc:
+            raise StorageError("SUPABASE_STORAGE_CONFIG_ERROR: SUPABASE_URL is invalid.")
+
+        cleaned_bucket = (bucket_name or "").strip()
+        if not cleaned_bucket or not _SAFE_BUCKET_RE.match(cleaned_bucket) or ".." in cleaned_bucket:
+            raise StorageError(
+                "SUPABASE_STORAGE_CONFIG_ERROR: SUPABASE_EVIDENCE_BUCKET must be a valid private bucket name."
+            )
+
+        cleaned_key = (service_role_key or "").strip()
+        if not cleaned_key:
+            raise StorageError(
+                "SUPABASE_STORAGE_CONFIG_ERROR: SUPABASE_SERVICE_ROLE_KEY is required on the backend."
+            )
+
+        self.base_url = cleaned_url
+        self.bucket_name = cleaned_bucket
+        self._service_role_key = cleaned_key
+        self.max_file_bytes = int(max(1024, max_file_bytes))
+        self.timeout_seconds = float(max(1.0, timeout_seconds))
+        self._external_client = client
+
+    def _validate_object_key(self, storage_key: str) -> str:
+        if not storage_key or "\x00" in storage_key:
+            raise StorageError("Invalid storage key.")
+        norm = storage_key.replace("\\", "/")
+        if (
+            norm.startswith("/")
+            or ":" in norm
+            or ".." in norm.split("/")
+            or not _SAFE_OBJECT_KEY_RE.match(norm)
+        ):
+            raise StorageError("Unsafe storage key rejected.")
+        return norm
+
+    def _object_url(self, storage_key: str) -> str:
+        safe_key = self._validate_object_key(storage_key)
+        encoded_bucket = quote(self.bucket_name, safe="")
+        encoded_key = quote(safe_key, safe="/")
+        return f"{self.base_url}/storage/v1/object/{encoded_bucket}/{encoded_key}"
+
+    def _auth_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._service_role_key}",
+            "apikey": self._service_role_key,
+        }
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        try:
+            if self._external_client is not None:
+                return self._external_client.request(method, url, timeout=self.timeout_seconds, **kwargs)
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                return client.request(method, url, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise StorageError("Private Supabase storage request timed out.") from exc
+        except httpx.HTTPError as exc:
+            raise StorageError(f"Private Supabase storage transport error ({type(exc).__name__}).") from exc
+
+    def save_bytes(
+        self,
+        *,
+        data: bytes,
+        image_format: str,
+        expected_sha256: str | None = None,
+    ) -> str:
+        if not data:
+            raise StorageError("Cannot store empty evidence payload.")
+        if len(data) > self.max_file_bytes:
+            raise StorageError(f"Evidence file exceeds maximum allowed size ({self.max_file_bytes} bytes).")
+
+        fmt = image_format.strip().upper()
+        ext = _SAFE_EXT_MAP.get(fmt)
+        if ext is None:
+            raise StorageError(f"Unsupported image format for storage: {fmt or 'unknown'}.")
+
+        actual_sha = hashlib.sha256(data).hexdigest()
+        if expected_sha256 and actual_sha != expected_sha256.lower():
+            raise StorageError("Evidence payload integrity check failed (SHA-256 mismatch).")
+
+        storage_key = f"{actual_sha[:2]}/{uuid4().hex}{ext}"
+        url = self._object_url(storage_key)
+        headers = self._auth_headers(
+            {
+                "Content-Type": _MIME_FOR_FORMAT.get(fmt, "application/octet-stream"),
+                "x-upsert": "false",
+                "Cache-Control": "no-store",
+            }
+        )
+        resp = self._request("POST", url, content=data, headers=headers)
+        if resp.status_code not in {200, 201}:
+            raise StorageError(f"Private Supabase storage upload failed (HTTP {resp.status_code}).")
+        return storage_key
+
+    def read_bytes(self, storage_key: str) -> bytes:
+        url = self._object_url(storage_key)
+        resp = self._request("GET", url, headers=self._auth_headers())
+        if resp.status_code == 404:
+            raise FileNotFoundError(f"Evidence object not found for key '{storage_key}'.")
+        if resp.status_code != 200:
+            raise StorageError(f"Private Supabase storage download failed (HTTP {resp.status_code}).")
+        body = resp.content
+        if len(body) > self.max_file_bytes:
+            raise StorageError(
+                f"Downloaded evidence object exceeds maximum allowed size ({self.max_file_bytes} bytes)."
+            )
+        return body
+
+    def exists(self, storage_key: str) -> bool:
+        try:
+            url = self._object_url(storage_key)
+            resp = self._request("HEAD", url, headers=self._auth_headers())
+            return resp.status_code == 200
+        except StorageError:
+            return False
+
+    def delete(self, storage_key: str) -> None:
+        try:
+            url = self._object_url(storage_key)
+            self._request("DELETE", url, headers=self._auth_headers())
+        except StorageError:
+            pass
+
+
+def build_configured_evidence_storage(
+    *,
+    is_production: bool = False,
+    storage_dir: Path | str | None = None,
+    max_file_bytes: int = 5 * 1024 * 1024,
+) -> EvidenceStorageBackend:
+    """Resolve evidence storage from environment safely without silent production fallback.
+
+    Environment variables (names only):
+    - EVIDENCE_STORAGE_BACKEND: 'local' (default dev/test) | 'supabase' (private bucket)
+    - EVIDENCE_STORAGE_DIR: optional local directory override when backend='local'
+    - EVIDENCE_REQUIRE_DURABLE_STORAGE: 'true' refuses ephemeral local storage
+    - SUPABASE_URL: HTTPS project base URL (required for 'supabase')
+    - SUPABASE_SERVICE_ROLE_KEY: backend-only secret key (required for 'supabase')
+    - SUPABASE_EVIDENCE_BUCKET: private bucket name (required for 'supabase')
+    """
+    if storage_dir is not None:
+        return LocalSafeEvidenceStorage(Path(storage_dir), max_file_bytes=max_file_bytes)
+
+    backend_choice = (os.getenv("EVIDENCE_STORAGE_BACKEND") or "local").strip().lower()
+    require_durable = (os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if backend_choice == "supabase":
+        return SupabasePrivateStorageBackend(
+            supabase_url=os.getenv("SUPABASE_URL", ""),
+            bucket_name=os.getenv("SUPABASE_EVIDENCE_BUCKET", ""),
+            service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
+            max_file_bytes=max_file_bytes,
+        )
+    if backend_choice != "local":
+        raise StorageError(
+            f"Unsupported EVIDENCE_STORAGE_BACKEND '{backend_choice}'. Expected 'local' or 'supabase'."
+        )
+    if is_production and require_durable:
+        raise StorageError(
+            "EVIDENCE_DURABLE_STORAGE_REQUIRED: Refusing ephemeral local disk storage in production. "
+            "Set EVIDENCE_STORAGE_BACKEND=supabase with SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and "
+            "SUPABASE_EVIDENCE_BUCKET."
+        )
+    env_dir = (os.getenv("EVIDENCE_STORAGE_DIR") or "").strip()
+    if not env_dir:
+        raise StorageError("Local evidence storage directory was not provided.")
+    return LocalSafeEvidenceStorage(Path(env_dir), max_file_bytes=max_file_bytes)
