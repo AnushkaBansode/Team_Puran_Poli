@@ -1,23 +1,17 @@
-"""Independent SQLAlchemy 2.0 persistence models & repository for Extension 04.
+"""SQLAlchemy 2.0 evidence repository for Extension 04.
 
-IMPORTANT:
-- Uses an isolated `FieldVerificationBase` rather than mutating shared `app.db.base.Base`
-  or `app.db.models` until the team approves the Alembic migration revision & parent
-  (`develop` head is `0010_cache_ratelimit_indexes`; `main` has `0011_staff_accounts`).
-- Column types are strictly portable across SQLite (local tests) and PostgreSQL (Supabase).
-- Never connects to shared Supabase.
-
-Why 3 additive tables instead of overloading `human_reviews` alone?
-1. `grievance_evidence` — immutable versioned photo records + hashes + sanitized EXIF.
-2. `field_verifications` — structured assessments pinned to exact before/after evidence IDs.
-3. `field_evidence_approvals` — reviewer decisions pinned to `(verification_id, before_id,
-   after_id)` so stale approvals can NEVER authorize closure after evidence replacement.
-   Existing `human_reviews` remains the queue/UI orchestrator (linked via optional
-   `linked_review_id` column) without breaking existing `HumanReview` invariants.
+Phase 3B update:
+- Supports BOTH an active caller-owned `Session` (atomic transaction sharing with
+  `grievance_service.update_grievance_status()` and locked evidence mutations) AND a
+  standalone `Engine` (used by isolated Phase 3 unit tests).
+- Reuses the registered ORM models from `app.db.models` (`GrievanceEvidence`,
+  `FieldVerification`, `FieldEvidenceApproval`) when `session` is provided, and keeps
+  an isolated `FieldVerificationBase` fallback for standalone tests without full app schema.
 """
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 from typing import Any
@@ -62,7 +56,7 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
 
 
 class FieldVerificationBase(DeclarativeBase):
-    """Isolated declarative base until shared ORM registration approval."""
+    """Isolated declarative base used ONLY by standalone Phase 2/3 tests without full app tables."""
 
 
 class GrievanceEvidenceRow(FieldVerificationBase):
@@ -169,12 +163,12 @@ class FieldEvidenceApprovalRow(FieldVerificationBase):
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
-def _row_to_evidence(row: GrievanceEvidenceRow) -> EvidenceRecord:
+def _row_to_evidence(row: Any) -> EvidenceRecord:
     return EvidenceRecord(
         evidence_id=row.evidence_id,
         grievance_id=row.grievance_id,
         public_reference=row.public_reference,
-        evidence_role=row.evidence_role,  # type: ignore[arg-type]
+        evidence_role=row.evidence_role,
         evidence_version=row.evidence_version,
         is_active=row.is_active,
         uploaded_by_actor_type=row.uploaded_by_actor_type,
@@ -184,7 +178,7 @@ def _row_to_evidence(row: GrievanceEvidenceRow) -> EvidenceRecord:
         idempotency_key=row.idempotency_key,
         original_filename_sanitized=row.original_filename_sanitized,
         mime_type=row.mime_type,
-        image_format=row.image_format,  # type: ignore[arg-type]
+        image_format=row.image_format,
         file_size_bytes=row.file_size_bytes,
         storage_key=row.storage_key,
         sha256_hash=row.sha256_hash,
@@ -197,22 +191,22 @@ def _row_to_evidence(row: GrievanceEvidenceRow) -> EvidenceRecord:
     )
 
 
-def _row_to_verification(row: FieldVerificationRow) -> FieldVerificationResult:
+def _row_to_verification(row: Any) -> FieldVerificationResult:
     return FieldVerificationResult(
         verification_id=row.verification_id,
         grievance_id=row.grievance_id,
         public_reference=row.public_reference,
         policy_version=row.policy_version,
-        evidence_mode=row.evidence_mode,  # type: ignore[arg-type]
+        evidence_mode=row.evidence_mode,
         before_evidence_id=row.before_evidence_id,
         before_evidence_version=row.before_evidence_version,
         after_evidence_id=row.after_evidence_id,
         after_evidence_version=row.after_evidence_version,
         idempotency_key=row.idempotency_key,
-        outcome=row.outcome,  # type: ignore[arg-type]
+        outcome=row.outcome,
         human_review_required=row.human_review_required,
         additional_evidence_required=row.additional_evidence_required,
-        ai_assessment_status=row.ai_assessment_status,  # type: ignore[arg-type]
+        ai_assessment_status=row.ai_assessment_status,
         matched=[VerificationFinding.model_validate(x) for x in json.loads(row.matched_json)],
         appeared_changed=[VerificationFinding.model_validate(x) for x in json.loads(row.appeared_changed_json)],
         suspicious=[VerificationFinding.model_validate(x) for x in json.loads(row.suspicious_json)],
@@ -229,7 +223,7 @@ def _row_to_verification(row: FieldVerificationRow) -> FieldVerificationResult:
     )
 
 
-def _row_to_approval(row: FieldEvidenceApprovalRow) -> ReviewApprovalRecord:
+def _row_to_approval(row: Any) -> ReviewApprovalRecord:
     return ReviewApprovalRecord(
         approval_id=row.approval_id,
         grievance_id=row.grievance_id,
@@ -239,37 +233,70 @@ def _row_to_approval(row: FieldEvidenceApprovalRow) -> ReviewApprovalRecord:
         after_evidence_id=row.after_evidence_id,
         after_evidence_version=row.after_evidence_version,
         reviewer_actor_id=row.reviewer_actor_id,
-        decision=row.decision,  # type: ignore[arg-type]
+        decision=row.decision,
         reason=row.reason,
         decided_at=_ensure_utc(row.decided_at) or _utcnow(),
     )
 
 
 class SqlAlchemyEvidenceRepository:
-    """Portable SQLAlchemy 2.0 repository (tested on isolated SQLite; PostgreSQL-ready)."""
+    """Portable SQLAlchemy 2.0 repository supporting shared-session OR standalone-engine mode."""
 
-    def __init__(self, engine: Engine, *, create_isolated_tables: bool = False) -> None:
-        self.engine = engine
-        self._session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
-        if create_isolated_tables:
-            FieldVerificationBase.metadata.create_all(engine)
+    def __init__(
+        self,
+        engine: Engine | None = None,
+        *,
+        session: Session | None = None,
+        use_app_models: bool = False,
+        create_isolated_tables: bool = False,
+    ) -> None:
+        if session is None and engine is None:
+            raise ValueError("Provide either an active SQLAlchemy Session or Engine.")
+        self._external_session = session
+        self.engine = engine or (session.get_bind() if session is not None else None)
+        self._session_factory = (
+            sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
+            if (session is None and engine is not None)
+            else None
+        )
+        if use_app_models:
+            from app.db.models import FieldEvidenceApproval, FieldVerification, GrievanceEvidence
 
-    def _session(self) -> Session:
+            self._ev_cls: Any = GrievanceEvidence
+            self._ver_cls: Any = FieldVerification
+            self._app_cls: Any = FieldEvidenceApproval
+        else:
+            self._ev_cls = GrievanceEvidenceRow
+            self._ver_cls = FieldVerificationRow
+            self._app_cls = FieldEvidenceApprovalRow
+            if create_isolated_tables and engine is not None:
+                FieldVerificationBase.metadata.create_all(engine)
+
+    def _session_ctx(self):
+        if self._external_session is not None:
+            return nullcontext(self._external_session)
+        assert self._session_factory is not None
         return self._session_factory()
 
+    def _flush_or_commit(self, db: Session) -> None:
+        if self._external_session is not None:
+            db.flush()
+        else:
+            db.commit()
+
     def get_evidence_by_id(self, evidence_id: str) -> EvidenceRecord | None:
-        with self._session() as db:
-            row = db.get(GrievanceEvidenceRow, evidence_id)
+        with self._session_ctx() as db:
+            row = db.get(self._ev_cls, evidence_id)
             return _row_to_evidence(row) if row is not None else None
 
     def get_evidence_by_idempotency(
         self, grievance_id: str, idempotency_key: str
     ) -> EvidenceRecord | None:
-        with self._session() as db:
+        with self._session_ctx() as db:
             row = db.scalar(
-                select(GrievanceEvidenceRow).where(
-                    GrievanceEvidenceRow.grievance_id == grievance_id,
-                    GrievanceEvidenceRow.idempotency_key == idempotency_key,
+                select(self._ev_cls).where(
+                    self._ev_cls.grievance_id == grievance_id,
+                    self._ev_cls.idempotency_key == idempotency_key,
                 )
             )
             return _row_to_evidence(row) if row is not None else None
@@ -277,36 +304,34 @@ class SqlAlchemyEvidenceRepository:
     def list_evidence_for_grievance(
         self, grievance_id: str, *, role: EvidenceRole | None = None, active_only: bool = False
     ) -> list[EvidenceRecord]:
-        stmt = select(GrievanceEvidenceRow).where(GrievanceEvidenceRow.grievance_id == grievance_id)
+        stmt = select(self._ev_cls).where(self._ev_cls.grievance_id == grievance_id)
         if role is not None:
-            stmt = stmt.where(GrievanceEvidenceRow.evidence_role == role)
+            stmt = stmt.where(self._ev_cls.evidence_role == role)
         if active_only:
-            stmt = stmt.where(GrievanceEvidenceRow.is_active.is_(True))
-        stmt = stmt.order_by(GrievanceEvidenceRow.uploaded_at.asc(), GrievanceEvidenceRow.evidence_version.asc())
-        with self._session() as db:
+            stmt = stmt.where(self._ev_cls.is_active.is_(True))
+        stmt = stmt.order_by(self._ev_cls.uploaded_at.asc(), self._ev_cls.evidence_version.asc())
+        with self._session_ctx() as db:
             return [_row_to_evidence(r) for r in db.scalars(stmt).all()]
 
     def list_all_evidence_for_matching(self) -> list[EvidenceRecord]:
-        with self._session() as db:
-            rows = db.scalars(
-                select(GrievanceEvidenceRow).order_by(GrievanceEvidenceRow.uploaded_at.asc())
-            ).all()
+        with self._session_ctx() as db:
+            rows = db.scalars(select(self._ev_cls).order_by(self._ev_cls.uploaded_at.asc())).all()
             return [_row_to_evidence(r) for r in rows]
 
     def save_evidence(self, record: EvidenceRecord, *, deactivate_previous_role: bool = True) -> EvidenceRecord:
-        with self._session() as db:
+        with self._session_ctx() as db:
             if deactivate_previous_role:
                 db.execute(
-                    update(GrievanceEvidenceRow)
+                    update(self._ev_cls)
                     .where(
-                        GrievanceEvidenceRow.grievance_id == record.grievance_id,
-                        GrievanceEvidenceRow.evidence_role == record.evidence_role,
-                        GrievanceEvidenceRow.is_active.is_(True),
+                        self._ev_cls.grievance_id == record.grievance_id,
+                        self._ev_cls.evidence_role == record.evidence_role,
+                        self._ev_cls.is_active.is_(True),
                     )
                     .values(is_active=False)
                 )
             db.add(
-                GrievanceEvidenceRow(
+                self._ev_cls(
                     evidence_id=record.evidence_id,
                     grievance_id=record.grievance_id,
                     public_reference=record.public_reference,
@@ -334,25 +359,25 @@ class SqlAlchemyEvidenceRepository:
                     decoder_used=record.decoder_used,
                 )
             )
-            db.commit()
+            self._flush_or_commit(db)
         return record
 
     def get_verification_by_idempotency(
         self, grievance_id: str, idempotency_key: str
     ) -> FieldVerificationResult | None:
-        with self._session() as db:
+        with self._session_ctx() as db:
             row = db.scalar(
-                select(FieldVerificationRow).where(
-                    FieldVerificationRow.grievance_id == grievance_id,
-                    FieldVerificationRow.idempotency_key == idempotency_key,
+                select(self._ver_cls).where(
+                    self._ver_cls.grievance_id == grievance_id,
+                    self._ver_cls.idempotency_key == idempotency_key,
                 )
             )
             return _row_to_verification(row) if row is not None else None
 
     def save_verification(self, result: FieldVerificationResult) -> FieldVerificationResult:
-        with self._session() as db:
+        with self._session_ctx() as db:
             db.add(
-                FieldVerificationRow(
+                self._ver_cls(
                     verification_id=result.verification_id,
                     grievance_id=result.grievance_id,
                     public_reference=result.public_reference,
@@ -384,15 +409,15 @@ class SqlAlchemyEvidenceRepository:
                     created_at=result.created_at,
                 )
             )
-            db.commit()
+            self._flush_or_commit(db)
         return result
 
     def list_verifications_for_grievance(self, grievance_id: str) -> list[FieldVerificationResult]:
-        with self._session() as db:
+        with self._session_ctx() as db:
             rows = db.scalars(
-                select(FieldVerificationRow)
-                .where(FieldVerificationRow.grievance_id == grievance_id)
-                .order_by(FieldVerificationRow.created_at.asc())
+                select(self._ver_cls)
+                .where(self._ver_cls.grievance_id == grievance_id)
+                .order_by(self._ver_cls.created_at.asc())
             ).all()
             return [_row_to_verification(r) for r in rows]
 
@@ -401,9 +426,9 @@ class SqlAlchemyEvidenceRepository:
         return items[-1] if items else None
 
     def save_review_approval(self, approval: ReviewApprovalRecord) -> ReviewApprovalRecord:
-        with self._session() as db:
+        with self._session_ctx() as db:
             db.add(
-                FieldEvidenceApprovalRow(
+                self._app_cls(
                     approval_id=approval.approval_id,
                     grievance_id=approval.grievance_id,
                     verification_id=approval.verification_id,
@@ -417,15 +442,15 @@ class SqlAlchemyEvidenceRepository:
                     decided_at=approval.decided_at,
                 )
             )
-            db.commit()
+            self._flush_or_commit(db)
         return approval
 
     def list_review_approvals_for_grievance(self, grievance_id: str) -> list[ReviewApprovalRecord]:
-        with self._session() as db:
+        with self._session_ctx() as db:
             rows = db.scalars(
-                select(FieldEvidenceApprovalRow)
-                .where(FieldEvidenceApprovalRow.grievance_id == grievance_id)
-                .order_by(FieldEvidenceApprovalRow.decided_at.asc())
+                select(self._app_cls)
+                .where(self._app_cls.grievance_id == grievance_id)
+                .order_by(self._app_cls.decided_at.asc())
             ).all()
             return [_row_to_approval(r) for r in rows]
 
@@ -436,6 +461,6 @@ def build_migration_proposal_spec() -> dict[str, Any]:
         "tables": ["grievance_evidence", "field_verifications", "field_evidence_approvals"],
         "develop_parent_revision": "0010_cache_ratelimit_indexes",
         "proposed_revision_for_develop_pr": "0011_field_verification (rename to 0012_field_verification if 0011_staff_accounts from main merges first)",
-        "main_conflict_warning": "origin/main already uses revision ID 0011_staff_accounts; NEVER create a duplicate 0011_staff_accounts or blind dual-head.",
+        "main_conflict_warning": "origin/main already uses revision ID 0011_staff_accounts; NEVER create a duplicate or blind dual-head.",
         "postgresql_compatible": True,
     }

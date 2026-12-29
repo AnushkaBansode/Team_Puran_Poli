@@ -477,6 +477,78 @@ def update_grievance_status(
                     detail="HUMAN_REVIEW_APPROVAL_REQUIRED: Record an authorized human-review approval before resolving.",
                 )
 
+            # Extension 04: Mandatory field-verification gate (runs inside same locked Grievance TX)
+            if new_status in SENSITIVE_BLOCKED_STATUSES:
+                from sqlalchemy import inspect as sa_inspect
+                from app.db.models import FieldVerification, GrievanceEvidence
+                from app.services.field_verification_orm import SqlAlchemyEvidenceRepository
+                from app.services.field_verification_service import FieldVerificationService
+                from app.services.field_verification_wiring import actor_context_to_ref, resolve_policy_from_db
+
+                bind = db.get_bind()
+                has_e04_tables = bind is not None and all(
+                    sa_inspect(bind).has_table(t)
+                    for t in ("grievance_evidence", "field_verifications", "field_evidence_approvals")
+                )
+                if has_e04_tables:
+                    e04_policy = resolve_policy_from_db(db, grievance)
+                    has_any_ev = (
+                        db.scalar(
+                            select(GrievanceEvidence.evidence_id)
+                            .where(GrievanceEvidence.grievance_id == grievance.grievance_id)
+                            .limit(1)
+                        )
+                        is not None
+                    )
+                    has_any_ver = (
+                        db.scalar(
+                            select(FieldVerification.verification_id)
+                            .where(FieldVerification.grievance_id == grievance.grievance_id)
+                            .limit(1)
+                        )
+                        is not None
+                    )
+                    if e04_policy.evidence_mode == "before_after" or has_any_ev or has_any_ver:
+                        e04_repo = SqlAlchemyEvidenceRepository(session=db, use_app_models=True)
+                        # Storage unused during read-only gate check.
+                        e04_svc = FieldVerificationService(repository=e04_repo, storage=None)  # type: ignore[arg-type]
+                        gate = e04_svc.evaluate_resolution_gate(
+                            grievance_id=grievance.grievance_id,
+                            policy=e04_policy,
+                            actor=actor_context_to_ref(actor),
+                        )
+                        if not gate.allowed:
+                            write_audit_event(
+                                db,
+                                actor_type=actor.actor_type,
+                                actor_id=actor.actor_id,
+                                agent_name=agent_name,
+                                model_version=model_version,
+                                action="ATTEMPT_RESOLVE_BLOCKED_FIELD_VERIFICATION",
+                                entity_type="grievance",
+                                entity_id=grievance.grievance_id,
+                                confidence=confidence,
+                                reasoning_summary=gate.message,
+                                policy_rule=gate.blocking_reason_code or "E04_FIELD_VERIFICATION_GATE",
+                                input_ref=grievance.status,
+                                output_ref=new_status,
+                                result="BLOCKED",
+                            )
+                            db.commit()
+                            http_code = (
+                                status.HTTP_403_FORBIDDEN
+                                if (
+                                    actor.actor_type == "AI_SYSTEM"
+                                    or gate.requires_human_review
+                                    or gate.blocking_reason_code == "SENSITIVE_POLICY_RESTRICTION_ACTIVE"
+                                )
+                                else status.HTTP_409_CONFLICT
+                            )
+                            raise HTTPException(
+                                status_code=http_code,
+                                detail=f"{gate.blocking_reason_code}: {gate.message}",
+                            )
+
             old_status = grievance.status
             allowed_next = ALLOWED_STATUS_TRANSITIONS.get(old_status, set())
             if new_status != old_status and new_status not in allowed_next:

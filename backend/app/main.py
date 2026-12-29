@@ -6,8 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.field_verification_routes import router as field_verification_router
 from app.api.intake_routes import router as intake_router
 from app.api.routes import router as api_router
+from app.services.field_verification_wiring import build_dependency_overrides as build_fv_dependency_overrides
 from app.core.config import Settings, settings
 from app.core.middleware import install_reliability_middleware
 from app.db.checkpointer import CheckpointManager
@@ -119,6 +121,8 @@ def create_application(
 
     application.include_router(api_router)
     application.include_router(intake_router)
+    application.include_router(field_verification_router)
+    application.dependency_overrides.update(build_fv_dependency_overrides(app_settings=app_settings))
     return application
 
 

@@ -1242,6 +1242,14 @@ class FieldVerificationService:
                 requires_human_review=True,
             )
 
+        if policy.sensitive or policy.identity_hiding or not policy.auto_resolution_allowed:
+            return ResolutionGateEvaluation(
+                allowed=False,
+                blocking_reason_code="SENSITIVE_POLICY_RESTRICTION_ACTIVE",
+                message="Sensitive or protected grievance closure remains governed by mandatory policy review controls.",
+                requires_human_review=True,
+            )
+
         effective_mode, mode_fallback = normalize_evidence_mode(
             policy.evidence_mode, policy_version=policy.policy_version
         )

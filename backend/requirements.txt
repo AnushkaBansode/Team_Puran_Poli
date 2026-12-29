@@ -4,7 +4,7 @@ sqlalchemy>=2.0.36,<2.1.0
 alembic>=1.14.0
 pydantic>=2.10.0
 pydantic-settings>=2.7.0
-psycopg>=3.2.0
+psycopg[binary]>=3.2.0
 psycopg-pool>=3.3.0
 python-dotenv>=1.0.1
 python-multipart>=0.0.20
@@ -23,3 +23,5 @@ scikit-learn==1.6.1
 scipy==1.15.2
 joblib>=1.4.2,<2.0.0
 chromadb>=1.5.0,<2.0.0
+# Extension 04: Field Verification & Anti-Spoofing (verified on Python 3.13 Windows)
+pillow==12.3.0
