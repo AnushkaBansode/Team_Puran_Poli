@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
@@ -10,7 +10,6 @@ import {
   MapPin,
   Moon,
   Sun,
-  UserCheck,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -23,17 +22,13 @@ import { BackendStatusIndicator } from '../../components/common/BackendStatusInd
 import {
   ApiError,
   canRoleAccessPortal,
-  ensureCitizenAuthToken,
   getDefaultDashboardRoute,
-  isDemoPreviewEnabled,
   loginCitizenAccount,
   loginStaffAccount,
   saveLoginHint,
-  startPreviewCitizenSession,
 } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
 import type {
-  BackendAuthMode,
   DepartmentRecord,
   PortalId,
   StaffRole,
@@ -74,9 +69,7 @@ export function NandedLandingPage() {
   const [rememberMe, setRememberMe] = useState(false);
 
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
-  const [authMode, setAuthMode] = useState<BackendAuthMode>('unknown');
   const [submitting, setSubmitting] = useState(false);
-  const [citizenBusy, setCitizenBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeFeatureKey, setActiveFeatureKey] = useState<
     'multilingual' | 'classification' | 'tracking' | 'multiAgent' | 'oversight' | 'sla' | null
@@ -133,10 +126,6 @@ export function NandedLandingPage() {
     };
   }, []);
 
-  const handleAuthModeDetected = useCallback((mode: BackendAuthMode) => {
-    setAuthMode(mode);
-  }, []);
-
   const resolveAuthorizedDestination = (
     verifiedRole: StaffRole | 'CITIZEN',
     selectedPortalHint?: PortalId,
@@ -168,35 +157,6 @@ export function NandedLandingPage() {
       return '/department/dashboard';
     }
     return getDefaultDashboardRoute(candidateStaff, isCitizen);
-  };
-
-  const handleCitizenSessionStart = async () => {
-    setErrorMessage(null);
-    setCitizenBusy(true);
-    try {
-      if (rememberMe && identifier.trim()) {
-        saveLoginHint({ identifier: identifier.trim(), uiRole: 'CITIZEN' });
-      } else if (!rememberMe) {
-        saveLoginHint(null);
-      }
-
-      if (authMode === 'unknown' && isDemoPreviewEnabled()) {
-        try {
-          await ensureCitizenAuthToken(true, language);
-        } catch {
-          startPreviewCitizenSession();
-        }
-      } else {
-        await ensureCitizenAuthToken(true, language);
-      }
-      navigate(resolveAuthorizedDestination('CITIZEN'), { replace: true });
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t.landing.citizenSessionStartError
-      );
-    } finally {
-      setCitizenBusy(false);
-    }
   };
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -417,7 +377,7 @@ export function NandedLandingPage() {
               </p>
             </div>
 
-            <BackendStatusIndicator onAuthModeDetected={handleAuthModeDetected} />
+            <BackendStatusIndicator />
           </div>
 
           {/* Right 5 Cols: Premium Glassmorphism Portal Sign-In Card */}
@@ -558,7 +518,7 @@ export function NandedLandingPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting || citizenBusy}
+                  disabled={submitting}
                   className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#38BDF8] via-[#6366F1] to-[#A78BFA] px-5 py-3 text-sm font-bold tracking-wide text-white shadow-lg shadow-indigo-500/25 transition duration-150 hover:brightness-110 disabled:opacity-60 sm:text-[0.9375rem]"
                 >
                   <KeyRound className="h-[1.125rem] w-[1.125rem] shrink-0" />
@@ -566,21 +526,7 @@ export function NandedLandingPage() {
                 </button>
               </form>
 
-              {uiRole === 'CITIZEN' && (
-                <div className="mt-4 border-t border-white/15 pt-4">
-                  <button
-                    type="button"
-                    disabled={citizenBusy}
-                    onClick={() => void handleCitizenSessionStart()}
-                    className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-5 py-3 text-sm font-bold tracking-wide text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50 sm:text-[0.9375rem]"
-                  >
-                    <UserCheck className="h-[1.125rem] w-[1.125rem] shrink-0" />
-                    <span>{citizenBusy ? t.common.loading : t.landing.citizenSessionBtn}</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-4 border-t border-violet-400/20 pt-3.5 text-center text-sm leading-relaxed text-[#E2E8F0]/90">
+              <div className="mt-5 border-t border-violet-400/20 pt-4 text-center text-sm leading-relaxed text-[#E2E8F0]/90">
                 {t.landing.registerPrompt}{' '}
                 <Link
                   to="/register"
