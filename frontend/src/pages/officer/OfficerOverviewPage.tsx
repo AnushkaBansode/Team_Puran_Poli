@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
-  Briefcase,
+  ArrowRight,
   Clock,
-  HelpCircle,
   ShieldAlert,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
-import { NANDED_ASSETS } from '../../constants/nandedMedia';
 import {
   ApiError,
   getCachedStaffSession,
@@ -29,7 +28,6 @@ import {
   Breadcrumbs,
   DataTable,
   ErrorState,
-  KPIStatCard,
   LoadingSkeleton,
   SearchInput,
   type DataTableColumn,
@@ -85,11 +83,25 @@ export function OfficerOverviewPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const inProgressCount = cases.filter((c) => c.status === 'IN_PROGRESS' || c.status === 'ASSIGNED').length;
-  const highRiskCount = cases.filter((c) =>
-    ['HIGH', 'CRITICAL'].includes(c.sla_prediction.risk_band)
+  const pendingActionCount = cases.filter((c) =>
+    ['SUBMITTED', 'TRIAGED', 'ASSIGNED'].includes(c.status)
   ).length;
-  const waitingCount = cases.filter((c) => c.status === 'WAITING_FOR_CITIZEN').length;
+  const underInvestigationCount = cases.filter((c) =>
+    ['HUMAN_REVIEW', 'WAITING_FOR_CITIZEN'].includes(c.status)
+  ).length;
+  const inProgressCount = cases.filter((c) => c.status === 'IN_PROGRESS').length;
+  const resolvedCount = cases.filter((c) => ['RESOLVED', 'CLOSED'].includes(c.status)).length;
+  const approachingSlaCount = cases.filter((c) => {
+    if (['RESOLVED', 'CLOSED'].includes(c.status)) return false;
+    const hrs = c.sla_prediction.remaining_hours;
+    return hrs !== null && hrs >= 0 && hrs <= 24;
+  }).length;
+  const overdueCount = cases.filter(
+    (c) =>
+      !['RESOLVED', 'CLOSED'].includes(c.status) &&
+      c.sla_prediction.remaining_hours !== null &&
+      c.sla_prediction.remaining_hours < 0
+  ).length;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -110,13 +122,57 @@ export function OfficerOverviewPage() {
     });
   }, [cases, quickFilter, search]);
 
+  const upcomingDeadlines = useMemo(() => {
+    return cases
+      .filter((c) => !['RESOLVED', 'CLOSED'].includes(c.status) && c.due_at)
+      .sort(
+        (a, b) =>
+          (a.sla_prediction.remaining_hours ?? 99999) -
+          (b.sla_prediction.remaining_hours ?? 99999)
+      )
+      .slice(0, 5);
+  }, [cases]);
+
+  const recentlyUpdated = useMemo(() => {
+    return [...cases]
+      .sort((a, b) => {
+        const aTime = a.status_history[a.status_history.length - 1]?.timestamp ?? a.created_at;
+        const bTime = b.status_history[b.status_history.length - 1]?.timestamp ?? b.created_at;
+        return new Date(bTime).getTime() - new Date(aTime).getTime();
+      })
+      .slice(0, 5);
+  }, [cases]);
+
+  const recentActivity = useMemo(() => {
+    const entries: Array<{
+      ref: string;
+      status: string;
+      note: string;
+      timestamp: string;
+    }> = [];
+    for (const c of cases) {
+      const latest = c.status_history[c.status_history.length - 1];
+      if (latest) {
+        entries.push({
+          ref: c.public_reference,
+          status: latest.status,
+          note: latest.note,
+          timestamp: latest.timestamp,
+        });
+      }
+    }
+    return entries
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 6);
+  }, [cases]);
+
   const columns: DataTableColumn<GrievanceCase>[] = [
     {
       key: 'ref',
-      header: 'Reference',
+      header: 'Reference ID',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-indigo-700 dark:text-violet-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
           {r.public_reference}
         </span>
       ),
@@ -127,20 +183,32 @@ export function OfficerOverviewPage() {
       sortValue: (r) => r.category_label,
       render: (r) => (
         <div className="max-w-xs">
-          <p className="truncate font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+          <p className="truncate font-semibold text-[#0F172A] dark:text-white">
             {r.category_label}
           </p>
-          <p className="truncate text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
+          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
             {r.broad_location_locality || '—'} · {r.broad_location_taluka || 'Nanded'}
           </p>
         </div>
       ),
     },
     {
-      key: 'dept',
-      header: 'Department',
-      sortValue: (r) => r.department_name,
-      render: (r) => <span className="text-xs text-slate-700 dark:text-[#D8DCEB]">{r.department_name}</span>,
+      key: 'urgency',
+      header: 'Priority',
+      sortValue: (r) => r.urgency,
+      render: (r) => (
+        <span
+          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+            r.urgency === 'high'
+              ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700/50 dark:bg-rose-950/50 dark:text-rose-200'
+              : r.urgency === 'medium'
+                ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/50 dark:bg-amber-950/50 dark:text-amber-200'
+                : 'border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          }`}
+        >
+          {r.urgency}
+        </span>
+      ),
     },
     {
       key: 'status',
@@ -155,7 +223,7 @@ export function OfficerOverviewPage() {
     },
     {
       key: 'sla',
-      header: 'SLA Risk',
+      header: 'SLA Status',
       sortValue: (r) => r.sla_prediction.predicted_risk,
       render: (r) => (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -182,69 +250,102 @@ export function OfficerOverviewPage() {
           );
         }
         return (
-          <span className="text-xs font-medium text-slate-700 dark:text-[#D8DCEB]">
+          <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
             {hrs.toFixed(1)}h left
           </span>
         );
       },
     },
+    {
+      key: 'action',
+      header: 'Action',
+      render: (r) => (
+        <Link
+          to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          <span>Open</span>
+          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+        </Link>
+      ),
+    },
   ];
 
-  const overdueCount = cases.filter(
-    (c) => c.sla_prediction.remaining_hours !== null && c.sla_prediction.remaining_hours < 0
-  ).length;
+  const metrics = [
+    { label: t.officerPortal.kpiTotal, value: cases.length, border: 'border-l-[#0F172A]' },
+    { label: 'Pending Action', value: pendingActionCount, border: 'border-l-amber-600' },
+    { label: 'Under Review / Info', value: underInvestigationCount, border: 'border-l-slate-500' },
+    { label: t.officerPortal.kpiInProgress, value: inProgressCount, border: 'border-l-sky-700' },
+    { label: 'Resolved', value: resolvedCount, border: 'border-l-[#0F766E]' },
+    { label: 'Approaching SLA', value: approachingSlaCount, border: 'border-l-amber-500' },
+    { label: 'Overdue', value: overdueCount, border: 'border-l-rose-600' },
+  ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <Breadcrumbs
         items={[{ label: t.portals.officer.name }, { label: t.portals.officer.nav.dashboard }]}
       />
 
-      <header className="relative overflow-hidden rounded-3xl border border-indigo-400/30 bg-[#0B1026] p-6 text-[#F5F3FF] shadow-lg">
-        <img
-          src={NANDED_ASSETS.tarodaNaka.src}
-          alt={NANDED_ASSETS.tarodaNaka.alt}
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-30"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#090F24]/95 via-[#0B1026]/86 to-[#171B3D]/85"
-        />
-        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-indigo-300">
-              {t.portalHeroes.officerHeading}
-            </p>
-            <h1 className="text-2xl font-bold text-[#F5F3FF]">
+      {/* Compact Operational Header */}
+      <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0F766E] dark:text-teal-300">
+                {t.portalHeroes.officerHeading}
+              </span>
+              {officerSession?.departmentId && (
+                <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  Authorized Department Scope: {officerSession.departmentId}
+                </span>
+              )}
+            </div>
+            <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl dark:text-white">
               {t.officer.pageTitle}
             </h1>
-            <p className="text-sm text-[#D8DCEB]/85">
+            <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-300">
               {t.officerPortal.dashboardSubtitle}
             </p>
-            {officerSession?.departmentId && (
-              <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-300/40 bg-indigo-500/20 px-3 py-1 text-xs font-semibold text-indigo-200">
-                Authorized Department Scope: {officerSession.departmentId}
-              </p>
-            )}
           </div>
-          <Link
-            to="/officer/assigned-grievances"
-            className="rounded-xl bg-indigo-400 px-4 py-2 text-xs font-bold text-[#0B1026] hover:bg-indigo-300"
-          >
-            {t.portals.officer.nav.assigned} →
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/officer/assigned-grievances?view=escalations"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              <span>{t.portals.officer.nav.escalations}</span>
+            </Link>
+            <Link
+              to="/officer/assigned-grievances"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59]"
+            >
+              <span>{t.portals.officer.nav.assigned}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
       </header>
 
+      {/* Restrained Overdue SLA Notice */}
       {overdueCount > 0 && !loading && !error && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-2xl border border-rose-400/70 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900 dark:border-rose-500/45 dark:bg-rose-950/60 dark:text-rose-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 border-l-4 border-l-rose-600 bg-white px-4 py-3 text-xs font-semibold text-rose-900 shadow-xs dark:border-rose-800/50 dark:bg-[#111C33] dark:text-rose-200"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>
-            {overdueCount} grievance(s) in your active queue have exceeded their SLA deadline and require priority action.
-          </span>
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+            <span>
+              {overdueCount} grievance(s) in your active queue have exceeded their SLA deadline and require priority action.
+            </span>
+          </div>
+          <Link
+            to="/officer/assigned-grievances?view=escalations"
+            className="text-xs font-bold text-rose-700 hover:underline dark:text-rose-300"
+          >
+            Inspect Overdue Queue →
+          </Link>
         </div>
       )}
 
@@ -263,123 +364,220 @@ export function OfficerOverviewPage() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <KPIStatCard
-              label={t.officerPortal.kpiTotal}
-              value={cases.length}
-              tone="lavender"
-              icon={<Briefcase className="h-4 w-4" />}
-              active={quickFilter === 'ALL'}
-              onClick={() => setQuickFilter('ALL')}
-            />
-            <KPIStatCard
-              label={t.officerPortal.kpiInProgress}
-              value={inProgressCount}
-              tone="sky"
-              icon={<Clock className="h-4 w-4" />}
-            />
-            <KPIStatCard
-              label={t.officerPortal.kpiAtRisk}
-              value={highRiskCount}
-              tone="rose"
-              icon={<AlertTriangle className="h-4 w-4" />}
-              active={quickFilter === 'HIGH_RISK'}
-              onClick={() => setQuickFilter('HIGH_RISK')}
-            />
-            <KPIStatCard
-              label={t.officerPortal.kpiClarification}
-              value={waitingCount}
-              tone="amber"
-              icon={<HelpCircle className="h-4 w-4" />}
-              active={quickFilter === 'AWAITING_CITIZEN'}
-              onClick={() => setQuickFilter('AWAITING_CITIZEN')}
-            />
+          {/* Compact 7-Metric Operational Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+            {metrics.map((m) => (
+              <div
+                key={m.label}
+                className={`rounded-xl border border-slate-200 border-l-4 ${m.border} bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111C33]`}
+              >
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {m.label}
+                </p>
+                <p className="mt-1 text-xl font-bold text-[#0F172A] dark:text-white">{m.value}</p>
+              </div>
+            ))}
           </div>
 
-          <div className="midnights-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <SearchInput value={search} onChange={setSearch} className="min-w-[240px] flex-1" />
-            <div className="flex flex-wrap items-center gap-2">
-              {(['ALL', 'HIGH_RISK', 'AWAITING_CITIZEN', 'HUMAN_REVIEW'] as QuickFilter[]).map(
-                (key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setQuickFilter(key)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                      quickFilter === key
-                        ? 'bg-indigo-600 text-white dark:bg-violet-500 dark:text-[#0B1026]'
-                        : 'border border-indigo-200 bg-white text-slate-700 hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#0B1026]/80 dark:text-[#D8DCEB]'
-                    }`}
-                  >
-                    {key === 'ALL'
-                      ? t.officer.filterAll
-                      : key === 'HIGH_RISK'
-                        ? t.officer.filterHighRisk
-                        : key === 'AWAITING_CITIZEN'
-                          ? t.officerPortal.kpiClarification
-                          : t.reviewer.pageTitle}
-                  </button>
-                )
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Primary Queue Column */}
+            <div className="space-y-5 lg:col-span-8">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                    My Priority Queue
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['ALL', 'HIGH_RISK', 'AWAITING_CITIZEN', 'HUMAN_REVIEW'] as QuickFilter[]).map(
+                      (key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setQuickFilter(key)}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            quickFilter === key
+                              ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                              : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {key === 'ALL'
+                            ? t.officer.filterAll
+                            : key === 'HIGH_RISK'
+                              ? t.officer.filterHighRisk
+                              : key === 'AWAITING_CITIZEN'
+                                ? t.officerPortal.kpiClarification
+                                : t.reviewer.pageTitle}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+                <SearchInput value={search} onChange={setSearch} className="w-full" />
+              </div>
+
+              {cases.some((c) => c.sensitive) && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 dark:border-amber-700/40 dark:bg-amber-950/35 dark:text-amber-100">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                  <span>{t.officerPortal.sensitiveBlockedNotice}</span>
+                </div>
+              )}
+
+              <DataTable
+                data={filtered}
+                columns={columns}
+                rowKey={(r) => r.grievance_id}
+                pageSize={10}
+                initialSortKey="due"
+                initialSortDir="asc"
+                onRowClick={(r) =>
+                  navigate(`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`)
+                }
+              />
+
+              {/* Recently Updated Grievances */}
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+                <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                  Recently Updated Grievances
+                </h2>
+                {recentlyUpdated.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{t.common.noData}</p>
+                ) : (
+                  <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+                    {recentlyUpdated.map((c) => (
+                      <li key={c.grievance_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                        <div className="min-w-0 flex items-center gap-2.5">
+                          <Link
+                            to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
+                            className="font-mono font-bold text-[#0F172A] hover:text-[#0F766E] hover:underline dark:text-teal-300"
+                          >
+                            {c.public_reference}
+                          </Link>
+                          <StatusChip status={c.status} />
+                          <span className="truncate text-slate-600 dark:text-slate-300">
+                            {c.category_label}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {new Date(
+                            c.status_history[c.status_history.length - 1]?.timestamp ?? c.created_at
+                          ).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Operational Sidebar Column: Deadlines, Activity & Permitted Archive */}
+            <div className="space-y-5 lg:col-span-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+                <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+                  <Clock className="h-4 w-4 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                    Upcoming SLA Deadlines
+                  </h2>
+                </div>
+                {upcomingDeadlines.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.common.noData}</p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {upcomingDeadlines.map((c) => {
+                      const hrs = c.sla_prediction.remaining_hours;
+                      const isOver = hrs !== null && hrs < 0;
+                      return (
+                        <li
+                          key={c.grievance_id}
+                          className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Link
+                              to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
+                              className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                            >
+                              {c.public_reference}
+                            </Link>
+                            <span
+                              className={`font-semibold ${
+                                isOver
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : 'text-[#0F766E] dark:text-teal-300'
+                              }`}
+                            >
+                              {hrs === null
+                                ? '—'
+                                : isOver
+                                  ? `${Math.abs(hrs).toFixed(1)}h overdue`
+                                  : `${hrs.toFixed(1)}h left`}
+                            </span>
+                          </div>
+                          <p className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                            {c.category_label}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+                <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+                  <Activity className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                    Recent Activity
+                  </h2>
+                </div>
+                {recentActivity.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.common.noData}</p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {recentActivity.map((ev, idx) => (
+                      <li
+                        key={`${ev.ref}-${idx}`}
+                        className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                            {ev.ref}
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {new Date(ev.timestamp).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                          {ev.note}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {history.length > 0 && (
+                <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5 text-xs dark:border-slate-800 dark:bg-[#111C33]">
+                  <p className="font-bold text-[#0F172A] dark:text-white">
+                    {t.adminPortal.historicalArchiveTitle}
+                  </p>
+                  <div className="space-y-2">
+                    {history.slice(0, 5).map((h) => (
+                      <div
+                        key={h.grievance_id}
+                        className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                          {h.grievance_id}
+                        </span>
+                        <p className="mt-0.5 truncate text-slate-600 dark:text-slate-300">
+                          {h.category} · {h.broad_location_taluka}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               )}
             </div>
           </div>
-
-          {cases.some((c) => c.sensitive) && (
-            <div className="midnights-subcard flex items-center gap-2.5 rounded-2xl border border-amber-300/65 px-4 py-3 text-xs text-amber-900 dark:border-amber-400/30 dark:text-amber-200">
-              <ShieldAlert className="h-4 w-4 shrink-0" />
-              <span>{t.officerPortal.sensitiveBlockedNotice}</span>
-            </div>
-          )}
-
-          <DataTable
-            data={filtered}
-            columns={columns}
-            rowKey={(r) => r.grievance_id}
-            pageSize={10}
-            initialSortKey="due"
-            initialSortDir="asc"
-            onRowClick={(r) =>
-              navigate(`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`)
-            }
-          />
-
-          {cases[0] && (
-            <section className="midnights-card rounded-2xl p-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-500 dark:text-[#D8DCEB]/70">Latest Active Case:</span>
-                  <Link
-                    to={`/officer/grievance-details/${encodeURIComponent(cases[0].public_reference)}`}
-                    className="font-mono font-bold text-indigo-700 hover:underline dark:text-violet-300"
-                  >
-                    {cases[0].public_reference}
-                  </Link>
-                  <StatusChip status={cases[0].status} />
-                </div>
-                <span className="text-slate-600 dark:text-[#D8DCEB]/80">{cases[0].category_label}</span>
-              </div>
-            </section>
-          )}
-
-          {history.length > 0 && (
-            <section className="midnights-card rounded-2xl p-4 space-y-2 text-xs">
-              <p className="font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
-                {t.adminPortal.historicalArchiveTitle}
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {history.slice(0, 6).map((h) => (
-                  <div key={h.grievance_id} className="midnights-subcard rounded-xl p-2.5">
-                    <span className="font-mono font-bold text-indigo-700 dark:text-violet-300">
-                      {h.grievance_id}
-                    </span>
-                    <p className="mt-0.5 truncate text-slate-600 dark:text-[#D8DCEB]/80">
-                      {h.category} · {h.broad_location_taluka}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
         </>
       )}
     </div>

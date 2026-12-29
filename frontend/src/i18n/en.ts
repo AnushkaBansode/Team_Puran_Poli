@@ -294,8 +294,12 @@ export const en = {
       shortName: 'Officer',
       subtitle: 'Department Case Resolution Workbench',
       nav: {
-        dashboard: 'Dashboard',
-        assigned: 'Assigned Grievances',
+        dashboard: 'Overview',
+        assigned: 'My Grievances',
+        pending: 'Pending Actions',
+        inProgress: 'In Progress',
+        resolved: 'Resolved Cases',
+        escalations: 'Escalations & SLA',
       },
     },
     department: {

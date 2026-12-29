@@ -308,6 +308,11 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     });
     expect(screen.getByText('GRV-2026-DUP0')).toBeInTheDocument();
     expect(screen.getByText('Taroda Naka Pipeline Burst')).toBeInTheDocument();
+    expect(screen.getByText(/A\. Grievance Information & Description/i)).toBeInTheDocument();
+    expect(screen.getByText(/B\. Citizen & Privacy Scope/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Accept & Start Investigation/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Department Routing/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Live API Connected|Backend Preview/i)).not.toBeInTheDocument();
 
     fireEvent.change(
       screen.getByPlaceholderText(/document inspection findings/i),

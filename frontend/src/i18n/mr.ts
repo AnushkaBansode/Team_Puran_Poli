@@ -295,8 +295,12 @@ export const mr: TranslationDictionary = {
       shortName: 'अधिकारी',
       subtitle: 'विभागीय तक्रार निवारण कार्यकक्ष',
       nav: {
-        dashboard: 'डॅशबोर्ड',
-        assigned: 'नेमलेल्या तक्रारी',
+        dashboard: 'आढावा',
+        assigned: 'माझ्या तक्रारी',
+        pending: 'प्रलंबित कार्यवाही',
+        inProgress: 'प्रक्रियेतील',
+        resolved: 'निकाली प्रकरणे',
+        escalations: 'प्राधान्य व SLA',
       },
     },
     department: {
