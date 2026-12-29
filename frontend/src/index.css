@@ -493,3 +493,38 @@ html:where(:lang(mr), :lang(hi)) :is(
   background: #0F172A;
   border: 1px solid #1E293B;
 }
+
+/* Extension 06 Civic Intelligence micro-interactions (respects reduced motion) */
+@keyframes ext6-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ext6-animate-in {
+  animation: ext6-fade-rise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ext6-card-hover {
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.ext6-card-hover:hover {
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ext6-animate-in {
+    animation: none;
+  }
+  .ext6-card-hover,
+  .ext6-card-hover:hover {
+    transition: none;
+    transform: none;
+  }
+}
