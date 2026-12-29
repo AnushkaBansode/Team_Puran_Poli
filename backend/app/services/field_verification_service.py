@@ -1,20 +1,24 @@
 """Extension 04 core orchestration service — Field Verification and Anti-Spoofing.
 
-Independent of shared routes, ORM models, and Alembic migrations for Phase 2.
-All forensic rules are deterministic, explainable, and non-accusatory:
-- Missing timestamps, missing GPS, or unclear images request MORE evidence — they never prove fraud.
+Independent of shared routes, ORM models, and Alembic migrations until team approval.
+Key invariants:
+- Missing timestamps, missing GPS, or unclear images request MORE evidence — never prove fraud.
 - AI findings alone never certify or close a grievance.
-- Doubtful / reused / cropped / conflicting evidence sets HUMAN_REVIEW_REQUIRED.
+- Doubtful / reused / cropped / conflicting evidence sets HUMAN_REVIEW_REQUIRED and triggers
+  the optional HumanReviewBridge hook (reusing the existing Human Reviewer queue).
 - Sensitive / identity-hiding cases never transmit images to external AI services.
 - Cross-department / sensitive reused-image matches redact unrelated case references.
-- Approvals are pinned to an exact verification_id & evidence_version pair; uploading new
-  evidence invalidates prior approvals for resolution gating while preserving full history.
+- Citizens may only view/upload BEFORE evidence on grievances they own.
+- Approvals are pinned to exact `(verification_id, before_evidence_id, after_evidence_id)`.
+- Reopening preserves all prior evidence, assessments, and review history immutably.
+- AuditEventSink records structured metadata only (zero raw image bytes, secrets, or excess PII).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from app.schemas.field_verification_models import (
@@ -30,6 +34,7 @@ from app.schemas.field_verification_models import (
     VerificationFinding,
     VerificationOutcome,
 )
+from app.services.evidence_policy import normalize_evidence_mode
 from app.services.evidence_storage import (
     EvidenceStorageBackend,
     contains_path_traversal_hint,
@@ -37,6 +42,8 @@ from app.services.evidence_storage import (
 )
 from app.services.field_verification_gemini import (
     FieldVerificationVisionClient,
+    VisionMalformedResponseError,
+    VisionTimeoutError,
     VisionUnavailableError,
 )
 from app.services.field_verification_repository import EvidenceRepository
@@ -59,15 +66,60 @@ from app.services.image_forensics import (
     validate_and_decode_image,
 )
 
-# Configurable metadata comparison tolerances
 MAX_BEFORE_AFTER_GPS_KM = 2.0
-MAX_TALUKA_CENTROID_GPS_KM = 35.0  # broad rural taluka envelope
+MAX_TALUKA_CENTROID_GPS_KM = 35.0
 MAX_CAPTURE_CLOCK_SKEW_MINUTES = 60
 BEFORE_AFTER_IDENTICAL_CORR_THRESHOLD = 0.985
 
 
 class EvidenceAccessError(PermissionError):
-    """Raised when an actor attempts an unauthorized upload or evidence read."""
+    """Raised when an actor attempts an unauthorized upload, read, verify, or review action."""
+
+
+@dataclass(frozen=True)
+class AuditRecordDraft:
+    """Privacy-safe audit payload matching the existing AuditEvent schema (no image bytes)."""
+
+    actor_type: str
+    actor_id: str
+    action: str
+    entity_type: str
+    entity_id: str
+    reasoning_summary: str
+    policy_rule: str
+    result: str
+    input_ref: str | None = None
+    output_ref: str | None = None
+    timestamp: datetime | None = None
+
+
+class AuditSink(Protocol):
+    """Optional audit sink (wired to shared `audit_service.write_audit_event` in Phase 4/merge)."""
+
+    def record(self, event: AuditRecordDraft) -> None: ...
+
+
+class InMemoryAuditSink:
+    """Simple test sink collecting privacy-safe AuditRecordDraft events."""
+
+    def __init__(self) -> None:
+        self.events: list[AuditRecordDraft] = []
+
+    def record(self, event: AuditRecordDraft) -> None:
+        self.events.append(event)
+
+
+class HumanReviewBridge(Protocol):
+    """Optional callback creating/linking a HumanReview row when evidence needs review."""
+
+    def enqueue_evidence_review(
+        self,
+        *,
+        grievance_id: str,
+        public_reference: str,
+        verification: FieldVerificationResult,
+        reason_codes: list[str],
+    ) -> str | None: ...
 
 
 def _utcnow() -> datetime:
@@ -86,17 +138,22 @@ def _enforce_evidence_access(
     *,
     action: str,
     evidence_role: EvidenceRole | None = None,
+    citizen_owner_id: str | None = None,
 ) -> None:
     """Hierarchical-RBAC-compatible access guard (works on both develop and main)."""
     role = actor.actor_type.upper()
     if role == "AI_SYSTEM":
         raise EvidenceAccessError("AI_SYSTEM cannot directly upload or approve field evidence.")
     if role == "CITIZEN":
+        if citizen_owner_id is not None and actor.actor_id != citizen_owner_id:
+            raise EvidenceAccessError(
+                "CITIZEN_OWNER_MISMATCH: Citizens may only access evidence belonging to their own grievance."
+            )
         if action == "upload" and evidence_role == "BEFORE":
             return
         if action == "read":
             return
-        raise EvidenceAccessError("Citizens may only upload BEFORE complaint evidence.")
+        raise EvidenceAccessError("Citizens may only upload BEFORE complaint evidence and view authorized metadata.")
     if role == "HUMAN_REVIEWER" or actor.is_district_admin:
         return
     if role in {"OFFICER", "SUPERVISOR"}:
@@ -114,7 +171,7 @@ def to_public_evidence(
     actor: ActorRef,
     content_endpoint_prefix: str = "/api/evidence",
 ) -> EvidencePublicOut:
-    """Convert internal EvidenceRecord to safe public API output (hides storage_key)."""
+    """Convert internal EvidenceRecord to safe public API output (hides storage_key & masks GPS)."""
     mask_meta = bool(record.identity_hiding and not actor.is_privileged_reviewer)
     return EvidencePublicOut(
         evidence_id=record.evidence_id,
@@ -155,7 +212,11 @@ def _format_matched_reference(
         return candidate.public_reference, False
     if candidate.sensitive or candidate.identity_hiding:
         return "Restricted (Protected Case)", True
-    if actor.department_id and candidate.uploaded_by_department_id and actor.department_id != candidate.uploaded_by_department_id:
+    if (
+        actor.department_id
+        and candidate.uploaded_by_department_id
+        and actor.department_id != candidate.uploaded_by_department_id
+    ):
         return "Restricted (Other Department)", True
     if not actor.department_id:
         return "Restricted (Prior Case)", True
@@ -163,7 +224,7 @@ def _format_matched_reference(
 
 
 class FieldVerificationService:
-    """Self-contained Extension 04 backend service (repository + storage + optional vision client)."""
+    """Self-contained Extension 04 backend service (repo + storage + optional vision/audit/review hooks)."""
 
     def __init__(
         self,
@@ -171,6 +232,8 @@ class FieldVerificationService:
         repository: EvidenceRepository,
         storage: EvidenceStorageBackend,
         vision_client: FieldVerificationVisionClient | None = None,
+        audit_sink: AuditSink | None = None,
+        review_bridge: HumanReviewBridge | None = None,
         max_file_bytes: int = MAX_IMAGE_BYTES_DEFAULT,
         max_pixels: int = MAX_IMAGE_PIXELS_DEFAULT,
         max_dimension: int = MAX_IMAGE_DIMENSION_DEFAULT,
@@ -178,9 +241,15 @@ class FieldVerificationService:
         self.repository = repository
         self.storage = storage
         self.vision_client = vision_client
+        self.audit_sink = audit_sink
+        self.review_bridge = review_bridge
         self.max_file_bytes = max_file_bytes
         self.max_pixels = max_pixels
         self.max_dimension = max_dimension
+
+    def _emit_audit(self, event: AuditRecordDraft) -> None:
+        if self.audit_sink is not None:
+            self.audit_sink.record(event)
 
     def upload_evidence(
         self,
@@ -192,14 +261,18 @@ class FieldVerificationService:
         original_filename: str | None,
         actor: ActorRef,
         policy: GrievancePolicySnapshot,
+        citizen_owner_id: str | None = None,
         idempotency_key: str | None = None,
         now: datetime | None = None,
     ) -> tuple[EvidenceRecord, bool]:
-        """Validate, hash (before transforms), store privately, and version an evidence image.
-
-        Returns (record, was_idempotent_replay).
-        """
-        _enforce_evidence_access(actor, policy, action="upload", evidence_role=evidence_role)
+        """Validate, hash (before transforms), store privately, and version an evidence image."""
+        _enforce_evidence_access(
+            actor,
+            policy,
+            action="upload",
+            evidence_role=evidence_role,
+            citizen_owner_id=citizen_owner_id,
+        )
         clean_idem = (idempotency_key or "").strip() or None
         if clean_idem:
             existing = self.repository.get_evidence_by_idempotency(grievance_id, clean_idem)
@@ -207,7 +280,6 @@ class FieldVerificationService:
                 return existing, True
 
         if contains_path_traversal_hint(original_filename):
-            # Reject explicit traversal/absolute path attempts early rather than silently accepting.
             raise ValueError("UNSAFE_FILENAME: Filename contains disallowed path traversal or drive components.")
 
         decoded = validate_and_decode_image(
@@ -216,7 +288,6 @@ class FieldVerificationService:
             max_pixels=self.max_pixels,
             max_dimension=self.max_dimension,
         )
-        # Preserve original bytes intact; compute SHA-256 BEFORE any analysis orientation transforms.
         fingerprints = compute_image_fingerprints(raw_bytes, decoded)
         quality = assess_image_quality(decoded)
 
@@ -228,6 +299,7 @@ class FieldVerificationService:
 
         existing_role = self.repository.list_evidence_for_grievance(grievance_id, role=evidence_role)
         next_version = (max(e.evidence_version for e in existing_role) + 1) if existing_role else 1
+        event_ts = _ensure_utc(now) or _utcnow()
 
         record = EvidenceRecord(
             evidence_id=str(uuid4()),
@@ -239,7 +311,7 @@ class FieldVerificationService:
             uploaded_by_actor_type=actor.actor_type,
             uploaded_by_actor_id=actor.actor_id,
             uploaded_by_department_id=actor.department_id or policy.department_id,
-            uploaded_at=_ensure_utc(now) or _utcnow(),
+            uploaded_at=event_ts,
             idempotency_key=clean_idem,
             original_filename_sanitized=sanitize_display_filename(original_filename),
             mime_type=decoded.mime_type,
@@ -259,33 +331,72 @@ class FieldVerificationService:
         except Exception:
             self.storage.delete(storage_key)
             raise
+
+        self._emit_audit(
+            AuditRecordDraft(
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                action="EVIDENCE_UPLOADED",
+                entity_type="grievance_evidence",
+                entity_id=record.evidence_id,
+                reasoning_summary=(
+                    f"Uploaded {evidence_role} evidence v{next_version} for {public_reference} "
+                    f"(format={record.image_format}, sha256_prefix={record.sha256_hash[:12]})."
+                ),
+                policy_rule="E04_PRIVATE_EVIDENCE_UPLOAD",
+                input_ref=public_reference,
+                output_ref=f"{evidence_role}:v{next_version}",
+                result="SUCCESS",
+                timestamp=event_ts,
+            )
+        )
         return record, False
+
+    def list_authorized_evidence(
+        self,
+        *,
+        grievance_id: str,
+        actor: ActorRef,
+        policy: GrievancePolicySnapshot,
+        citizen_owner_id: str | None = None,
+        active_only: bool = False,
+    ) -> list[EvidencePublicOut]:
+        _enforce_evidence_access(actor, policy, action="read", citizen_owner_id=citizen_owner_id)
+        rows = self.repository.list_evidence_for_grievance(grievance_id, active_only=active_only)
+        return [to_public_evidence(r, actor=actor) for r in rows]
+
+    def read_authorized_evidence_bytes(
+        self,
+        *,
+        evidence_id: str,
+        actor: ActorRef,
+        policy: GrievancePolicySnapshot,
+        citizen_owner_id: str | None = None,
+    ) -> tuple[bytes, EvidenceRecord]:
+        rec = self.repository.get_evidence_by_id(evidence_id)
+        if rec is None:
+            raise FileNotFoundError(f"Evidence '{evidence_id}' not found.")
+        _enforce_evidence_access(actor, policy, action="read", citizen_owner_id=citizen_owner_id)
+        return self.storage.read_bytes(rec.storage_key), rec
 
     def _find_reuse_and_similarity_matches(
         self,
         *,
         after_rec: EvidenceRecord,
-        before_rec: EvidenceRecord | None,
         actor: ActorRef,
     ) -> list[SimilarityMatch]:
         matches: list[SimilarityMatch] = []
-        all_candidates = self.repository.list_all_evidence_for_matching()
-
-        for cand in all_candidates:
+        for cand in self.repository.list_all_evidence_for_matching():
             if cand.evidence_id == after_rec.evidence_id:
                 continue
-            # Ignore older superseded retry uploads of the same grievance+role+same hash if flagged identical?
-            # Still flag BEFORE vs AFTER identical on the same grievance!
             same_grv = cand.grievance_id == after_rec.grievance_id
             if same_grv and cand.evidence_role == after_rec.evidence_role:
-                # Officer replacing same role with exact same file is noted as non-fresh re-upload only if diff version.
                 continue
 
             ref_label, redacted = _format_matched_reference(
                 cand, actor=actor, current_grievance_id=after_rec.grievance_id
             )
 
-            # 1. Exact SHA-256 reuse
             if cand.sha256_hash == after_rec.sha256_hash:
                 is_ba_identical = same_grv and cand.evidence_role == "BEFORE"
                 matches.append(
@@ -307,15 +418,12 @@ class FieldVerificationService:
                 )
                 continue
 
-            # 2. Whole-image near-duplicate (resized / recompressed / minor edits)
             d_dist = hamming_distance_hex(after_rec.fingerprints.dhash_64, cand.fingerprints.dhash_64)
             p_dist = hamming_distance_hex(after_rec.fingerprints.phash_64, cand.fingerprints.phash_64)
             valid_dists = [x for x in (d_dist, p_dist) if x is not None]
             best_dist = min(valid_dists) if valid_dists else None
 
             if best_dist is not None and best_dist <= NEAR_DUP_HAMMING_POSSIBLE:
-                # On the same BEFORE/AFTER pair, moderate similarity can just be the same fixed street/scene;
-                # only flag BEFORE_AFTER_UNCHANGED if BOTH hashes are very close AND thumbnail correlation >= threshold.
                 if same_grv and cand.evidence_role == "BEFORE":
                     thumb_corr = compute_thumbnail_similarity(after_rec.fingerprints, cand.fingerprints)
                     if best_dist <= 4 and (thumb_corr is None or thumb_corr >= BEFORE_AFTER_IDENTICAL_CORR_THRESHOLD):
@@ -357,9 +465,7 @@ class FieldVerificationService:
                     )
                     continue
 
-            # 3. Cropped-copy detection (cross-grievance only; same-case scene overlap is expected)
             if not same_grv:
-                # 3a. Overlapping sub-crop hash check
                 best_sub_dist = 64
                 best_sub_region: str | None = None
                 for reg_a, hash_a in after_rec.fingerprints.subcrop_dhashes.items():
@@ -393,7 +499,6 @@ class FieldVerificationService:
                     )
                     continue
 
-                # 3b. Multi-scale sliding-window NCC crop check (texture-variance guarded)
                 ncc_score, ncc_region = detect_cropped_copy_ncc(after_rec.fingerprints, cand.fingerprints)
                 if ncc_score >= CROP_NCC_THRESHOLD:
                     matches.append(
@@ -430,10 +535,7 @@ class FieldVerificationService:
         idempotency_key: str | None = None,
         now: datetime | None = None,
     ) -> tuple[FieldVerificationResult, bool]:
-        """Run deterministic forensic checks + optional vision comparison.
-
-        Returns (result, was_idempotent_replay).
-        """
+        """Run deterministic forensic checks + optional vision comparison."""
         _enforce_evidence_access(actor, policy, action="verify")
         clean_idem = (idempotency_key or "").strip() or None
         if clean_idem:
@@ -462,6 +564,19 @@ class FieldVerificationService:
         dist_ref: float | None = None
         ai_status: Any = "NOT_INVOKED"
 
+        effective_mode, mode_fallback = normalize_evidence_mode(
+            policy.evidence_mode, policy_version=policy.policy_version
+        )
+        if mode_fallback:
+            uncertain.append(
+                VerificationFinding(
+                    code="POLICY_EVIDENCE_MODE_CONSERVATIVE",
+                    category="UNCERTAIN",
+                    severity="WARNING",
+                    summary="Active policy evidence_mode was unknown/missing; applying conservative before_after verification.",
+                )
+            )
+
         if after_rec is None:
             missing.append("AFTER_PHOTO_MISSING")
             uncertain.append(
@@ -478,7 +593,7 @@ class FieldVerificationService:
                 grievance_id=grievance_id,
                 public_reference=public_reference,
                 policy_version=policy.policy_version,
-                evidence_mode=policy.evidence_mode,
+                evidence_mode=effective_mode,
                 before_evidence_id=before_rec.evidence_id if before_rec else None,
                 before_evidence_version=before_rec.evidence_version if before_rec else None,
                 after_evidence_id=None,
@@ -498,7 +613,23 @@ class FieldVerificationService:
                 created_by_actor_id=actor.actor_id,
                 created_at=eval_time,
             )
-            return self.repository.save_verification(result), False
+            saved = self.repository.save_verification(result)
+            self._emit_audit(
+                AuditRecordDraft(
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    action="FIELD_VERIFICATION_COMPLETED",
+                    entity_type="field_verification",
+                    entity_id=saved.verification_id,
+                    reasoning_summary=f"Verification outcome={saved.outcome} (AFTER photo missing).",
+                    policy_rule="E04_FIELD_VERIFICATION",
+                    input_ref=public_reference,
+                    output_ref=saved.outcome,
+                    result="SUCCESS",
+                    timestamp=eval_time,
+                )
+            )
+            return saved, False
 
         if before_rec is None:
             missing.append("BEFORE_PHOTO_MISSING")
@@ -514,10 +645,7 @@ class FieldVerificationService:
                 )
             )
 
-        # 1. Exact, near-duplicate, and crop reuse detection
-        similarity_matches = self._find_reuse_and_similarity_matches(
-            after_rec=after_rec, before_rec=before_rec, actor=actor
-        )
+        similarity_matches = self._find_reuse_and_similarity_matches(after_rec=after_rec, actor=actor)
         for m in similarity_matches:
             suspicious.append(
                 VerificationFinding(
@@ -536,7 +664,6 @@ class FieldVerificationService:
                 )
             )
 
-        # 2. Image quality checks (uncertainty/more-evidence ONLY, never fraud accusation)
         for label, rec in (("BEFORE", before_rec), ("AFTER", after_rec)):
             if rec is None:
                 continue
@@ -548,7 +675,7 @@ class FieldVerificationService:
                         severity="UNCERTAIN",
                         summary=(
                             f"{label} image ({rec.image_format}) header & SHA-256 verified, "
-                            "but pixel-level similarity/clarity checks await Pillow decoder approval."
+                            "but pixel-level similarity/clarity checks were unavailable."
                         ),
                     )
                 )
@@ -572,7 +699,6 @@ class FieldVerificationService:
                     )
                 )
 
-        # 3. Local before vs after change indicator
         if before_rec is not None and before_rec.quality.pixels_decoded and after_rec.quality.pixels_decoded:
             corr = compute_thumbnail_similarity(before_rec.fingerprints, after_rec.fingerprints)
             if corr is not None:
@@ -589,7 +715,6 @@ class FieldVerificationService:
                     )
                 )
 
-        # 4. EXIF Timestamp checks (capture time vs upload time)
         submitted_at = _ensure_utc(policy.submitted_at)
         if not after_rec.exif.has_timestamp or after_rec.exif.captured_at is None:
             missing.append("AFTER_CAPTURE_TIMESTAMP_MISSING")
@@ -651,7 +776,6 @@ class FieldVerificationService:
                     )
                 )
 
-        # 5. EXIF GPS checks (supporting evidence only)
         if not after_rec.exif.has_gps or after_rec.exif.gps_lat is None or after_rec.exif.gps_lon is None:
             missing.append("AFTER_GPS_MISSING")
             uncertain.append(
@@ -689,7 +813,12 @@ class FieldVerificationService:
                     )
                 )
 
-            if before_rec and before_rec.exif.has_gps and before_rec.exif.gps_lat is not None and before_rec.exif.gps_lon is not None:
+            if (
+                before_rec
+                and before_rec.exif.has_gps
+                and before_rec.exif.gps_lat is not None
+                and before_rec.exif.gps_lon is not None
+            ):
                 dist_ba = haversine_km(before_rec.exif.gps_lat, before_rec.exif.gps_lon, alat, alon)
                 if dist_ba > MAX_BEFORE_AFTER_GPS_KM:
                     suspicious.append(
@@ -747,7 +876,6 @@ class FieldVerificationService:
                         )
                     )
 
-        # 6. Optional multimodal vision comparison (blocked strictly for sensitive / identity-hiding)
         if self.vision_client is not None:
             allow_external = not (policy.sensitive or policy.identity_hiding)
             if not allow_external:
@@ -761,6 +889,14 @@ class FieldVerificationService:
                     )
                 )
             else:
+                loc_summary = f"Taluka={policy.broad_location_taluka or 'unknown'}, Locality={policy.broad_location_locality or 'unknown'}"
+                if dist_ba is not None:
+                    loc_summary += f", before_after_gps_km={dist_ba:.2f}"
+                ts_summary = (
+                    f"submitted_at={submitted_at.isoformat() if submitted_at else 'unknown'}, "
+                    f"after_captured_at={after_rec.exif.captured_at.isoformat() if after_rec.exif.captured_at else 'missing'}, "
+                    f"after_uploaded_at={after_rec.uploaded_at.isoformat()}"
+                )
                 try:
                     before_bytes = self.storage.read_bytes(before_rec.storage_key) if before_rec else None
                     after_bytes = self.storage.read_bytes(after_rec.storage_key)
@@ -768,6 +904,8 @@ class FieldVerificationService:
                         complaint_text=complaint_text,
                         category_label=category_label,
                         officer_remarks=officer_remarks,
+                        location_summary=loc_summary,
+                        timestamp_summary=ts_summary,
                         before_bytes=before_bytes,
                         before_mime=before_rec.mime_type if before_rec else None,
                         after_bytes=after_bytes,
@@ -852,14 +990,22 @@ class FieldVerificationService:
                                 summary=note,
                             )
                         )
-                except VisionUnavailableError as exc:
-                    ai_status = "UNAVAILABLE_FALLBACK"
+                except (VisionTimeoutError, VisionMalformedResponseError, VisionUnavailableError) as exc:
+                    ai_status = (
+                        "UNAVAILABLE_FALLBACK"
+                        if isinstance(exc, VisionUnavailableError)
+                        and not isinstance(exc, (VisionTimeoutError, VisionMalformedResponseError))
+                        else "FAILED_FALLBACK"
+                    )
                     uncertain.append(
                         VerificationFinding(
                             code="AI_VISION_UNAVAILABLE",
                             category="UNCERTAIN",
-                            severity="UNCERTAIN",
-                            summary=f"Multimodal AI comparison unavailable ({exc}); deterministic local checks still applied.",
+                            severity="WARNING",
+                            summary=(
+                                f"Multimodal AI comparison unavailable ({type(exc).__name__}); "
+                                "no repair claim was fabricated. Deterministic local checks still applied."
+                            ),
                         )
                     )
                 except Exception as exc:
@@ -876,16 +1022,16 @@ class FieldVerificationService:
                         )
                     )
 
-        # 7. Deterministic outcome decision (AI can escalate, NEVER clear deterministic flags)
         has_suspicious = len(suspicious) > 0
         has_quality_or_missing_issue = bool(
-            (before_rec is None and policy.evidence_mode == "before_after")
+            (before_rec is None and effective_mode == "before_after")
             or any(
                 f.code.endswith(("QUALITY_LOW", "IMAGE_UNCLEAR", "PIXELS_NOT_DECODED"))
                 for f in uncertain
             )
             or "AFTER_CAPTURE_TIMESTAMP_MISSING" in missing
             or "AFTER_GPS_MISSING" in missing
+            or mode_fallback
         )
 
         if has_suspicious:
@@ -926,7 +1072,7 @@ class FieldVerificationService:
             grievance_id=grievance_id,
             public_reference=public_reference,
             policy_version=policy.policy_version,
-            evidence_mode=policy.evidence_mode,
+            evidence_mode=effective_mode,
             before_evidence_id=before_rec.evidence_id if before_rec else None,
             before_evidence_version=before_rec.evidence_version if before_rec else None,
             after_evidence_id=after_rec.evidence_id,
@@ -949,7 +1095,79 @@ class FieldVerificationService:
             created_by_actor_id=actor.actor_id,
             created_at=eval_time,
         )
-        return self.repository.save_verification(result), False
+        saved = self.repository.save_verification(result)
+
+        if human_review_required and self.review_bridge is not None:
+            review_codes = ["FIELD_EVIDENCE_REVIEW_REQUIRED"] + sorted({f.code for f in suspicious})
+            self.review_bridge.enqueue_evidence_review(
+                grievance_id=grievance_id,
+                public_reference=public_reference,
+                verification=saved,
+                reason_codes=review_codes,
+            )
+
+        self._emit_audit(
+            AuditRecordDraft(
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                action="FIELD_VERIFICATION_COMPLETED",
+                entity_type="field_verification",
+                entity_id=saved.verification_id,
+                reasoning_summary=(
+                    f"Verification outcome={saved.outcome} for {public_reference} "
+                    f"(before=v{saved.before_evidence_version}, after=v{saved.after_evidence_version}, "
+                    f"ai={saved.ai_assessment_status}, suspicious={len(saved.suspicious)})."
+                ),
+                policy_rule="E04_FIELD_VERIFICATION",
+                input_ref=public_reference,
+                output_ref=saved.outcome,
+                result="SUCCESS",
+                timestamp=eval_time,
+            )
+        )
+        return saved, False
+
+    def request_additional_evidence(
+        self,
+        *,
+        grievance_id: str,
+        public_reference: str,
+        reason: str,
+        requested_items: list[str],
+        actor: ActorRef,
+        policy: GrievancePolicySnapshot,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Record an explicit request for additional/clearer evidence (never closes grievance)."""
+        _enforce_evidence_access(actor, policy, action="verify")
+        clean_reason = reason.strip()
+        if len(clean_reason) < 5:
+            raise ValueError("Please provide a clear reason (at least 5 characters) for requesting more evidence.")
+        event_ts = _ensure_utc(now) or _utcnow()
+        self._emit_audit(
+            AuditRecordDraft(
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                action="ADDITIONAL_EVIDENCE_REQUESTED",
+                entity_type="grievance",
+                entity_id=grievance_id,
+                reasoning_summary=f"Requested additional evidence ({', '.join(requested_items) or 'general clarity'}): {clean_reason}",
+                policy_rule="E04_ADDITIONAL_EVIDENCE_REQUEST",
+                input_ref=public_reference,
+                output_ref="WAITING_FOR_EVIDENCE",
+                result="PENDING",
+                timestamp=event_ts,
+            )
+        )
+        return {
+            "grievance_id": grievance_id,
+            "public_reference": public_reference,
+            "status": "ADDITIONAL_EVIDENCE_REQUESTED",
+            "requested_items": list(requested_items),
+            "reason": clean_reason,
+            "closes_grievance": False,
+            "requested_at": event_ts.isoformat(),
+        }
 
     def record_review_approval(
         self,
@@ -970,6 +1188,10 @@ class FieldVerificationService:
             raise ValueError(
                 "STALE_VERIFICATION: Approval must target the current latest verification record for this grievance."
             )
+        if len(reason.strip()) < 5:
+            raise ValueError("Review decision reason must be at least 5 characters.")
+
+        event_ts = _ensure_utc(now) or _utcnow()
         approval = ReviewApprovalRecord(
             approval_id=str(uuid4()),
             grievance_id=grievance_id,
@@ -981,9 +1203,28 @@ class FieldVerificationService:
             reviewer_actor_id=actor.actor_id,
             decision=decision,  # type: ignore[arg-type]
             reason=reason.strip(),
-            decided_at=_ensure_utc(now) or _utcnow(),
+            decided_at=event_ts,
         )
-        return self.repository.save_review_approval(approval)
+        saved = self.repository.save_review_approval(approval)
+        self._emit_audit(
+            AuditRecordDraft(
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                action=f"FIELD_EVIDENCE_REVIEW_{decision}",
+                entity_type="field_evidence_approval",
+                entity_id=saved.approval_id,
+                reasoning_summary=(
+                    f"Reviewer decision={decision} pinned to verification={latest.verification_id} "
+                    f"(before=v{latest.before_evidence_version}, after=v{latest.after_evidence_version})."
+                ),
+                policy_rule="E04_EVIDENCE_VERSION_PINNED_APPROVAL",
+                input_ref=latest.verification_id,
+                output_ref=decision,
+                result="SUCCESS",
+                timestamp=event_ts,
+            )
+        )
+        return saved
 
     def evaluate_resolution_gate(
         self,
@@ -992,14 +1233,7 @@ class FieldVerificationService:
         policy: GrievancePolicySnapshot,
         actor: ActorRef,
     ) -> ResolutionGateEvaluation:
-        """Pure contract for Phase 3 integration into `grievance_service.update_grievance_status()`.
-
-        Guarantees:
-        - `AI_SYSTEM` can NEVER resolve/close based on field verification alone.
-        - Mandatory `before_after` evidence cannot be bypassed.
-        - Replacing evidence invalidates earlier approvals pinned to prior versions.
-        - Doubtful evidence (`HUMAN_REVIEW_REQUIRED`) blocks closure until matching approval exists.
-        """
+        """Pure contract for Phase 3/4 integration into `grievance_service.update_grievance_status()`."""
         if actor.actor_type.upper() == "AI_SYSTEM":
             return ResolutionGateEvaluation(
                 allowed=False,
@@ -1008,6 +1242,9 @@ class FieldVerificationService:
                 requires_human_review=True,
             )
 
+        effective_mode, mode_fallback = normalize_evidence_mode(
+            policy.evidence_mode, policy_version=policy.policy_version
+        )
         active_before = self.repository.list_evidence_for_grievance(grievance_id, role="BEFORE", active_only=True)
         active_after = self.repository.list_evidence_for_grievance(grievance_id, role="AFTER", active_only=True)
         cur_before = active_before[-1] if active_before else None
@@ -1017,7 +1254,7 @@ class FieldVerificationService:
             "after_version": cur_after.evidence_version if cur_after else None,
         }
 
-        if policy.evidence_mode == "before_after" and (cur_before is None or cur_after is None):
+        if (effective_mode == "before_after" or mode_fallback) and (cur_before is None or cur_after is None):
             return ResolutionGateEvaluation(
                 allowed=False,
                 blocking_reason_code="MANDATORY_BEFORE_AFTER_EVIDENCE_MISSING",
@@ -1027,7 +1264,7 @@ class FieldVerificationService:
 
         latest = self.repository.get_latest_verification(grievance_id)
         if latest is None:
-            if policy.evidence_mode == "before_after":
+            if effective_mode == "before_after" or mode_fallback:
                 return ResolutionGateEvaluation(
                     allowed=False,
                     blocking_reason_code="FIELD_VERIFICATION_NOT_RUN",
@@ -1040,7 +1277,6 @@ class FieldVerificationService:
                 active_evidence_versions=cur_versions,
             )
 
-        # Evidence replacement invalidates previous verification & approvals.
         evidence_changed = (
             latest.before_evidence_id != (cur_before.evidence_id if cur_before else None)
             or latest.after_evidence_id != (cur_after.evidence_id if cur_after else None)
@@ -1086,6 +1322,16 @@ class FieldVerificationService:
                     active_verification_id=latest.verification_id,
                     active_evidence_versions=cur_versions,
                 )
+
+        if policy.sensitive or policy.identity_hiding or not policy.auto_resolution_allowed:
+            return ResolutionGateEvaluation(
+                allowed=False,
+                blocking_reason_code="SENSITIVE_POLICY_RESTRICTION_ACTIVE",
+                message="Sensitive or protected grievance closure remains governed by mandatory policy review controls.",
+                requires_human_review=True,
+                active_verification_id=latest.verification_id,
+                active_evidence_versions=cur_versions,
+            )
 
         return ResolutionGateEvaluation(
             allowed=True,

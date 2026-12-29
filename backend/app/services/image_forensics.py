@@ -566,12 +566,22 @@ def _decode_with_pillow(
             img.verify()
 
         with Image.open(io.BytesIO(data)) as img:
-            exif_bytes = img.info.get("exif")
-            exif = (
-                parse_exif_from_tiff_bytes(exif_bytes[6:] if exif_bytes.startswith(b"Exif\x00\x00") else exif_bytes)
-                if isinstance(exif_bytes, (bytes, bytearray))
-                else ExifMetadata()
-            )
+            raw_exif = img.info.get("exif")
+            exif = ExifMetadata()
+            if isinstance(raw_exif, (bytes, bytearray)) and raw_exif:
+                exif = parse_exif_from_tiff_bytes(
+                    bytes(raw_exif[6:]) if raw_exif.startswith(b"Exif\x00\x00") else bytes(raw_exif)
+                )
+            else:
+                try:
+                    pi_exif = img.getexif()
+                    if pi_exif:
+                        exif_bytes = pi_exif.tobytes()
+                        exif = parse_exif_from_tiff_bytes(
+                            exif_bytes[6:] if exif_bytes.startswith(b"Exif\x00\x00") else exif_bytes
+                        )
+                except Exception:
+                    pass
             oriented = ImageOps.exif_transpose(img).convert("L")
             gray = np.asarray(oriented, dtype=np.float32)
             out_h, out_w = gray.shape[:2]
@@ -947,3 +957,33 @@ def lookup_taluka_centroid(taluka: str | None) -> tuple[float, float] | None:
         if key in norm:
             return coords
     return None
+
+
+def prepare_image_for_gemini(
+    raw_bytes: bytes,
+    *,
+    mime_type: str,
+    max_edge: int = 1024,
+) -> tuple[bytes, str]:
+    """Resize and strip EXIF metadata from an image copy before optional external Gemini analysis.
+
+    PRIVACY NOTICE: Metadata stripping alone is NOT sufficient anonymization (faces, license
+    plates, ID cards, or location signs remain visible in pixels). Sensitive / identity-hiding
+    grievances must NEVER be sent to external AI services.
+    """
+    if not is_pillow_available():
+        return raw_bytes, mime_type
+    from PIL import Image, ImageOps
+
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS_DEFAULT
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        transposed = ImageOps.exif_transpose(img)
+        if transposed.mode not in ("RGB", "L"):
+            transposed = transposed.convert("RGB")
+        if max(transposed.size) > max_edge:
+            transposed.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        # Save fresh JPEG without EXIF/ICC/comment chunks to reduce payload size & drop EXIF tags.
+        rgb_out = transposed.convert("RGB") if transposed.mode != "RGB" else transposed
+        rgb_out.save(buf, format="JPEG", quality=82, optimize=True)
+        return buf.getvalue(), "image/jpeg"

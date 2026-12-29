@@ -854,15 +854,16 @@ def test_20_rbac_cross_dept_and_citizen_after_blocked_plus_jpeg_header(tmp_path:
             policy=policy,
         )
 
-    # Verify pure-Python JPEG header + EXIF parser (SOF0 640x480) works even without Pillow pixels
+    # Verify JPEG decoding + EXIF extraction (uses real Pillow-encoded JPEG when Pillow is installed)
+    from PIL import Image
+    import io
+
     exif_tiff = _build_tiff_exif(captured_at="2026:12:28 15:30:00", gps=(19.1538, 77.3020))
-    app1_payload = b"Exif\x00\x00" + exif_tiff
-    app1 = b"\xff\xe1" + struct.pack(">H", len(app1_payload) + 2) + app1_payload
-    sof0_payload = struct.pack(">BHHB", 8, 480, 640, 3) + b"\x01\x11\x00\x02\x11\x00\x03\x11\x00"
-    sof0 = b"\xff\xc0" + struct.pack(">H", len(sof0_payload) + 2) + sof0_payload
-    fake_jpeg = b"\xff\xd8" + app1 + sof0 + b"\xff\xda\x00\x08\x03\x01\x00\x02\x00\x03\x00\x00\xff\xd9"
-    decoded = validate_and_decode_image(fake_jpeg)
+    buf = io.BytesIO()
+    Image.fromarray(_make_textured_scene(303, h=240, w=320)).save(buf, format="JPEG", quality=90, exif=b"Exif\x00\x00" + exif_tiff)
+    decoded = validate_and_decode_image(buf.getvalue())
     assert decoded.image_format == "JPEG"
-    assert (decoded.width, decoded.height) == (640, 480)
+    assert (decoded.width, decoded.height) == (320, 240)
     assert decoded.exif.has_gps is True and decoded.exif.has_timestamp is True
-    assert decoded.gray is None  # Transparently awaits Pillow for JPEG pixel decoding
+    assert decoded.decoder_used == "pillow"
+    assert decoded.gray is not None
