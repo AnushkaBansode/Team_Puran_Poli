@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+import os
 import secrets
 from pathlib import Path
 from typing import Any, Literal
@@ -12,10 +13,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RAW_DIR = PROJECT_ROOT / "data" / "raw"
 DEFAULT_MODELS_DIR = PROJECT_ROOT / "data" / "models"
+DEFAULT_CHROMA_DIR = PROJECT_ROOT / "data" / "chroma"
 DEFAULT_SLA_MODEL_PATH = DEFAULT_MODELS_DIR / "sla_breach_model_v1.joblib"
 DEFAULT_PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 DEFAULT_SQLITE_PATH = DEFAULT_PROCESSED_DIR / "mastermind_dev.db"
 _CONTAINER_SLA_MODEL_PATH = "/app/data/models/sla_breach_model_v1.joblib"
+_CONTAINER_CHROMA_DIR = "/app/data/chroma"
 
 _EPHEMERAL_DEV_SECRET = secrets.token_urlsafe(32)
 
@@ -75,6 +78,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     chroma_persist_directory: str = "./data/chroma"
     sla_model_path: str = "./data/models/sla_breach_model_v1.joblib"
+    auto_build_local_artifacts: bool = False
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
@@ -344,7 +348,17 @@ class Settings(BaseSettings):
     def resolve_chroma_persist_directory(self, override_path: Path | str | None = None) -> Path:
         """Resolve configured ChromaDB directory cleanly across any working directory."""
         raw_value = override_path if override_path is not None else self.chroma_persist_directory
-        candidate = Path(str(raw_value).strip())
+        raw_text = str(raw_value or "").strip()
+        if not raw_text:
+            return DEFAULT_CHROMA_DIR
+        candidate = Path(raw_text)
+        normalized_posix = raw_text.rstrip("/\\").replace("\\", "/")
+        if normalized_posix == _CONTAINER_CHROMA_DIR:
+            if candidate.is_dir():
+                return candidate
+            if candidate.parent.is_dir() and os.access(candidate.parent, os.W_OK):
+                return candidate
+            return DEFAULT_CHROMA_DIR
         if candidate.is_absolute():
             return candidate
         if candidate.exists():

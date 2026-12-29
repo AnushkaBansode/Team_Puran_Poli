@@ -9,10 +9,12 @@ Strict invariants:
   backend policy gates.
 """
 
+import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 import math
+import os
 from pathlib import Path
 import re
 import threading
@@ -38,8 +40,9 @@ from app.agents.intake_state import (
     WorkflowStepTraceEntry,
     mask_pii_text,
 )
-from app.core.config import Settings, settings
+from app.core.config import DEFAULT_RAW_DIR, Settings, settings
 from app.db.models import CategoryMaster, Grievance, HistoricalGrievance, PrecedentLink
+from app.schemas.data_models import HistoricalGrievanceCsvRow
 from app.services.audit_service import write_audit_event
 from app.services.llm_client import record_ai_fallback
 
@@ -453,15 +456,30 @@ def check_rag_store_readiness(persist_directory: Path | str | None = None) -> di
 
 
 def initialize_rag_store(app_settings: Settings | Path | str | None = None) -> dict[str, object]:
-    """Validate and warm existing local RAG vectorizer + ChromaDB store on startup without rebuilding."""
+    """Validate and warm existing local RAG vectorizer + ChromaDB store on startup cleanly."""
+    auto_build = False
     try:
         raw_dir: Path | str | None
         if isinstance(app_settings, Settings):
             raw_dir = app_settings.chroma_persist_directory
+            auto_build = bool(app_settings.auto_build_local_artifacts)
         else:
             raw_dir = app_settings
         resolved_dir = resolve_chroma_persist_directory(raw_dir)
         diag = check_rag_store_readiness(resolved_dir)
+        if auto_build and (diag.get("status") != "ready" or int(diag.get("indexed_vectors") or 0) <= 0):
+            logger.info(
+                "RAG store requires initialization (reason=%s); rebuilding locally from synthetic historical CSV.",
+                diag.get("reason", "unknown"),
+            )
+            try:
+                _rebuilt, diag = ensure_rag_index_ready_from_csv(persist_directory=resolved_dir)
+            except Exception as build_exc:
+                logger.warning(
+                    "RAG startup auto-build failed (%s); continuing safely in degraded mode.",
+                    type(build_exc).__name__,
+                )
+                diag = check_rag_store_readiness(resolved_dir)
     except Exception as exc:
         logger.warning(
             "RAG startup initialization failed (%s); portal starting with degraded RAG.",
@@ -649,18 +667,60 @@ def _distance_to_similarity(distance: float | None) -> float:
     return round(max(0.0, min(1.0, score)), 4)
 
 
-def index_historical_grievances(
-    db: Session,
+def _persist_vectorizer_atomically(persist_path: Path, embedder: Pipeline) -> None:
+    target = persist_path / RAG_VECTORIZER_FILENAME
+    tmp_target = persist_path / f".{RAG_VECTORIZER_FILENAME}.{uuid4().hex}.tmp"
+    try:
+        joblib.dump(embedder, tmp_target)
+        os.replace(tmp_target, target)
+    finally:
+        if tmp_target.exists():
+            try:
+                tmp_target.unlink()
+            except OSError:
+                pass
+
+
+def _prepare_chroma_collection(client: Any, *, expected_dim: int) -> Any:
+    """Return a clean cosine ChromaDB collection, recreating it if metadata or dimensions conflict."""
+    collection = client.get_or_create_collection(
+        name=RAG_COLLECTION_NAME,
+        metadata={"hnsw:space": "cosine", "model_version": RAG_MODEL_VERSION},
+    )
+    needs_reset = False
+    col_meta = getattr(collection, "metadata", None)
+    if isinstance(col_meta, dict) and col_meta.get("hnsw:space") not in (None, "cosine"):
+        needs_reset = True
+    else:
+        try:
+            existing_count = int(collection.count())
+            if existing_count > 0:
+                sample = collection.get(limit=1, include=["embeddings"])
+                raw_embs = sample.get("embeddings") if isinstance(sample, dict) else None
+                if raw_embs is None or len(raw_embs) == 0 or len(raw_embs[0]) != expected_dim:
+                    needs_reset = True
+        except Exception:
+            needs_reset = True
+
+    if needs_reset:
+        client.delete_collection(name=RAG_COLLECTION_NAME)
+        collection = client.get_or_create_collection(
+            name=RAG_COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine", "model_version": RAG_MODEL_VERSION},
+        )
+    return collection
+
+
+def index_historical_grievance_rows(
+    rows: list[HistoricalGrievance],
     *,
     persist_directory: Path | str | None = None,
     batch_size: int = 200,
 ) -> RagIndexSummary:
-    """Idempotently index all HistoricalGrievance records into ChromaDB with local TF-IDF embeddings."""
+    """Idempotently fit local TF-IDF+SVD embedder and upsert historical rows into ChromaDB."""
     persist_path = _resolve_persist_dir(persist_directory)
-    rows = list(
-        db.scalars(select(HistoricalGrievance).order_by(HistoricalGrievance.grievance_id.asc())).all()
-    )
-    if not rows:
+    sorted_rows = sorted(rows, key=lambda r: r.grievance_id)
+    if not sorted_rows:
         return RagIndexSummary(
             total_records=0,
             newly_indexed=0,
@@ -669,23 +729,21 @@ def index_historical_grievances(
             persist_directory=str(persist_path),
         )
 
-    corpus = [_compose_index_document(row) for row in rows]
+    corpus = [_compose_index_document(row) for row in sorted_rows]
     embedder = _build_local_text_embedder(corpus)
-    joblib.dump(embedder, persist_path / RAG_VECTORIZER_FILENAME)
+    expected_dim = len(_extract_2d_dense_probe_rows(embedder.transform([_RAG_PROBE_TEXT]))[0])
+    _persist_vectorizer_atomically(persist_path, embedder)
     clear_rag_cache()
 
     client = chromadb.PersistentClient(path=str(persist_path))
-    collection = client.get_or_create_collection(
-        name=RAG_COLLECTION_NAME,
-        metadata={"hnsw:space": "cosine", "model_version": RAG_MODEL_VERSION},
-    )
+    collection = _prepare_chroma_collection(client, expected_dim=expected_dim)
     existing_ids = set(collection.get(include=[])["ids"])
 
     newly_indexed = 0
     updated_records = 0
 
-    for start in range(0, len(rows), batch_size):
-        chunk_rows = rows[start : start + batch_size]
+    for start in range(0, len(sorted_rows), batch_size):
+        chunk_rows = sorted_rows[start : start + batch_size]
         chunk_docs = corpus[start : start + batch_size]
         chunk_embeddings = _encode_texts(embedder, chunk_docs)
         chunk_ids = [r.grievance_id for r in chunk_rows]
@@ -725,12 +783,79 @@ def index_historical_grievances(
         )
 
     return RagIndexSummary(
-        total_records=len(rows),
+        total_records=len(sorted_rows),
         newly_indexed=newly_indexed,
         updated_records=updated_records,
         collection_count=collection.count(),
         persist_directory=str(persist_path),
     )
+
+
+def index_historical_grievances(
+    db: Session,
+    *,
+    persist_directory: Path | str | None = None,
+    batch_size: int = 200,
+) -> RagIndexSummary:
+    """Idempotently index all HistoricalGrievance DB rows into ChromaDB with local TF-IDF embeddings."""
+    rows = list(
+        db.scalars(select(HistoricalGrievance).order_by(HistoricalGrievance.grievance_id.asc())).all()
+    )
+    return index_historical_grievance_rows(
+        rows,
+        persist_directory=persist_directory,
+        batch_size=batch_size,
+    )
+
+
+def index_historical_grievances_from_csv(
+    *,
+    csv_path: Path | str | None = None,
+    persist_directory: Path | str | None = None,
+    batch_size: int = 200,
+) -> RagIndexSummary:
+    """Idempotently index HistoricalGrievance rows directly from validated CSV without DB writes."""
+    target_csv = Path(csv_path) if csv_path is not None else (DEFAULT_RAW_DIR / "mock_grievance_history.csv")
+    if not target_csv.exists() or not target_csv.is_file():
+        raise FileNotFoundError(f"Historical grievance CSV not found: {target_csv}")
+    with target_csv.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = [
+            HistoricalGrievance(**HistoricalGrievanceCsvRow.model_validate(raw_row).model_dump())
+            for raw_row in reader
+        ]
+    return index_historical_grievance_rows(
+        rows,
+        persist_directory=persist_directory,
+        batch_size=batch_size,
+    )
+
+
+def ensure_rag_index_ready_from_csv(
+    *,
+    csv_path: Path | str | None = None,
+    persist_directory: Path | str | None = None,
+    batch_size: int = 200,
+) -> tuple[bool, dict[str, object]]:
+    """Ensure local RAG store is ready from bundled CSV, rebuilding only when missing, empty, or invalid."""
+    target_dir = resolve_chroma_persist_directory(persist_directory)
+    current = check_rag_store_readiness(target_dir)
+    if current.get("status") == "ready" and int(current.get("indexed_vectors") or 0) > 0:
+        return False, current
+
+    summary = index_historical_grievances_from_csv(
+        csv_path=csv_path,
+        persist_directory=target_dir,
+        batch_size=batch_size,
+    )
+    if summary.collection_count <= 0:
+        raise RuntimeError("RAG CSV indexing completed with 0 vectors.")
+    verified = check_rag_store_readiness(target_dir)
+    if verified.get("status") != "ready" or int(verified.get("indexed_vectors") or 0) <= 0:
+        raise RuntimeError(
+            f"RAG post-index verification failed (status={verified.get('status')}, reason={verified.get('reason')})."
+        )
+    return True, verified
 
 
 def retrieve_historical_precedents(
