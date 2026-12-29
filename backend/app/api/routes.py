@@ -604,7 +604,7 @@ def register_citizen(
     payload: CitizenRegisterRequest,
     db: Session = Depends(get_db),
 ) -> CitizenRegisterResponse:
-    """Create a CITIZEN-only registered account in citizen_accounts with truthful pending verification."""
+    """Create an immediately active CITIZEN-only registered account in citizen_accounts."""
     try:
         account = register_citizen_account(
             db,
@@ -638,10 +638,10 @@ def register_citizen(
         entity_type="citizen_account",
         entity_id=account.account_id,
         reasoning_summary=(
-            f"Citizen account created (language={account.preferred_language}, "
+            f"Citizen account created and activated (language={account.preferred_language}, "
             f"verification_status={account.verification_status})."
         ),
-        policy_rule="CITIZEN_ROLE_ONLY_TRUTHFUL_VERIFICATION",
+        policy_rule="CITIZEN_ROLE_ONLY_IMMEDIATE_ACTIVE",
         result="ALLOWED",
     )
     db.commit()
@@ -656,14 +656,13 @@ def register_citizen(
         ),
         is_active=account.is_active,
         is_verified=account.is_verified,
-        verification_status="PENDING_VERIFICATION",
-        verification_required=True,
+        verification_status="VERIFIED",
+        verification_required=False,
         verification_provider="none",
         consent_accepted_at=account.consent_accepted_at or account.created_at,
         message=(
-            "Citizen account registered in MASTERmind AI. Automated email/OTP verification "
-            "is not configured yet, so account verification remains PENDING_VERIFICATION; "
-            "you can sign in once verified or use Continue as Citizen immediately."
+            "Your citizen account has been created and is active. "
+            "You can sign in immediately with your registered email and password."
         ),
     )
 

@@ -326,12 +326,11 @@ def register_citizen_account(
     password: str,
     preferred_language: str,
 ) -> CitizenAccount:
-    """Create a registered CitizenAccount with PBKDF2-SHA256 hashing and truthful verification state.
+    """Create a registered CitizenAccount with PBKDF2-SHA256 hashing and immediate portal access.
 
-    Because MASTERmind AI currently has only a simulated notification sink (`notification_service.py`)
-    and no integrated real email/SMS OTP provider, new self-registered accounts are created with
-    `is_verified=False` and `verification_status='PENDING_VERIFICATION'` rather than falsely marking
-    the email/mobile as verified. Milestone 2 login checks (`is_active and is_verified`) remain intact.
+    Self-registered citizen accounts become immediately active (`is_active=True`, `is_verified=True`,
+    `verification_status='VERIFIED'`) so citizens can sign in immediately without external OTP/email
+    waiting periods. `is_verified=True` here reflects onboarding completion rather than external KYC.
     """
     normalized_email = email.strip().lower()
     existing = db.scalar(select(CitizenAccount.account_id).where(CitizenAccount.email == normalized_email))
@@ -353,8 +352,8 @@ def register_citizen_account(
         password_hash=hash_password(password),
         preferred_language=lang,
         is_active=True,
-        is_verified=False,
-        verification_status="PENDING_VERIFICATION",
+        is_verified=True,
+        verification_status="VERIFIED",
         consent_accepted_at=now,
         created_at=now,
         updated_at=now,

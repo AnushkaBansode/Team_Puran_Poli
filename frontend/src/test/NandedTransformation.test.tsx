@@ -389,13 +389,14 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getAllByText('degraded').length).toBe(2);
   });
 
-  it('Registration and Forgot Password interfaces validate inputs and show honest backend-pending status without fake success', async () => {
+  it('Registration and Forgot Password interfaces validate inputs and show honest unavailability status without fake success', async () => {
     globalThis.fetch = vi.fn(async () => {
       return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
     }) as unknown as typeof fetch;
 
     const regView = renderAt('/register');
     expect(screen.getByText(/official staff provisioning policy/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue as citizen/i })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Aarav Deshmukh' } });
     fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'aarav@example.in' } });
@@ -403,11 +404,12 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.change(screen.getByLabelText(/^password \(min 8 chars\)$/i), { target: { value: 'StrongPass123' } });
     fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'StrongPass123' } });
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/backend citizen registration endpoint \(\/api\/auth\/register\) is not configured yet/i)).toBeInTheDocument();
+      expect(screen.getByText(/registration endpoint \(\/api\/auth\/register\) is temporarily unavailable/i)).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /continue as citizen/i })).not.toBeInTheDocument();
     regView.unmount();
 
     renderAt('/forgot-password');
@@ -940,7 +942,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     admView.unmount();
   });
 
-  it('Milestone 4/10: connects citizen registration across EN/MR/HI, validates inputs, prevents duplicate submit, handles 409 & network errors, and surfaces truthful verification state', async () => {
+  it('Milestone 4/10: connects citizen registration across EN/MR/HI, validates inputs, prevents duplicate submit, handles 409 & network errors, and activates accounts immediately without pending verification', async () => {
     const registerBodies: Array<Record<string, unknown>> = [];
     let mode: 'network-fail' | 'conflict' | 'success' = 'conflict';
     const deferredRef: { resolve: (() => void) | null } = { resolve: null };
@@ -969,12 +971,12 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
             citizen_session_id: 'sess-reg-m40001',
             preferred_language: body.preferred_language ?? 'mr',
             is_active: true,
-            is_verified: false,
-            verification_status: 'PENDING_VERIFICATION',
-            verification_required: true,
+            is_verified: true,
+            verification_status: 'VERIFIED',
+            verification_required: false,
             verification_provider: 'none',
             consent_accepted_at: '2026-12-25T15:30:00Z',
-            message: 'Citizen account registered in MASTERmind AI.',
+            message: 'Your citizen account has been created and is active.',
           }),
           { status: 201 }
         );
@@ -982,8 +984,15 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       return new Response(JSON.stringify([]), { status: 200 });
     }) as unknown as typeof fetch;
 
-    // 1. English validation: invalid email, weak password, mismatch, consent missing, show/hide toggle
+    // 1. English validation + two-column Godavari Ghat layout checks
     const enView = renderAt('/register');
+    expect(screen.getByRole('heading', { name: /create your citizen account/i })).toBeInTheDocument();
+    expect(screen.getByText('NANDED, MAHARASHTRA')).toBeInTheDocument();
+    expect(screen.getByText(/Your Voice\. Your City\. Your Right to Resolution\./i)).toBeInTheDocument();
+    const ghatImg = screen.getByAltText(/Godavari Ghat/i) as HTMLImageElement;
+    expect(ghatImg.getAttribute('src')).toContain('godavari-ghat-nanded.jpg');
+    expect(screen.getByRole('link', { name: /^Sign In$/i })).toHaveAttribute('href', '/');
+
     const pwInput = screen.getByLabelText(/^password \(min 8 chars\)$/i) as HTMLInputElement;
     expect(pwInput.type).toBe('password');
     fireEvent.click(screen.getByRole('button', { name: /show password/i }));
@@ -991,35 +1000,35 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Meera Kulkarni' } });
     fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'bad-email' } });
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/valid email address/i);
 
     fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'meera@nanded.example.in' } });
     fireEvent.change(screen.getByLabelText(/mobile number/i), { target: { value: '9876543210' } });
     fireEvent.change(pwInput, { target: { value: 'weakpass' } });
     fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'weakpass' } });
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/uppercase, lowercase, and numeric/i);
 
     fireEvent.change(pwInput, { target: { value: 'StrongPass123' } });
     fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'Mismatch123' } });
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
 
     fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'StrongPass123' } });
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/consent to privacy safeguards is required/i);
 
     // 409 duplicate email error displayed clearly
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/already registered/i);
     });
 
     // Network error handled cleanly without fake success
     mode = 'network-fail';
-    fireEvent.click(screen.getByRole('button', { name: /submit registration request/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create citizen account/i }));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Unable to reach the registration service/i);
     });
@@ -1028,11 +1037,11 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     // 2. Hindi validation check
     window.localStorage.setItem('mastermind_lang', 'hi');
     const hiView = renderAt('/register');
-    fireEvent.click(screen.getByRole('button', { name: /पंजीकरण अनुरोध भेजें/i }));
+    fireEvent.click(screen.getByRole('button', { name: /नागरिक खाता बनाएं/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/पूरा नाम \(न्यूनतम 2 अक्षर\) और ईमेल पता आवश्यक हैं/i);
     hiView.unmount();
 
-    // 3. Marathi UI + duplicate submission guard + successful 201 creation with truthful verification status
+    // 3. Marathi UI + duplicate submission guard + immediate active 201 creation with Sign In to Portal link
     window.localStorage.setItem('mastermind_lang', 'mr');
     mode = 'success';
     const mrView = renderAt('/register');
@@ -1044,7 +1053,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.click(screen.getByRole('checkbox'));
 
     const beforeCount = registerBodies.length;
-    const submitBtn = screen.getByRole('button', { name: /नोंदणी विनंती पाठवा/i });
+    const submitBtn = screen.getByRole('button', { name: /नागरिक खाते तयार करा/i });
     fireEvent.click(submitBtn);
     // Double-click while in-flight must not trigger a second POST /api/auth/register
     fireEvent.click(submitBtn);
@@ -1057,14 +1066,15 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(/cit-reg-m40001/);
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/PENDING_VERIFICATION/);
-    expect(screen.getByRole('link', { name: /नागरिक लॉगिनकडे जा/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('status')).toHaveTextContent(/VERIFIED/);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/PENDING_VERIFICATION/i);
+    expect(screen.queryByRole('button', { name: /continue as citizen|नागरिक सत्रासह पुढे जा/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /पोर्टलवर साइन इन करा/i })).toHaveAttribute('href', '/');
 
     const latestPayload = registerBodies[registerBodies.length - 1];
     expect(latestPayload.email).toBe('meera.reg@nanded.example.in');
     expect(latestPayload.preferred_language).toBe('mr');
     expect(latestPayload.privacy_consent).toBe(true);
-    expect((screen.getByLabelText(/^पासवर्ड \(किमान ८ अक्षरे\)$/i) as HTMLInputElement).value).toBe('');
     expect(JSON.stringify(window.localStorage)).not.toContain('StrongPass123');
     expect(JSON.stringify(window.sessionStorage)).not.toContain('StrongPass123');
     mrView.unmount();

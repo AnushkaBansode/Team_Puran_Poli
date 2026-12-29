@@ -650,8 +650,12 @@ export const en = {
     authFailedError: 'Authentication failed.',
   },
   register: {
-    title: 'Citizen Account Registration',
-    subtitle: 'Register for citizen grievance services in Nanded District.',
+    title: 'Create Your Citizen Account',
+    subtitle: 'Register once and access intelligent grievance redressal services across Nanded District.',
+    heroLocation: 'NANDED, MAHARASHTRA',
+    heroHeadline: 'Your Voice. Your City. Your Right to Resolution.',
+    heroSubtext:
+      'Join MASTERmind AI and help make Nanded a smarter, more responsive and accountable district.',
     fullNameLabel: 'Full Name',
     emailLabel: 'Email Address',
     mobileLabel: 'Mobile Number (10 digits)',
@@ -659,12 +663,14 @@ export const en = {
     confirmPasswordLabel: 'Confirm Password',
     preferredLangLabel: 'Preferred Language',
     consentLabel: 'I consent to grievance privacy processing safeguards under Nanded District Portal policies.',
-    submitBtn: 'Submit Registration Request',
+    submitBtn: 'CREATE CITIZEN ACCOUNT',
+    alreadyHaveAccountPrompt: 'Already have an account?',
+    signInLink: 'Sign In',
     staffNoticeTitle: 'Official Staff Provisioning Policy',
     staffNoticeBody:
       'Department Officers, Supervisors, Human Reviewers, and Collector accounts cannot self-register. Official credentials are provisioned strictly by authorized district administrators.',
     backendPendingNotice:
-      'Honest Integration Status: The backend citizen registration endpoint (/api/auth/register) is not configured yet. No account was created locally. Use "Continue as Verified Citizen Session" to file and track grievances immediately.',
+      'The registration endpoint (/api/auth/register) is temporarily unavailable. Please try again shortly or contact Nanded District support.',
     backToLogin: 'Back to Sign-In',
     missingRequiredError: 'Full name (min 2 characters) and email address are required.',
     invalidEmailError: 'Please enter a valid email address.',
@@ -674,13 +680,15 @@ export const en = {
     passwordMismatchError: 'Password and confirm password do not match.',
     consentRequiredError: 'Consent to privacy safeguards is required before submitting.',
     duplicateEmailError: 'An account with this email address is already registered. Please sign in instead.',
-    networkError: 'Unable to reach the registration service right now. Please try again or continue as a citizen.',
-    successHeading: 'Citizen Account Registered',
+    networkError: 'Unable to reach the registration service right now. Please try again in a moment.',
+    successHeading: 'Citizen Account Created',
+    successActiveSummary:
+      'Your citizen account is active and ready. You can now sign in to the portal using your registered email and password.',
     actorIdLabel: 'Citizen Actor ID',
-    verificationStatusLabel: 'Account Verification Status',
+    verificationStatusLabel: 'Account Status',
     verificationPendingNotice:
-      'Verification Status: Pending Verification (no automated email/OTP provider is configured yet). Password login requires account verification; you can still start an instant citizen session below to submit or track grievances.',
-    proceedToLoginBtn: 'Go to Citizen Sign-In',
+      'Your citizen account is active and ready for immediate portal sign-in.',
+    proceedToLoginBtn: 'Sign In to Portal',
   },
   forgotPassword: {
     title: 'Password Recovery Request',

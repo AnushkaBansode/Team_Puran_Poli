@@ -12,6 +12,7 @@ export const NANDED_ASSETS: Record<
   | 'landingNightSection'
   | 'heritageComplex'
   | 'godavariTrikut'
+  | 'godavariGhat'
   | 'stationPanorama'
   | 'tarodaNaka'
   | 'bafnaPoint'
@@ -50,6 +51,14 @@ export const NANDED_ASSETS: Record<
     credit: 'Akshaythetepatil (Wikimedia Commons)',
     license: 'CC BY-SA 4.0',
     sourceUrl: 'https://commons.wikimedia.org/wiki/File:Godavari_river,_Trikut,_Nanded.jpg',
+  },
+  godavariGhat: {
+    src: '/assets/nanded/godavari/godavari-ghat-nanded.jpg',
+    alt: 'Serene daylight view of Godavari Ghat beside Takht Sachkhand Sri Hazur Sahib in Nanded, Maharashtra',
+    title: 'Godavari Ghat, Nanded',
+    credit: 'Provided by Project Author (Nanded Civic Portal Asset)',
+    license: 'Project Provided Asset',
+    sourceUrl: '/assets/nanded/godavari/godavari-ghat-nanded.jpg',
   },
   stationPanorama: {
     src: '/assets/nanded/civic/nanded-station-panorama.jpg',
