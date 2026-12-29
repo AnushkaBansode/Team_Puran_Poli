@@ -37,6 +37,8 @@ import type {
   SlaSweepSummary,
   StatusTimelineEntry,
   SupervisorDashboardData,
+  EscalationOverview,
+  SimulatedClockStatus,
   SupportedLanguage,
   SystemReadinessResponse,
   UrgencyLevel,
@@ -169,6 +171,13 @@ function normalizeGrievanceCase(
   if (hasFullNested) {
     return {
       ...(raw as GrievanceCase),
+      original_due_at: raw.original_due_at ?? null,
+      resolution_note: raw.resolution_note ?? null,
+      escalation_level: raw.escalation_level ?? 'DUTY_OFFICER',
+      reopened_count: Number(raw.reopened_count ?? 0),
+      human_intervention_required: Boolean(raw.human_intervention_required),
+      disputes: Array.isArray(raw.disputes) ? raw.disputes : [],
+      escalation_events: Array.isArray(raw.escalation_events) ? raw.escalation_events : [],
       resolved_at: raw.resolved_at ?? null,
       status_history: statusHistory,
       notifications,
@@ -293,6 +302,13 @@ function normalizeGrievanceCase(
     status,
     created_at: String(raw.created_at ?? new Date().toISOString()),
     due_at: raw.due_at ?? null,
+    original_due_at: raw.original_due_at ?? null,
+    resolution_note: raw.resolution_note ?? null,
+    escalation_level: String(raw.escalation_level ?? 'DUTY_OFFICER'),
+    reopened_count: Number(raw.reopened_count ?? 0),
+    human_intervention_required: Boolean(raw.human_intervention_required),
+    disputes: Array.isArray(raw.disputes) ? raw.disputes : [],
+    escalation_events: Array.isArray(raw.escalation_events) ? raw.escalation_events : [],
     resolved_at: raw.resolved_at ?? null,
     sensitive,
     identity_hiding: identityHiding,
@@ -768,6 +784,59 @@ export const grievanceService = {
       }
       throw error;
     }
+  },
+
+  async disputeGrievanceResolution(
+    idOrRef: string,
+    payload: { dispute_reason: string; explanation: string; evidence_reference?: string },
+    idempotencyKey?: string
+  ): Promise<GrievanceCase> {
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/dispute`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        idempotencyKey: idempotencyKey || `disp-${idOrRef}-${Date.now()}`,
+        body: JSON.stringify(payload),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async getAdminEscalationOverview(): Promise<EscalationOverview> {
+    return apiRequest<EscalationOverview>('/api/admin/escalations/overview', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async getSimulatedClockStatus(): Promise<SimulatedClockStatus> {
+    return apiRequest<SimulatedClockStatus>('/api/admin/simulated-clock', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async advanceSimulatedClock(payload: {
+    days?: number;
+    hours?: number;
+    minutes?: number;
+  }): Promise<SimulatedClockStatus> {
+    return apiRequest<SimulatedClockStatus>('/api/admin/simulated-clock/advance', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async resetSimulatedClock(): Promise<SimulatedClockStatus> {
+    return apiRequest<SimulatedClockStatus>('/api/admin/simulated-clock/reset', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
   },
 
   async listCitizenScopedGrievances(): Promise<GrievanceCase[]> {

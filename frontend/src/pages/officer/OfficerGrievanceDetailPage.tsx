@@ -333,11 +333,36 @@ export function OfficerGrievanceDetailPage() {
             langsmithUrl={item.langsmith_trace_url}
           />
 
-          {/* Section 9: Status Timeline */}
+          {/* Section 9: Status & Escalation Timeline */}
           <section className="midnights-card rounded-2xl p-5 space-y-3">
-            <h2 className="text-sm font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-              {t.officerPortal.caseSections.timeline}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+                {t.officerPortal.caseSections.timeline}
+              </h2>
+              <span className="rounded-full border border-indigo-200 px-2.5 py-0.5 text-[11px] font-semibold dark:border-violet-400/30">
+                Level: {(item.escalation_level ?? 'DUTY_OFFICER').replace(/_/g, ' ')}
+              </span>
+            </div>
+            {item.original_due_at && (
+              <p className="text-xs text-slate-600 dark:text-[#D8DCEB]/75">
+                Original SLA Deadline: {new Date(item.original_due_at).toLocaleString()}
+              </p>
+            )}
+            {item.disputes && item.disputes.length > 0 && (
+              <div className="space-y-2">
+                {item.disputes.map((d) => (
+                  <div
+                    key={d.dispute_id}
+                    className="rounded-xl border border-amber-400/40 bg-amber-50/70 p-3 text-xs dark:border-amber-500/35 dark:bg-amber-950/35"
+                  >
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      Citizen Dispute: {d.dispute_reason.replace(/_/g, ' ')}
+                    </p>
+                    <p className="mt-1 text-amber-800 dark:text-amber-100">{d.explanation}</p>
+                  </div>
+                ))}
+              </div>
+            )}
             <GrievanceTimeline entries={item.status_history} dueAt={item.due_at} />
           </section>
 

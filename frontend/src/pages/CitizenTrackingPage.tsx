@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { AlertCircle, Bell, History, Lock, Search } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Bell, History, Lock, Search, ShieldAlert } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getLastPublicReference, isDemoPreviewEnabled } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
@@ -35,6 +35,15 @@ export function CitizenTrackingPage() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('PROBLEM_NOT_FIXED');
+  const [disputeExplanation, setDisputeExplanation] = useState('');
+  const [disputeEvidence, setDisputeEvidence] = useState('');
+  const [disputeBusy, setDisputeBusy] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+  const [disputeSuccess, setDisputeSuccess] = useState<string | null>(null);
+  const disputeInFlightRef = useRef(false);
+  const disputeIdempotencyRef = useRef<string | null>(null);
 
   const fetchCase = async (ref: string) => {
     if (!ref.trim()) return;
@@ -65,6 +74,45 @@ export function CitizenTrackingPage() {
     e.preventDefault();
     if (!query.trim()) return;
     navigate(`/citizen/track-grievance/${encodeURIComponent(query.trim())}`);
+  };
+
+  const handleDisputeSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!grievance || disputeInFlightRef.current || disputeBusy) return;
+    const cleaned = disputeExplanation.trim();
+    if (cleaned.length < 5) {
+      setDisputeError('Please explain why the issue remains unresolved (at least 5 characters).');
+      return;
+    }
+    disputeInFlightRef.current = true;
+    setDisputeBusy(true);
+    setDisputeError(null);
+    setDisputeSuccess(null);
+    if (!disputeIdempotencyRef.current) {
+      disputeIdempotencyRef.current = `disp-${grievance.grievance_id}-${Date.now()}`;
+    }
+    try {
+      const updated = await grievanceService.disputeGrievanceResolution(
+        grievance.public_reference,
+        {
+          dispute_reason: disputeReason,
+          explanation: cleaned,
+          evidence_reference: disputeEvidence.trim() || undefined,
+        },
+        disputeIdempotencyRef.current
+      );
+      setGrievance(updated);
+      setDisputeOpen(false);
+      setDisputeExplanation('');
+      setDisputeEvidence('');
+      disputeIdempotencyRef.current = null;
+      setDisputeSuccess('Your dispute has been received. Your grievance has been reopened and escalated to a Supervisor.');
+    } catch (err) {
+      setDisputeError(err instanceof Error ? err.message : 'Unable to submit dispute.');
+    } finally {
+      disputeInFlightRef.current = false;
+      setDisputeBusy(false);
+    }
   };
 
   return (
@@ -203,7 +251,139 @@ export function CitizenTrackingPage() {
                   {grievance.root_incident_id ?? '—'}
                 </dd>
               </div>
+              <div>
+                <dt className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">Escalation Level</dt>
+                <dd className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                  {(grievance.escalation_level ?? 'DUTY_OFFICER').replace(/_/g, ' ')}
+                  {grievance.reopened_count ? ` · Reopened (${grievance.reopened_count})` : ''}
+                </dd>
+              </div>
+              {grievance.original_due_at && (
+                <div>
+                  <dt className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">Original Deadline</dt>
+                  <dd className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                    {new Date(grievance.original_due_at).toLocaleString()}
+                  </dd>
+                </div>
+              )}
+              {grievance.assignee_id && (
+                <div>
+                  <dt className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">Assigned Responsibility</dt>
+                  <dd className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                    {grievance.assignee_id}
+                  </dd>
+                </div>
+              )}
             </dl>
+
+            {grievance.human_intervention_required && (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2 rounded-xl border border-rose-400/50 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900 dark:border-rose-500/45 dark:bg-rose-950/50 dark:text-rose-200"
+              >
+                <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Your grievance requires further intervention and has been flagged for senior administrative review.</span>
+              </div>
+            )}
+
+            {disputeSuccess && (
+              <div
+                role="status"
+                className="mt-4 rounded-xl border border-emerald-400/50 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/50 dark:text-emerald-200"
+              >
+                {disputeSuccess}
+              </div>
+            )}
+
+            {(grievance.status === 'RESOLVED' || grievance.status === 'CLOSED') && (
+              <div className="mt-4 border-t border-[#818CF8]/20 pt-4 dark:border-[#A78BFA]/20">
+                {!disputeOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisputeOpen(true);
+                      setDisputeError(null);
+                      setDisputeSuccess(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl border border-amber-500/60 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/45 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                  >
+                    <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                    <span>Dispute Resolution</span>
+                  </button>
+                ) : (
+                  <form onSubmit={handleDisputeSubmit} className="midnights-subcard space-y-3 rounded-xl p-4">
+                    <h3 className="text-sm font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+                      Dispute Resolution — Reopen {grievance.public_reference}
+                    </h3>
+                    {disputeError && (
+                      <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300">
+                        {disputeError}
+                      </p>
+                    )}
+                    <div>
+                      <label htmlFor="dispute-reason" className="mb-1 block text-xs font-semibold">
+                        Dispute Reason *
+                      </label>
+                      <select
+                        id="dispute-reason"
+                        value={disputeReason}
+                        onChange={(e) => setDisputeReason(e.target.value)}
+                        className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3 py-2 text-xs text-[#0B1026] dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                      >
+                        <option value="PROBLEM_NOT_FIXED">Problem not fixed</option>
+                        <option value="PROBLEM_PARTIALLY_FIXED">Problem partially fixed</option>
+                        <option value="PROBLEM_RETURNED">Problem returned</option>
+                        <option value="INCORRECT_RESOLUTION">Incorrect resolution</option>
+                        <option value="INSUFFICIENT_EVIDENCE">Supporting evidence is insufficient</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="dispute-explanation" className="mb-1 block text-xs font-semibold">
+                        Explanation *
+                      </label>
+                      <textarea
+                        id="dispute-explanation"
+                        rows={3}
+                        value={disputeExplanation}
+                        onChange={(e) => setDisputeExplanation(e.target.value)}
+                        placeholder="Explain why the issue remains unresolved..."
+                        className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3 py-2 text-xs text-[#0B1026] dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="dispute-evidence" className="mb-1 block text-xs font-semibold">
+                        Supporting Evidence Link / Reference (Optional)
+                      </label>
+                      <input
+                        id="dispute-evidence"
+                        type="text"
+                        value={disputeEvidence}
+                        onChange={(e) => setDisputeEvidence(e.target.value)}
+                        placeholder="e.g., Photo filename or reference note"
+                        className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3 py-2 text-xs text-[#0B1026] dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        disabled={disputeBusy}
+                        className="rounded-xl bg-[#171B3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#23295C] disabled:opacity-60 dark:bg-[#A78BFA] dark:text-[#0B1026]"
+                      >
+                        {disputeBusy ? 'Submitting...' : 'Submit Dispute & Reopen'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDisputeOpen(false)}
+                        className="rounded-xl border border-[#818CF8]/35 px-4 py-2 text-xs font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
           </section>
 
           <div className="grid gap-6 lg:grid-cols-2">
@@ -245,25 +425,15 @@ export function CitizenTrackingPage() {
                   {grievance.notifications.map((notif) => (
                     <li key={notif.notification_id} className="midnights-subcard rounded-xl p-3.5 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded border border-[#A78BFA]/40 bg-[#A78BFA]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4C1D95] dark:text-[#E9D5FF]">
-                            {notif.channel}
-                          </span>
-                          {notif.event_type ? (
-                            <span className="rounded border border-[#818CF8]/35 bg-[#F5F3FF] px-2 py-0.5 font-mono text-[10px] font-medium text-[#171B3D] dark:border-[#A78BFA]/25 dark:bg-[#171B3D] dark:text-[#D8DCEB]">
-                              {notif.event_type}
-                            </span>
-                          ) : null}
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[#4C1D95] dark:text-[#A78BFA]">
-                            SIMULATED
-                          </span>
-                        </div>
+                        <span className="font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                          {notif.title || notif.event_type || 'Grievance Update'}
+                        </span>
                         <span className="text-[11px] text-[#171B3D]/65 dark:text-[#D8DCEB]/70">
                           {new Date(notif.created_at).toLocaleString()}
                         </span>
                       </div>
-                      <p className="mt-2 text-[#171B3D]/90 dark:text-[#D8DCEB]">
-                        {notif.payload_redacted}
+                      <p className="mt-1.5 text-[#171B3D]/90 dark:text-[#D8DCEB]">
+                        {notif.message || notif.payload_redacted}
                       </p>
                     </li>
                   ))}
@@ -271,6 +441,46 @@ export function CitizenTrackingPage() {
               )}
             </section>
           </div>
+
+          {((grievance.escalation_events && grievance.escalation_events.length > 0) ||
+            (grievance.disputes && grievance.disputes.length > 0)) && (
+            <section className="midnights-card rounded-2xl p-5 space-y-3">
+              <h3 className="text-sm font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                Escalation & Dispute History
+              </h3>
+              {grievance.disputes?.map((d) => (
+                <div key={d.dispute_id} className="midnights-subcard rounded-xl p-3 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-700 dark:text-amber-300">
+                      Dispute: {d.dispute_reason.replace(/_/g, ' ')}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
+                      {new Date(d.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-[#171B3D]/90 dark:text-[#D8DCEB]">{d.explanation}</p>
+                </div>
+              ))}
+              {grievance.escalation_events?.map((ev) => (
+                <div key={ev.id} className="midnights-subcard rounded-xl p-3 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-indigo-700 dark:text-violet-300">
+                      {ev.from_level.replace(/_/g, ' ')} → {ev.to_level.replace(/_/g, ' ')}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
+                      {new Date(ev.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-[#171B3D]/90 dark:text-[#D8DCEB]">{ev.reason}</p>
+                  {ev.new_deadline && (
+                    <p className="text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
+                      New Deadline: {new Date(ev.new_deadline).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
 
           <SectionSparkleDivider />
 

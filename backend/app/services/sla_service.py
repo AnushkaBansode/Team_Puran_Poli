@@ -51,6 +51,7 @@ from app.db.models import CategoryMaster, Escalation, Grievance, HistoricalGriev
 from app.services.audit_service import write_audit_event
 from app.services.cache_service import get_cached_category_map
 from app.services.llm_client import record_ai_fallback
+from app.services.clock_service import get_current_time, is_simulated_clock_active
 from app.services.concurrency_service import (
     ENTITY_NS_ESCALATION,
     ENTITY_NS_GRIEVANCE,
@@ -1482,7 +1483,8 @@ def run_periodic_sla_sweep(
     - Safe against repeated executions: updates existing records without duplicate alerts.
     - When ``lease_fence`` is supplied, aborts immediately if scheduler ownership is lost.
     """
-    current_time = now or datetime.now(timezone.utc)
+    current_time = get_current_time(now)
+    simulated_mode = is_simulated_clock_active() or (now is not None)
     warn_window = float(warning_hours if warning_hours is not None else settings.sla_warning_hours)
     esc_window = float(escalation_hours if escalation_hours is not None else settings.sla_escalation_hours)
     active_model_path = model_path or settings.sla_model_path
@@ -1581,6 +1583,17 @@ def run_periodic_sla_sweep(
                         prediction=result,
                         commit_audit=False,
                     )
+                    if remaining is not None and remaining < 0:
+                        from app.services.escalation_service import escalate_grievance_on_missed_deadline
+
+                        esc_transition = escalate_grievance_on_missed_deadline(
+                            db,
+                            grievance_id=grievance.grievance_id,
+                            now=current_time,
+                            is_simulated=simulated_mode,
+                        )
+                        if esc_transition is not None:
+                            new_escalations_created += 1
                     if lease_fence is not None:
                         assert_scheduler_lease_valid(db, fence=lease_fence)
 
