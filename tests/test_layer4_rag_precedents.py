@@ -1088,14 +1088,18 @@ def test_csv_rag_recovery_auto_build_idempotency_dimension_and_corrupt_store(
     assert rebuilt_second is False
     assert diag2["indexed_vectors"] == 800
 
-    # 3. Startup auto-build recovers missing store once and skips duplicate indexing on subsequent startup
+    # 3. Startup auto-build recovers missing store once in production by default and skips duplicate indexing
     startup_chroma = tmp_path / "auto_startup_chroma"
+    assert _Settings(_env_file=None, app_env="development", database_url="").should_auto_build_local_artifacts() is False
+    assert _Settings(_env_file=None, app_env="production", database_url="").should_auto_build_local_artifacts() is True
+    assert _Settings(_env_file=None, app_env="production", database_url="", auto_build_local_artifacts="").should_auto_build_local_artifacts() is True
+    assert _Settings(_env_file=None, app_env="production", database_url="", auto_build_local_artifacts=False).should_auto_build_local_artifacts() is False
+
     auto_cfg = _Settings(
         _env_file=None,
         app_env="production",
         database_url="",
         chroma_persist_directory=str(startup_chroma),
-        auto_build_local_artifacts=True,
     )
     clear_rag_cache()
     boot1 = initialize_rag_store(auto_cfg)
