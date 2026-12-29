@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Clock, RefreshCw, RotateCcw } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   ApiError,
@@ -8,7 +8,12 @@ import {
   STAFF_AUTH_REQUIRED_EVENT,
 } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
-import type { EscalationAlertItem, SlaSweepSummary } from '../../types/grievance';
+import type {
+  EscalationAlertItem,
+  EscalationOverview,
+  SimulatedClockStatus,
+  SlaSweepSummary,
+} from '../../types/grievance';
 import { RiskBadge } from '../../components/common/StatusBadges';
 import {
   Breadcrumbs,
@@ -31,14 +36,23 @@ export function AdminEscalationsPage() {
   const [riskFilter, setRiskFilter] = useState('');
   const [sweeping, setSweeping] = useState(false);
   const [sweepSummary, setSweepSummary] = useState<SlaSweepSummary | null>(null);
+  const [overview, setOverview] = useState<EscalationOverview | null>(null);
+  const [clockStatus, setClockStatus] = useState<SimulatedClockStatus | null>(null);
+  const [clockBusy, setClockBusy] = useState(false);
 
   const load = async () => {
     setLoading(true);
     setError(null);
     setIsAuthError(false);
     try {
-      const dash = await grievanceService.getSupervisorDashboard();
+      const [dash, ov, clk] = await Promise.all([
+        grievanceService.getSupervisorDashboard(),
+        grievanceService.getAdminEscalationOverview().catch(() => null),
+        grievanceService.getSimulatedClockStatus().catch(() => null),
+      ]);
       setEscalations(dash.escalations);
+      setOverview(ov);
+      setClockStatus(clk);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setIsAuthError(true);
@@ -74,6 +88,30 @@ export function AdminEscalationsPage() {
       await load();
     } finally {
       setSweeping(false);
+    }
+  };
+
+  const handleAdvanceClock = async (days: number, hours = 0) => {
+    setClockBusy(true);
+    try {
+      const next = await grievanceService.advanceSimulatedClock({ days, hours });
+      setClockStatus(next);
+      const res = await grievanceService.triggerSlaSweep();
+      setSweepSummary(res);
+      await load();
+    } finally {
+      setClockBusy(false);
+    }
+  };
+
+  const handleResetClock = async () => {
+    setClockBusy(true);
+    try {
+      const next = await grievanceService.resetSimulatedClock();
+      setClockStatus(next);
+      await load();
+    } finally {
+      setClockBusy(false);
     }
   };
 
@@ -214,6 +252,82 @@ export function AdminEscalationsPage() {
           />
         </div>
       </header>
+
+      {overview && (
+        <section className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Reopened</p>
+            <p className="mt-1 text-lg font-bold text-[#0B1026] dark:text-[#F5F3FF]">{overview.reopened_count}</p>
+          </div>
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Duty Officer</p>
+            <p className="mt-1 text-lg font-bold text-[#0B1026] dark:text-[#F5F3FF]">{overview.duty_officer_pending}</p>
+          </div>
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Supervisor</p>
+            <p className="mt-1 text-lg font-bold text-amber-600 dark:text-amber-300">{overview.supervisor_pending}</p>
+          </div>
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Senior Officer</p>
+            <p className="mt-1 text-lg font-bold text-orange-600 dark:text-orange-300">{overview.senior_officer_pending}</p>
+          </div>
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Human Intervention</p>
+            <p className="mt-1 text-lg font-bold text-rose-600 dark:text-rose-300">
+              {overview.human_intervention_required_count}
+            </p>
+          </div>
+          <div className="midnights-subcard rounded-xl p-3 text-xs">
+            <p className="text-slate-500 dark:text-[#D8DCEB]/70">Overdue</p>
+            <p className="mt-1 text-lg font-bold text-rose-600 dark:text-rose-300">{overview.overdue_count}</p>
+          </div>
+        </section>
+      )}
+
+      {clockStatus && (
+        <section className="midnights-card rounded-2xl p-4 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Clock className="h-4 w-4 text-violet-500" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                Simulated Clock ({clockStatus.simulation_active ? 'SIMULATION ACTIVE' : 'Real Time'})
+              </p>
+              <p className="font-mono text-[11px] text-slate-600 dark:text-[#D8DCEB]/75">
+                {new Date(clockStatus.simulated_now).toLocaleString()}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={clockBusy}
+              onClick={() => void handleAdvanceClock(1, 0)}
+              className="rounded-lg border border-indigo-200 px-3 py-1.5 font-semibold hover:bg-indigo-50 disabled:opacity-50 dark:border-violet-400/30 dark:hover:bg-violet-500/15"
+            >
+              +1 Day & Sweep
+            </button>
+            <button
+              type="button"
+              disabled={clockBusy}
+              onClick={() => void handleAdvanceClock(5, 1)}
+              className="rounded-lg border border-indigo-200 px-3 py-1.5 font-semibold hover:bg-indigo-50 disabled:opacity-50 dark:border-violet-400/30 dark:hover:bg-violet-500/15"
+            >
+              +5 Days 1h & Sweep
+            </button>
+            {clockStatus.simulation_active && (
+              <button
+                type="button"
+                disabled={clockBusy}
+                onClick={() => void handleResetClock()}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-400/30 dark:text-rose-300 dark:hover:bg-rose-950/40"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                Reset Clock
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {sweepSummary && (
         <div

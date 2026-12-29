@@ -28,7 +28,9 @@ from app.db.models import (
     CategoryMaster,
     Department,
     Escalation,
+    EscalationEvent,
     Grievance,
+    GrievanceDispute,
     HistoricalGrievance,
     HumanReview,
     Incident,
@@ -50,9 +52,13 @@ from app.schemas.api_models import (
     DepartmentOut,
     DepartmentWorkloadOut,
     EscalationAlertOut,
+    EscalationEventOut,
+    EscalationOverviewOut,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     GrievanceDetailOut,
+    GrievanceDisputeCreate,
+    GrievanceDisputeOut,
     HistoricalGrievanceOut,
     HumanReviewDecisionRequest,
     HumanReviewOut,
@@ -62,6 +68,8 @@ from app.schemas.api_models import (
     NotificationOut,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    SimulatedClockAdvanceIn,
+    SimulatedClockStatusOut,
     SlaSweepSummaryOut,
     StaffLoginRequest,
     StatusHistoryOut,
@@ -78,7 +86,14 @@ from app.services.cache_service import (
     get_cached_department_map,
     get_cached_departments,
 )
+from app.services.clock_service import (
+    advance_simulated_clock,
+    get_current_time,
+    get_simulated_clock_status,
+    reset_simulated_clock,
+)
 from app.services.email_delivery_service import resolve_password_reset_provider
+from app.services.escalation_service import submit_citizen_dispute
 from app.services.duplicate_service import (
     build_duplicate_candidates_payload_batch,
     build_duplicate_candidates_payload_for_grievance,
@@ -169,6 +184,22 @@ def _serialize_grievances_batch(
     ).all():
         notifs_by_gid[notif_row.grievance_id].append(notif_row)
 
+    disputes_by_gid: dict[str, list[GrievanceDispute]] = {gid: [] for gid in gids}
+    for disp_row in db.scalars(
+        select(GrievanceDispute)
+        .where(GrievanceDispute.grievance_id.in_(gids))
+        .order_by(GrievanceDispute.created_at.asc())
+    ).all():
+        disputes_by_gid[disp_row.grievance_id].append(disp_row)
+
+    esc_events_by_gid: dict[str, list[EscalationEvent]] = {gid: [] for gid in gids}
+    for esc_row in db.scalars(
+        select(EscalationEvent)
+        .where(EscalationEvent.grievance_id.in_(gids))
+        .order_by(EscalationEvent.created_at.asc())
+    ).all():
+        esc_events_by_gid[esc_row.grievance_id].append(esc_row)
+
     precedents_map = build_precedents_payload_batch(db, grievance_ids=gids, actor_type=actor_type)
     duplicates_map = build_duplicate_candidates_payload_batch(db, grievances=grievances, actor_type=actor_type)
     sla_map = build_sla_prediction_payload_batch(
@@ -224,7 +255,53 @@ def _serialize_grievances_batch(
                 root_incident_id=grievance.root_incident_id,
                 created_at=grievance.created_at,
                 due_at=grievance.due_at,
+                original_due_at=grievance.original_due_at,
                 resolved_at=grievance.resolved_at,
+                resolution_note=grievance.resolution_note,
+                escalation_level=grievance.escalation_level or "DUTY_OFFICER",
+                reopened_count=int(grievance.reopened_count or 0),
+                human_intervention_required=bool(grievance.human_intervention_required),
+                disputes=[
+                    GrievanceDisputeOut(
+                        dispute_id=d.dispute_id,
+                        grievance_id=d.grievance_id,
+                        dispute_reason=d.dispute_reason,
+                        explanation=redact_sensitive_text(should_mask, d.explanation),
+                        evidence_reference=d.evidence_reference,
+                        previous_resolved_at=d.previous_resolved_at,
+                        previous_resolution_note=(
+                            redact_sensitive_text(should_mask, d.previous_resolution_note)
+                            if d.previous_resolution_note is not None
+                            else None
+                        ),
+                        status=d.status,
+                        created_at=d.created_at,
+                    )
+                    for d in disputes_by_gid[grievance.grievance_id]
+                ],
+                escalation_events=[
+                    EscalationEventOut(
+                        id=ev.id,
+                        grievance_id=ev.grievance_id,
+                        trigger_id=ev.trigger_id,
+                        trigger_type=ev.trigger_type,
+                        from_level=ev.from_level,
+                        to_level=ev.to_level,
+                        from_status=ev.from_status,
+                        to_status=ev.to_status,
+                        previous_officer_id=ev.previous_officer_id,
+                        new_officer_id=ev.new_officer_id,
+                        previous_deadline=ev.previous_deadline,
+                        new_deadline=ev.new_deadline,
+                        assignment_pending=bool(ev.assignment_pending),
+                        reason=redact_sensitive_text(should_mask, ev.reason),
+                        actor_type=ev.actor_type,
+                        actor_id=ev.actor_id,
+                        is_simulated=bool(ev.is_simulated),
+                        created_at=ev.created_at,
+                    )
+                    for ev in esc_events_by_gid[grievance.grievance_id]
+                ],
                 status_history=[
                     StatusHistoryOut(
                         id=r.id,
@@ -1890,3 +1967,124 @@ def trigger_sla_sweep(
         escalation_hours=active_settings.sla_escalation_hours,
     )
     return SlaSweepSummaryOut(**summary)
+
+
+@router.post("/grievances/{id_or_ref}/dispute", response_model=GrievanceDetailOut)
+def dispute_grievance_resolution(
+    request: Request,
+    id_or_ref: str,
+    payload: GrievanceDisputeCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Citizen disputes a resolved/closed grievance, reopening the same ticket and escalating to Supervisor."""
+    active_settings = _resolve_runtime_settings(request)
+    _dispute, grievance = submit_citizen_dispute(
+        db,
+        id_or_ref=id_or_ref,
+        actor=actor,
+        dispute_reason=payload.dispute_reason,
+        explanation=payload.explanation,
+        evidence_reference=payload.evidence_reference,
+        idempotency_key=idempotency_key,
+        app_settings=active_settings,
+    )
+    return _serialize_grievance(db, grievance, actor=actor)
+
+
+@router.get("/grievances/{id_or_ref}/escalations", response_model=list[EscalationEventOut])
+def get_grievance_escalation_timeline(
+    id_or_ref: str,
+    actor: ActorContext = Depends(require_roles("CITIZEN", "OFFICER", "HUMAN_REVIEWER", "SUPERVISOR")),
+    db: Session = Depends(get_db),
+) -> list[EscalationEventOut]:
+    """Return complete chronological escalation history for an authorized grievance."""
+    grievance = get_grievance_by_id_or_ref(db, id_or_ref)
+    if actor.actor_type == "CITIZEN":
+        if not actor.session_id or grievance.citizen_session_id != actor.session_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized.")
+    else:
+        enforce_officer_department_scope(actor, grievance)
+    rows = db.scalars(
+        select(EscalationEvent)
+        .where(EscalationEvent.grievance_id == grievance.grievance_id)
+        .order_by(EscalationEvent.created_at.asc())
+    ).all()
+    return [EscalationEventOut.model_validate(r) for r in rows]
+
+
+@router.get("/admin/escalations/overview", response_model=EscalationOverviewOut)
+def get_admin_escalation_overview(
+    actor: ActorContext = Depends(require_roles("SUPERVISOR")),
+    db: Session = Depends(get_db),
+) -> EscalationOverviewOut:
+    """Return Extension 07 escalation counts across reopened, 3-level pending, and human intervention queues."""
+    if actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: Escalation overview requires District Administrator access.",
+        )
+    now = get_current_time()
+    all_open = db.scalars(
+        select(Grievance).where(Grievance.status.notin_(["RESOLVED", "CLOSED"]))
+    ).all()
+    reopened_count = int(
+        db.scalar(select(func.count(Grievance.grievance_id)).where(Grievance.reopened_count > 0)) or 0
+    )
+    duty_pending = sum(1 for g in all_open if (g.escalation_level or "DUTY_OFFICER") == "DUTY_OFFICER")
+    sup_pending = sum(1 for g in all_open if g.escalation_level == "SUPERVISOR")
+    senior_pending = sum(1 for g in all_open if g.escalation_level == "SENIOR_OFFICER")
+    human_int = sum(1 for g in all_open if g.human_intervention_required or g.escalation_level == "HUMAN_INTERVENTION")
+    overdue = 0
+    for g in all_open:
+        if g.due_at is not None:
+            due_utc = g.due_at.replace(tzinfo=timezone.utc) if g.due_at.tzinfo is None else g.due_at.astimezone(timezone.utc)
+            if now > due_utc:
+                overdue += 1
+    return EscalationOverviewOut(
+        reopened_count=reopened_count,
+        active_escalations_count=sup_pending + senior_pending + human_int,
+        duty_officer_pending=duty_pending,
+        supervisor_pending=sup_pending,
+        senior_officer_pending=senior_pending,
+        human_intervention_required_count=human_int,
+        overdue_count=overdue,
+    )
+
+
+@router.get("/admin/simulated-clock", response_model=SimulatedClockStatusOut)
+def read_simulated_clock(
+    actor: ActorContext = Depends(require_roles("SUPERVISOR")),
+) -> SimulatedClockStatusOut:
+    if actor.department_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="DISTRICT_ADMIN_REQUIRED")
+    return SimulatedClockStatusOut(**get_simulated_clock_status())
+
+
+@router.post("/admin/simulated-clock/advance", response_model=SimulatedClockStatusOut)
+def advance_simulated_clock_endpoint(
+    request: Request,
+    payload: SimulatedClockAdvanceIn,
+    actor: ActorContext = Depends(require_roles("SUPERVISOR")),
+) -> SimulatedClockStatusOut:
+    if actor.department_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="DISTRICT_ADMIN_REQUIRED")
+    active_settings = _resolve_runtime_settings(request)
+    return SimulatedClockStatusOut(
+        **advance_simulated_clock(
+            days=payload.days,
+            hours=payload.hours,
+            minutes=payload.minutes,
+            app_settings=active_settings,
+        )
+    )
+
+
+@router.post("/admin/simulated-clock/reset", response_model=SimulatedClockStatusOut)
+def reset_simulated_clock_endpoint(
+    actor: ActorContext = Depends(require_roles("SUPERVISOR")),
+) -> SimulatedClockStatusOut:
+    if actor.department_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="DISTRICT_ADMIN_REQUIRED")
+    return SimulatedClockStatusOut(**reset_simulated_clock())

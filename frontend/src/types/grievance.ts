@@ -231,6 +231,8 @@ export interface StatusTimelineEntry {
 }
 
 export interface NotificationRecord {
+  title?: string | null;
+  message?: string | null;
   notification_id: string;
   grievance_id: string;
   channel: string;
@@ -261,10 +263,60 @@ export interface AuditEvent {
   result: string;
 }
 
+export interface GrievanceDispute {
+  dispute_id: string;
+  grievance_id: string;
+  dispute_reason: string;
+  explanation: string;
+  evidence_reference?: string | null;
+  previous_resolved_at?: string | null;
+  previous_resolution_note?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface EscalationEvent {
+  id: string;
+  grievance_id: string;
+  trigger_id: string;
+  trigger_type: string;
+  from_level: string;
+  to_level: string;
+  from_status: string;
+  to_status: string;
+  previous_officer_id?: string | null;
+  new_officer_id?: string | null;
+  previous_deadline?: string | null;
+  new_deadline?: string | null;
+  assignment_pending: boolean;
+  reason: string;
+  actor_type: string;
+  actor_id: string;
+  is_simulated: boolean;
+  created_at: string;
+}
+
+export interface SimulatedClockStatus {
+  simulation_active: boolean;
+  offset_seconds: number;
+  simulated_now: string;
+  real_now: string;
+}
+
+export interface EscalationOverview {
+  reopened_count: number;
+  active_escalations_count: number;
+  duty_officer_pending: number;
+  supervisor_pending: number;
+  senior_officer_pending: number;
+  human_intervention_required_count: number;
+  overdue_count: number;
+}
+
 export interface GrievanceCase {
   grievance_id: string;
   public_reference: string;
-  language: SupportedLanguage;
+  language: string;
   original_text: string;
   normalised_text: string;
   description: string;
@@ -280,7 +332,14 @@ export interface GrievanceCase {
   status: GrievanceStatus;
   created_at: string;
   due_at: string | null;
+  original_due_at?: string | null;
   resolved_at?: string | null;
+  resolution_note?: string | null;
+  escalation_level?: string;
+  reopened_count?: number;
+  human_intervention_required?: boolean;
+  disputes?: GrievanceDispute[];
+  escalation_events?: EscalationEvent[];
   sensitive: boolean;
   identity_hiding: boolean;
   complainant_display: string;

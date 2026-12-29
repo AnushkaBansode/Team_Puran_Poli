@@ -144,6 +144,10 @@ def create_confirmed_grievance(
         citizen_confirmed_at=now,
         created_at=now,
         due_at=due_at,
+        original_due_at=due_at,
+        escalation_level="DUTY_OFFICER",
+        reopened_count=0,
+        human_intervention_required=False,
     )
     try:
         db.add(grievance)
@@ -512,6 +516,9 @@ def update_grievance_status(
             grievance.version = int(grievance.version) + 1
             if new_status in SENSITIVE_BLOCKED_STATUSES and grievance.resolved_at is None:
                 grievance.resolved_at = now
+                grievance.resolution_note = reason.strip()
+            if new_status in {"RESOLVED", "CLOSED"}:
+                grievance.human_intervention_required = False
 
             db.add(
                 StatusHistory(
