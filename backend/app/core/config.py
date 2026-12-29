@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     chroma_persist_directory: str = "./data/chroma"
     sla_model_path: str = "./data/models/sla_breach_model_v1.joblib"
-    auto_build_local_artifacts: bool = False
+    auto_build_local_artifacts: bool | None = None
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
@@ -304,6 +304,21 @@ class Settings(BaseSettings):
         raise RuntimeError(
             "CHECKPOINT_ENCRYPTION_KEY must be a valid 32-byte key (urlsafe-base64 or 64-char hex)."
         )
+
+    @field_validator("auto_build_local_artifacts", mode="before")
+    @classmethod
+    def _parse_optional_auto_build(cls, value: Any) -> bool | None:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def should_auto_build_local_artifacts(self) -> bool:
+        """Enable safe CSV RAG auto-build in production unless explicitly disabled via env."""
+        if self.auto_build_local_artifacts is not None:
+            return bool(self.auto_build_local_artifacts)
+        return self.is_production()
 
     def resolved_langsmith_api_key(self) -> str:
         """Return configured LangSmith/LangChain API key without exposing it."""

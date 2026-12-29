@@ -462,7 +462,7 @@ def initialize_rag_store(app_settings: Settings | Path | str | None = None) -> d
         raw_dir: Path | str | None
         if isinstance(app_settings, Settings):
             raw_dir = app_settings.chroma_persist_directory
-            auto_build = bool(app_settings.auto_build_local_artifacts)
+            auto_build = app_settings.should_auto_build_local_artifacts()
         else:
             raw_dir = app_settings
         resolved_dir = resolve_chroma_persist_directory(raw_dir)
