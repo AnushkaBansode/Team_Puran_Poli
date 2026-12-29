@@ -126,16 +126,13 @@ No cloud deployment has been executed yet. Target split architecture:
 2. **Backend (Render Native Python Runtime — NOT Docker):**
    - **Runtime:** Python `3.13.13` (pinned via repository root `.python-version`; also set `PYTHON_VERSION=3.13.13` in Render Dashboard so Render does not default to Python `3.14.x`, where `scipy==1.15.2` / `scikit-learn==1.6.1` lack `cp314` binary wheels)
    - **Root Directory:** repository root (`.`)
-   - **Build Command:** `pip install --only-binary=:all: -r backend/requirements.txt` (or `pip install -r backend/requirements.txt` on Python `3.13.13`, using prebuilt `cp313` binary wheels with no Fortran compiler needed)
+   - **Build Command:** `pip install --only-binary=:all: -r backend/requirements.txt && python scripts/index_historical_grievances.py --csv-path data/raw/mock_grievance_history.csv --ensure-ready` (prebuilt `cp313` binary wheels + pre-indexed 800-vector ChromaDB & TF-IDF+SVD store into `./data/chroma`)
    - **Start Command:** `python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path:** `/api/health/ready`
    - **Instance Sizing:** At least `1 GB` RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/scikit-learn); keep `--workers 1`.
-   - **SLA Model Artifact & Persistent Disk:**
+   - **SLA Model Artifact & ChromaDB RAG Storage:**
      - `SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib` — Use the version-controlled `data/models/sla_breach_model_v1.joblib` artifact (`~5.6 KB`) bundled in the repository so Render Native Python resolves it immediately without relying on an ephemeral filesystem or an empty `/app/data` mount. (If `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib` is configured for Docker compatibility and that container path is absent on Render Native Python, `Settings.resolve_sla_model_path()` also safely resolves to the bundled repository artifact.)
-     - **Render Persistent Disk (for ChromaDB vectors):**
-       - Mount Path: `/app/data`
-       - `CHROMA_PERSIST_DIRECTORY=/app/data/chroma`
-       - On initial empty persistent disk boot, populate/verify RAG vectors on `/app/data/chroma` via Render shell: `python scripts/index_historical_grievances.py --ensure-ready --persist-dir /app/data/chroma`. Do not claim RAG readiness until `GET /api/health/ready?strict=true` shows `rag_vector_store.status == "ready"`.
+     - `CHROMA_PERSIST_DIRECTORY=./data/chroma` and `AUTO_BUILD_LOCAL_ARTIFACTS=true` — On Render Free/Starter plans without a paid Persistent Disk, build-time indexing populates `./data/chroma` in the slug and `AUTO_BUILD_LOCAL_ARTIFACTS=true` ensures startup idempotently rebuilds `./data/chroma` from `data/raw/mock_grievance_history.csv` (~2.7s) if an ephemeral container spins up clean without it (never duplicating when already healthy). If `CHROMA_PERSIST_DIRECTORY=/app/data/chroma` is configured on Render Native Python without `/app/data` present/writable, `Settings.resolve_chroma_persist_directory()` automatically falls back to `./data/chroma`. Verify `GET /api/health/ready?strict=true` returns `rag_vector_store.status == "ready"` after deployment.
 3. **Frontend (Vercel Static SPA):**
    - **Root Directory:** `frontend`
    - **Build Command:** `npm run build` (`tsc -b && vite build`)
@@ -174,7 +171,8 @@ RATE_LIMIT_ENABLED=true
 RATE_LIMIT_BACKEND=database
 RATE_LIMIT_SENSITIVE_FAIL_CLOSED=true
 
-CHROMA_PERSIST_DIRECTORY=/app/data/chroma
+CHROMA_PERSIST_DIRECTORY=./data/chroma
+AUTO_BUILD_LOCAL_ARTIFACTS=true
 SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib
 SLA_SWEEP_ENABLED=true
 SLA_SWEEP_INTERVAL_SECONDS=300
