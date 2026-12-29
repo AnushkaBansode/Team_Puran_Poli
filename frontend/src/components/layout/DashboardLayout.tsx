@@ -15,6 +15,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
   Scale,
   SearchCheck,
   Shield,
@@ -206,6 +207,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             label: t.portals.department.nav.performance,
             icon: <Users className="h-4 w-4" />,
           },
+          {
+            to: `${routePrefix}/department/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+          },
         ];
       case 'human-review':
         return [
@@ -254,9 +260,14 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             label: t.portals.admin.nav.staff,
             icon: <UserCog className="h-4 w-4" />,
           },
+          {
+            to: `${routePrefix}/admin/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+          },
         ];
     }
-  }, [portal, routePrefix, t]);
+  }, [language, portal, routePrefix, t]);
 
   const allSwitchItems: Array<{ id: PortalId; label: string; to: string; icon: ReactNode }> = [
     { id: 'citizen', label: t.portals.citizen.shortName, to: `${routePrefix}${PORTAL_HOME.citizen}`, icon: <Sparkles className="h-3.5 w-3.5" /> },
