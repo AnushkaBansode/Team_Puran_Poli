@@ -82,8 +82,8 @@ const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
 
 export function DashboardLayout({ portal, devPreview = false, children }: DashboardLayoutProps) {
   const isDevPreview = devPreview && import.meta.env.DEV && !import.meta.env.PROD;
-  const isCitizenPortal = portal === 'citizen';
-  const usesCivicShell = portal === 'citizen' || portal === 'officer';
+  const usesCivicShell =
+    portal === 'citizen' || portal === 'officer' || portal === 'department';
   const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
   const { theme, setTheme, toggleTheme } = useTheme();
@@ -106,9 +106,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
 
   useEffect(() => {
     if (!usesCivicShell) return;
-    const prefKey = isCitizenPortal
-      ? 'mastermind_citizen_theme_pref'
-      : 'mastermind_officer_theme_pref';
+    const prefKey =
+      portal === 'citizen'
+        ? 'mastermind_citizen_theme_pref'
+        : portal === 'officer'
+          ? 'mastermind_officer_theme_pref'
+          : 'mastermind_department_theme_pref';
     try {
       const pref = window.localStorage.getItem(prefKey);
       if (pref !== 'dark') {
@@ -117,13 +120,16 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
     } catch {
       setTheme('light');
     }
-  }, [isCitizenPortal, usesCivicShell, setTheme]);
+  }, [portal, usesCivicShell, setTheme]);
 
   const handlePortalThemeToggle = () => {
     if (usesCivicShell) {
-      const prefKey = isCitizenPortal
-        ? 'mastermind_citizen_theme_pref'
-        : 'mastermind_officer_theme_pref';
+      const prefKey =
+        portal === 'citizen'
+          ? 'mastermind_citizen_theme_pref'
+          : portal === 'officer'
+            ? 'mastermind_officer_theme_pref'
+            : 'mastermind_department_theme_pref';
       const nextTheme = theme === 'dark' ? 'light' : 'dark';
       try {
         window.localStorage.setItem(prefKey, nextTheme);
@@ -253,14 +259,39 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             end: true,
           },
           {
-            to: `${routePrefix}/department/department-analytics`,
-            label: t.portals.department.nav.analytics,
-            icon: <BarChart3 className="h-4 w-4" />,
+            to: `${routePrefix}/department/dashboard?view=grievances`,
+            label: t.portals.department.nav.grievances,
+            icon: <ClipboardList className="h-4 w-4" />,
           },
           {
             to: `${routePrefix}/department/officer-performance`,
             label: t.portals.department.nav.performance,
             icon: <Users className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=assign`,
+            label: t.portals.department.nav.assign,
+            icon: <UserCheck className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=sla`,
+            label: t.portals.department.nav.sla,
+            icon: <Clock className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=escalations`,
+            label: t.portals.department.nav.escalations,
+            icon: <AlertTriangle className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/department-analytics`,
+            label: t.portals.department.nav.analytics,
+            icon: <BarChart3 className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=audit`,
+            label: t.portals.department.nav.audit,
+            icon: <Scale className="h-4 w-4" />,
           },
         ];
       case 'human-review':
@@ -369,18 +400,18 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {/* Active portal navigation */}
         <nav aria-label={portalMeta.name} className="space-y-1">
           {navItems.map((item) => {
-            if (portal === 'officer') {
+            if (portal === 'officer' || portal === 'department') {
               const currentFull = `${location.pathname}${location.search}`;
-              const isExactOfficerMatch = item.to.includes('?')
+              const isExactMatch = item.to.includes('?')
                 ? currentFull === item.to
                 : location.pathname === item.to && !location.search;
               return (
                 <Link
                   key={item.to}
                   to={item.to}
-                  aria-current={isExactOfficerMatch ? 'page' : undefined}
+                  aria-current={isExactMatch ? 'page' : undefined}
                   className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
-                    isExactOfficerMatch
+                    isExactMatch
                       ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
                       : 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                   }`}

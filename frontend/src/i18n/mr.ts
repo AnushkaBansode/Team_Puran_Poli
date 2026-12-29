@@ -308,9 +308,14 @@ export const mr: TranslationDictionary = {
       shortName: 'विभाग',
       subtitle: 'विभागीय कामकाज आणि तालुका निहाय स्थिती',
       nav: {
-        dashboard: 'डॅशबोर्ड',
+        dashboard: 'आढावा',
+        grievances: 'विभागीय तक्रारी',
+        performance: 'अधिकारी व्यवस्थापन',
+        assign: 'नेमणूक / पुनर्नियुक्ती',
+        sla: 'SLA निरीक्षण',
+        escalations: 'प्राधान्य सूचना',
         analytics: 'विभागीय विश्लेषण',
-        performance: 'अधिकारी कार्यभार',
+        audit: 'ऑडिट व नोंदी',
       },
     },
     humanReview: {

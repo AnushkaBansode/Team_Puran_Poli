@@ -307,9 +307,14 @@ export const en = {
       shortName: 'Department',
       subtitle: 'Department Operations & Taluka Performance',
       nav: {
-        dashboard: 'Dashboard',
+        dashboard: 'Overview',
+        grievances: 'Department Grievances',
+        performance: 'Officer Management',
+        assign: 'Assign / Reassign',
+        sla: 'SLA Monitoring',
+        escalations: 'Escalations',
         analytics: 'Department Analytics',
-        performance: 'Officer Workload',
+        audit: 'Audit & Activity',
       },
     },
     humanReview: {

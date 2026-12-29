@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
@@ -499,5 +499,237 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     await waitFor(() => {
       expect(screen.getByText('Roads & Drains')).toBeInTheDocument();
     });
+  });
+
+  it('renders redesigned Department Supervisor Portal views cleanly with real assignment, escalation ack, audit, and advisory AI analytics', async () => {
+    window.sessionStorage.setItem('mastermind_role_auth_SUPERVISOR', 'jwt-sup-d001');
+    window.sessionStorage.setItem(
+      'mastermind_role_meta_SUPERVISOR',
+      JSON.stringify({
+        role: 'SUPERVISOR',
+        staff_tier: 'DEPARTMENT_SUPERVISOR',
+        actorId: 'dept_sup_d001',
+        departmentId: 'D001',
+      })
+    );
+    const apiCalls: Array<{ url: string; method: string; body?: string }> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      apiCalls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
+
+      if (url.endsWith('/api/auth/mode')) {
+        return new Response(
+          JSON.stringify({ auth_required: false, default_actor_type: 'SUPERVISOR' }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/departments')) {
+        return new Response(
+          JSON.stringify([
+            {
+              department_id: 'D001',
+              department_name: 'Public Works Department',
+              service_scope: 'Roads & Drains',
+              jurisdiction_type: 'municipal',
+              jurisdiction_mapping: 'Nanded',
+              contact_channel: 'email',
+              mock_webhook_id: 'wh_d001',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/categories')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith('/api/dashboard/sla-risk')) {
+        return new Response(
+          JSON.stringify({
+            workloads: [
+              {
+                department_id: 'D001',
+                department_name: 'Public Works Department',
+                open_cases: 2,
+                at_risk_cases: 1,
+                overdue_cases: 1,
+                human_review_cases: 0,
+              },
+            ],
+            escalations: [
+              {
+                escalation_id: 'esc-d001-1',
+                grievance_id: 'grv-dept-1',
+                public_reference: 'GRV-2026-DEPT1',
+                department_name: 'Public Works Department',
+                risk_band: 'HIGH',
+                predicted_risk: 0.82,
+                remaining_hours: 3.5,
+                due_at: '2026-12-30T10:00:00Z',
+                drivers: ['Approaching 72h threshold'],
+                recommended_action: 'Reassign priority field crew immediately',
+                created_at: '2026-12-29T08:00:00Z',
+                acknowledged: false,
+              },
+            ],
+            incidents: [
+              {
+                root_incident_id: 'INC-2026-D001',
+                title: 'Main road drainage block near Vazirabad',
+                locality: 'Vazirabad',
+                linked_references: ['GRV-2026-DEPT1'],
+                first_seen_at: '2026-12-28T08:00:00Z',
+                last_seen_at: '2026-12-29T08:00:00Z',
+                status: 'OPEN',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/grievances/') && url.endsWith('/assign') && method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'grv-dept-1',
+            public_reference: 'GRV-2026-DEPT1',
+            department_id: 'D001',
+            department_name: 'Public Works Department',
+            assignee_id: 'officer_kinwat_02',
+            status: 'ASSIGNED',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/dashboard/sla-risk/esc-d001-1/acknowledge') && method === 'POST') {
+        return new Response(JSON.stringify({ acknowledged: true }), { status: 200 });
+      }
+      if (url.includes('/api/grievances')) {
+        return new Response(
+          JSON.stringify([
+            {
+              grievance_id: 'grv-dept-1',
+              public_reference: 'GRV-2026-DEPT1',
+              category_label: 'Roads',
+              department_id: 'D001',
+              department_name: 'Public Works Department',
+              assignee_id: null,
+              broad_location_taluka: 'Kinwat',
+              broad_location_locality: 'Main Bazar',
+              urgency: 'high',
+              status: 'TRIAGED',
+              confidence: 0.9,
+              sensitive: false,
+              identity_hiding: false,
+              policy_decision: 'AUTO_ELIGIBLE',
+              policy_reason_codes: [],
+              auto_close_blocked: false,
+              created_at: '2026-12-28T08:00:00Z',
+              updated_at: '2026-12-29T07:00:00Z',
+              root_incident_id: 'INC-2026-D001',
+              duplicate_candidates: [],
+              sla_prediction: {
+                predicted_risk: 0.82,
+                risk_band: 'HIGH',
+                remaining_hours: 3.5,
+                due_at: '2026-12-30T10:00:00Z',
+                drivers: ['High queue volume'],
+                recommended_action: 'Dispatch road crew',
+                explanation: ['High queue volume'],
+                model_used: 'logistic_v1',
+              },
+              status_history: [],
+              notifications: [],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/audit-logs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              event_id: 'aud-dept-1',
+              entity_type: 'grievance',
+              entity_id: 'grv-dept-1',
+              action: 'GRIEVANCE_ASSIGNED',
+              actor_type: 'SUPERVISOR',
+              actor_id: 'dept_sup_d001',
+              reasoning_summary: 'Assigned to field team',
+              timestamp: '2026-12-29T09:00:00Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // 1. Overview & sidebar items
+    const overview = renderAt('/department/dashboard');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /department operations console/i })).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('link', { name: /department grievances/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /officer management/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /assign \/ reassign/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /sla monitoring/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /escalations/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /department analytics/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /audit & activity/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/Backend API Connected/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Reassign priority field crew immediately/i)).toBeInTheDocument();
+    overview.unmount();
+
+    // 2. Assignment & Reassignment via PATCH /api/grievances/{id}/assign
+    const assignView = renderAt('/department/dashboard?view=assign');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /assign or reassign department grievance/i })).toBeInTheDocument();
+    });
+    const deptSelect = document.getElementById('assign-dept-select') as HTMLSelectElement | null;
+    expect(deptSelect?.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText(/eligible officer/i), {
+      target: { value: 'officer_kinwat_02' },
+    });
+    fireEvent.change(screen.getByLabelText(/assignment reason/i), {
+      target: { value: 'Rebalancing Kinwat priority ward backlog' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /confirm assignment change/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^confirm$/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'PATCH' && c.url.endsWith('/assign'))).toBe(true);
+    });
+    assignView.unmount();
+
+    // 3. Escalations view & Acknowledge action
+    const escView = renderAt('/department/dashboard?view=escalations');
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /proactive pre-deadline sla escalation alerts/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /acknowledge alert/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'POST' && c.url.includes('/acknowledge'))).toBe(true);
+    });
+    escView.unmount();
+
+    // 4. Audit & Activity view
+    const auditView = renderAt('/department/dashboard?view=audit');
+    await waitFor(() => {
+      expect(screen.getByText('GRIEVANCE_ASSIGNED')).toBeInTheDocument();
+    });
+    auditView.unmount();
+
+    // 5. Department Analytics view (charts + advisory AI intelligence)
+    const analyticsView = renderAt('/department/department-analytics');
+    await waitFor(() => {
+      expect(screen.getByText(/High-Risk SLA Breach Predictions/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Dispatch road crew/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cluster INC-2026-D001/i)).toBeInTheDocument();
+    analyticsView.unmount();
   });
 });
