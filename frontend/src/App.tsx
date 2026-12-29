@@ -30,6 +30,7 @@ import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
+import { RecurringHotspotsPage } from './pages/shared/RecurringHotspotsPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -117,6 +118,7 @@ export function AppRoutes() {
             <Route path="dashboard" element={<DepartmentDashboardPage />} />
             <Route path="department-analytics" element={<DepartmentAnalyticsPage />} />
             <Route path="officer-performance" element={<DepartmentOfficerPerformancePage />} />
+            <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="department" />} />
           </Route>
 
           {/* Portal 4: Human Review Portal */}
@@ -159,6 +161,7 @@ export function AppRoutes() {
             <Route path="escalations" element={<AdminEscalationsPage />} />
             <Route path="audit-logs" element={<AdminAuditLogsPage />} />
             <Route path="staff" element={<AdminStaffPage />} />
+            <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" />} />
           </Route>
           <Route
             path="/supervisor"
@@ -185,6 +188,7 @@ export function AppRoutes() {
                 <Route path="dashboard" element={<DepartmentDashboardPage />} />
                 <Route path="department-analytics" element={<DepartmentAnalyticsPage />} />
                 <Route path="officer-performance" element={<DepartmentOfficerPerformancePage />} />
+                <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="department" devPreview />} />
               </Route>
               <Route path="/dev-preview/human-review" element={<DevStaffPreviewShell portal="human-review" />}>
                 <Route index element={<Navigate to="dashboard" replace />} />
@@ -199,6 +203,7 @@ export function AppRoutes() {
                 <Route path="escalations" element={<AdminEscalationsPage />} />
                 <Route path="audit-logs" element={<AdminAuditLogsPage />} />
                 <Route path="staff" element={<AdminStaffPage />} />
+                <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" devPreview />} />
               </Route>
             </>
           )}

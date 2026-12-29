@@ -18,6 +18,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
   Scale,
   SearchCheck,
   Shield,
@@ -301,6 +302,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             icon: <BarChart3 className="h-4 w-4" />,
           },
           {
+            to: `${routePrefix}/department/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
             to: `${routePrefix}/department/dashboard?view=audit`,
             label: t.portals.department.nav.audit,
             icon: <Scale className="h-4 w-4" />,
@@ -384,6 +391,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             icon: <Activity className="h-4 w-4" />,
           },
           {
+            to: `${routePrefix}/admin/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
             to: `${routePrefix}/admin/staff?view=users`,
             label: t.portals.admin.nav.users,
             icon: <Users className="h-4 w-4" />,
@@ -396,7 +409,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           },
         ];
     }
-  }, [portal, routePrefix, t]);
+  }, [language, portal, routePrefix, t]);
 
   const allSwitchItems: Array<{ id: PortalId; label: string; to: string; icon: ReactNode }> = [
     { id: 'citizen', label: t.portals.citizen.shortName, to: `${routePrefix}${PORTAL_HOME.citizen}`, icon: <Sparkles className="h-3.5 w-3.5" /> },
