@@ -86,6 +86,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
     portal === 'citizen' ||
     portal === 'officer' ||
     portal === 'department' ||
+    portal === 'human-review' ||
     portal === 'admin';
   const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
@@ -116,7 +117,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           ? 'mastermind_officer_theme_pref'
           : portal === 'department'
             ? 'mastermind_department_theme_pref'
-            : 'mastermind_admin_theme_pref';
+            : portal === 'human-review'
+              ? 'mastermind_human_review_theme_pref'
+              : 'mastermind_admin_theme_pref';
     try {
       const pref = window.localStorage.getItem(prefKey);
       if (pref !== 'dark') {
@@ -136,7 +139,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             ? 'mastermind_officer_theme_pref'
             : portal === 'department'
               ? 'mastermind_department_theme_pref'
-              : 'mastermind_admin_theme_pref';
+              : portal === 'human-review'
+                ? 'mastermind_human_review_theme_pref'
+                : 'mastermind_admin_theme_pref';
       const nextTheme = theme === 'dark' ? 'light' : 'dark';
       try {
         window.localStorage.setItem(prefKey, nextTheme);
@@ -310,9 +315,20 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             end: true,
           },
           {
+            to: `${routePrefix}/human-review/dashboard?view=pending`,
+            label: t.portals.humanReview.nav.pending,
+            icon: <Clock className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/human-review/dashboard?view=history`,
+            label: t.portals.humanReview.nav.history,
+            icon: <Scale className="h-4 w-4" />,
+          },
+          {
             to: `${routePrefix}/human-review/sensitive-cases`,
             label: t.portals.humanReview.nav.sensitive,
             icon: <ShieldAlert className="h-4 w-4" />,
+            end: true,
           },
         ];
       case 'admin':
@@ -437,7 +453,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {/* Active portal navigation */}
         <nav aria-label={portalMeta.name} className="space-y-1">
           {navItems.map((item) => {
-            if (portal === 'officer' || portal === 'department' || portal === 'admin') {
+            if (
+              portal === 'officer' ||
+              portal === 'department' ||
+              portal === 'human-review' ||
+              portal === 'admin'
+            ) {
               const currentFull = `${location.pathname}${location.search}`;
               const isExactMatch = item.to.includes('?')
                 ? currentFull === item.to

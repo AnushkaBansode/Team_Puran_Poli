@@ -324,6 +324,8 @@ export const mr: TranslationDictionary = {
       subtitle: 'संवेदनशील व धोरण-संरक्षित तक्रारींचे मानवी परीक्षण',
       nav: {
         dashboard: 'पुनरावलोकन रांग',
+        pending: 'प्रलंबित निर्णय',
+        history: 'पुनरावलोकन इतिहास व ऑडिट',
         sensitive: 'संवेदनशील व गोपनीय प्रकरणे',
       },
     },
@@ -493,6 +495,14 @@ export const mr: TranslationDictionary = {
     resolutionNoteLabel: 'अंतिम निवारण नोंद',
     duplicateDecisionNote: 'पुनरावलोकन निर्णय आधीच नोंदवला आहे; पुढील बदलासाठी स्थिती अद्यतन वापरा.',
     approvedReadyHint: 'मानवी मंजुरी नोंदवली आहे. अधिकृत समीक्षक आता हे प्रकरण निकाली काढू शकतात.',
+    openWorkspaceBtn: 'पुनरावलोकन कार्यक्षेत्र उघडा',
+    workspaceTitle: 'तपशीलवार मानवी पुनरावलोकन कार्यक्षेत्र',
+    aiAssessmentTitle: 'AI मूल्यांकन व धोरण संकेत (केवळ सल्लागार)',
+    attachmentUnavailableNote:
+      'बॅकएंड API वर फाइल संलग्नक संचयित नाहीत; खालील मूळ तक्रार मजकूर व धोरण पुरावे तपासा.',
+    reasonRequiredError: 'निर्णय नोंदवण्यापूर्वी किमान ३ अक्षरांचे पुनरावलोकन कारण लिहा.',
+    historyTitle: 'पूर्ण झालेले मानवी पुनरावलोकन निर्णय व ऑडिट नोंद',
+    historySubtitle: 'स्वयंचलित AI धोरण संकेत आणि अंतिम मानवी निर्णयांची तुलना.',
   },
   adminPortal: {
     dashboardTitle: 'नांदेड जिल्हाधिकारी नियंत्रण कक्ष',

@@ -324,6 +324,8 @@ export const hi: TranslationDictionary = {
       subtitle: 'संवेदनशील और नीति-संरक्षित मामलों का मानवीय सत्यापन',
       nav: {
         dashboard: 'समीक्षा कतार',
+        pending: 'लंबित निर्णय',
+        history: 'समीक्षा इतिहास व ऑडिट',
         sensitive: 'संवेदनशील व गोपनीय मामले',
       },
     },
@@ -493,6 +495,14 @@ export const hi: TranslationDictionary = {
     resolutionNoteLabel: 'अंतिम समाधान टिप्पणी',
     duplicateDecisionNote: 'समीक्षा निर्णय पहले ही दर्ज है; आगे परिवर्तन हेतु स्थिति अपडेट का उपयोग करें।',
     approvedReadyHint: 'मानव स्वीकृति दर्ज हो चुकी है। अधिकृत समीक्षक अब मामला निस्तारित या बंद कर सकते हैं।',
+    openWorkspaceBtn: 'समीक्षा कार्यक्षेत्र खोलें',
+    workspaceTitle: 'विस्तृत मानव समीक्षा कार्यक्षेत्र',
+    aiAssessmentTitle: 'AI मूल्यांकन व नीति संकेत (सलाहकार)',
+    attachmentUnavailableNote:
+      'बैकएंड API पर फ़ाइल संलग्नक संग्रहीत नहीं हैं; कृपया नीचे दिया गया विवरण और नीति साक्ष्य देखें।',
+    reasonRequiredError: 'निर्णय दर्ज करने से पहले कम से कम 3 अक्षरों का कारण दर्ज करें।',
+    historyTitle: 'पूर्ण मानव समीक्षा निर्णय व ऑडिट गतिविधि',
+    historySubtitle: 'स्वचालित AI नीति संकेतों और अंतिम मानव निर्णयों की तुलना।',
   },
   adminPortal: {
     dashboardTitle: 'नांदेड़ जिलाधिकारी नियंत्रण कक्ष',

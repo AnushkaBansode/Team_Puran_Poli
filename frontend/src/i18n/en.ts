@@ -323,6 +323,8 @@ export const en = {
       subtitle: 'Mandatory Human-in-the-Loop Policy & Sensitive Safeguards',
       nav: {
         dashboard: 'Review Queue',
+        pending: 'Pending Decisions',
+        history: 'Review History & Audit',
         sensitive: 'Sensitive & Protected Cases',
       },
     },
@@ -492,6 +494,14 @@ export const en = {
     resolutionNoteLabel: 'Final Resolution Summary',
     duplicateDecisionNote: 'Review decision already recorded; further routing changes require case status transition.',
     approvedReadyHint: 'Human approval recorded. Authorized reviewer/supervisor may now resolve or close this case.',
+    openWorkspaceBtn: 'Open Review Workspace',
+    workspaceTitle: 'Detailed Human Review Workspace',
+    aiAssessmentTitle: 'AI Assessment & Policy Signals (Advisory)',
+    attachmentUnavailableNote:
+      'Binary evidence attachments are not stored on the backend API; inspect text descriptions, policy triggers, and audit evidence below.',
+    reasonRequiredError: 'Please enter a review rationale (at least 3 characters) before recording your decision.',
+    historyTitle: 'Completed Human Review Decisions & Audit Trail',
+    historySubtitle: 'Comparison of automated AI policy triggers against recorded human reviewer decisions.',
   },
   adminPortal: {
     dashboardTitle: 'Nanded District Collector Command Centre',

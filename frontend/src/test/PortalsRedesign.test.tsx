@@ -1040,4 +1040,239 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     });
     usersView.unmount();
   });
+
+  it('renders redesigned Human Reviewer Portal with Overview, Queue, Workspace hydration, rationale validation, decision recording, and History/Audit', async () => {
+    window.sessionStorage.setItem('mastermind_role_auth_HUMAN_REVIEWER', 'jwt-reviewer');
+    window.sessionStorage.setItem(
+      'mastermind_role_meta_HUMAN_REVIEWER',
+      JSON.stringify({
+        role: 'HUMAN_REVIEWER',
+        staff_tier: 'HUMAN_REVIEWER',
+        actorId: 'reviewer_nanded_01',
+        departmentId: null,
+      })
+    );
+    const apiCalls: Array<{ url: string; method: string; body?: string }> = [];
+    let currentDecision: 'PENDING' | 'APPROVED' = 'PENDING';
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      apiCalls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
+
+      if (url.endsWith('/api/health')) {
+        return new Response(JSON.stringify({ status: 'ok', auth_mode: 'production' }), { status: 200 });
+      }
+      if (url.endsWith('/api/reviews')) {
+        return new Response(
+          JSON.stringify([
+            {
+              review_id: 'rev-101',
+              grievance_id: 'grv-hr-1',
+              public_reference: 'GRV-2026-HR01',
+              reason_codes: ['SENSITIVE_CATEGORY', 'LOW_CONFIDENCE'],
+              sensitive: true,
+              identity_hiding: true,
+              auto_close_blocked: true,
+              masked_complainant_label: 'Identity Masked (Policy Protected)',
+              decision: currentDecision,
+              reviewer_id: currentDecision === 'APPROVED' ? 'reviewer_nanded_01' : null,
+              reason: currentDecision === 'APPROVED' ? 'Verified hospital irregularity report' : null,
+              reviewed_at: currentDecision === 'APPROVED' ? '2026-12-29T18:30:00Z' : null,
+              created_at: '2026-12-29T08:00:00Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/reviews/rev-101/decision') && method === 'POST') {
+        currentDecision = 'APPROVED';
+        return new Response(
+          JSON.stringify({
+            review_id: 'rev-101',
+            grievance_id: 'grv-hr-1',
+            public_reference: 'GRV-2026-HR01',
+            reason_codes: ['SENSITIVE_CATEGORY', 'LOW_CONFIDENCE'],
+            sensitive: true,
+            identity_hiding: true,
+            auto_close_blocked: true,
+            masked_complainant_label: 'Identity Masked (Policy Protected)',
+            decision: 'APPROVED',
+            reviewer_id: 'reviewer_nanded_01',
+            reason: 'Verified hospital irregularity report',
+            reviewed_at: '2026-12-29T18:30:00Z',
+            created_at: '2026-12-29T08:00:00Z',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/grievances/GRV-2026-HR01')) {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'grv-hr-1',
+            public_reference: 'GRV-2026-HR01',
+            language: 'en',
+            original_text: 'Protected whistleblowing allegation regarding medicine stock at Civil Hospital.',
+            normalised_text: 'Protected whistleblowing allegation regarding medicine stock at Civil Hospital.',
+            category_id: 'C007',
+            category_label: 'Public Health & Hospital',
+            department_id: 'D005',
+            department_name: 'Health Department',
+            assignee_id: 'officer_health_01',
+            broad_location_taluka: 'Nanded',
+            broad_location_locality: 'Wazirabad',
+            urgency: 'high',
+            status: 'HUMAN_REVIEW',
+            confidence: 0.62,
+            sensitive: true,
+            identity_hiding: true,
+            policy_decision: 'HUMAN_REVIEW',
+            policy_reason_codes: ['SENSITIVE_CATEGORY', 'LOW_CONFIDENCE'],
+            auto_close_blocked: true,
+            precedents: [
+              {
+                historical_case_id: 'HIST-77',
+                similarity_score: 0.88,
+                matched_excerpt: 'Hospital pharmacy stock audit',
+                resolution_summary: 'Verified batch register and escalated to District Surgeon.',
+                outcome_status: 'RESOLVED',
+                advisory_only: true,
+              },
+            ],
+            duplicate_candidates: [],
+            sla_prediction: {
+              predicted_risk: 0.78,
+              risk_band: 'HIGH',
+              remaining_hours: 12,
+              due_at: '2026-12-30T10:00:00Z',
+              drivers: ['Low confidence + high priority'],
+              recommended_action: 'Require human oversight before department handling',
+              model_version: 'v1',
+              escalation_triggered: false,
+            },
+            audit_events: [
+              {
+                event_id: 'aud-hr-case-1',
+                actor_type: 'AI_SYSTEM',
+                actor_id: 'workflow',
+                action: 'HUMAN_REVIEW_TRIGGERED',
+                entity_type: 'grievance',
+                entity_id: 'grv-hr-1',
+                reasoning_summary: 'Routed to mandatory human oversight due to sensitive category.',
+                timestamp: '2026-12-29T08:05:00Z',
+                result: 'SUCCESS',
+              },
+            ],
+            status_history: [],
+            notifications: [],
+            created_at: '2026-12-29T08:00:00Z',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/grievances')) {
+        return new Response(
+          JSON.stringify([
+            {
+              grievance_id: 'grv-hr-1',
+              public_reference: 'GRV-2026-HR01',
+              original_text: 'Protected whistleblowing allegation regarding medicine stock at Civil Hospital.',
+              category_label: 'Public Health & Hospital',
+              department_id: 'D005',
+              department_name: 'Health Department',
+              assignee_id: 'officer_health_01',
+              broad_location_taluka: 'Nanded',
+              broad_location_locality: 'Wazirabad',
+              urgency: 'high',
+              status: 'HUMAN_REVIEW',
+              confidence: 0.62,
+              sensitive: true,
+              identity_hiding: true,
+              policy_decision: 'HUMAN_REVIEW',
+              policy_reason_codes: ['SENSITIVE_CATEGORY', 'LOW_CONFIDENCE'],
+              auto_close_blocked: true,
+              created_at: '2026-12-29T08:00:00Z',
+              sla_prediction: {
+                predicted_risk: 0.78,
+                risk_band: 'HIGH',
+                remaining_hours: 12,
+                due_at: '2026-12-30T10:00:00Z',
+              },
+              status_history: [],
+              notifications: [],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/audit-logs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              event_id: 'aud-rev-log-1',
+              actor_type: 'HUMAN_REVIEWER',
+              actor_id: 'reviewer_nanded_01',
+              action: 'HUMAN_REVIEW_APPROVED',
+              entity_type: 'human_review',
+              entity_id: 'rev-101',
+              input_ref: 'GRV-2026-HR01',
+              reasoning_summary: 'Verified hospital irregularity report',
+              timestamp: '2026-12-29T18:30:00Z',
+              result: 'SUCCESS',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // 1. Overview, sidebar & workspace hydration
+    const queueView = renderAt('/human-review/dashboard');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Human-in-the-Loop Governance Queue/i })).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('link', { name: /Pending Decisions/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /Review History & Audit/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('GRV-2026-HR01')).toBeInTheDocument();
+    expect(screen.getByText('AI Auto-Close Hard-Blocked')).toBeInTheDocument();
+
+    // Open Review Workspace -> hydrates precedents & audit
+    fireEvent.click(screen.getAllByRole('button', { name: /Open Review Workspace/i })[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Verified batch register and escalated to District Surgeon/i)).toBeInTheDocument();
+    });
+
+    // Rationale validation rejects empty notes before modal
+    fireEvent.click(screen.getByRole('button', { name: /Approve Routing & Proceed/i }));
+    expect(screen.getByText(/Please enter a review rationale/i)).toBeInTheDocument();
+
+    // Valid rationale opens ConfirmationModal and submits POST /api/reviews/{id}/decision
+    fireEvent.change(screen.getByPlaceholderText(/Document your reasoning for the audit trail/i), {
+      target: { value: 'Verified hospital irregularity report' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Approve Routing & Proceed/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^confirm$/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'POST' && c.url.endsWith('/api/reviews/rev-101/decision'))).toBe(true);
+    });
+    queueView.unmount();
+
+    // 2. Review History & Audit view
+    const historyView = renderAt('/human-review/dashboard?view=history');
+    await waitFor(() => {
+      expect(screen.getByText(/Completed Human Review Decisions & Audit Trail/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('HUMAN_REVIEW_APPROVED')).toBeInTheDocument();
+    historyView.unmount();
+
+    // 3. Sensitive & Protected Cases Register
+    const sensitiveView = renderAt('/human-review/sensitive-cases');
+    await waitFor(() => {
+      expect(screen.getByText(/Protected Register Total/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('GRV-2026-HR01')).toBeInTheDocument();
+    sensitiveView.unmount();
+  });
 });
