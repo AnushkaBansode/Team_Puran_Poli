@@ -804,6 +804,138 @@ def test_active_lease_renewal_prevents_premature_takeover_and_exceptions_restore
             assert after.prior_status is None
 
 
+def test_slow_post_confirmation_pipeline_succeeds_without_false_lease_supersession(
+    lease_env,
+    monkeypatch,
+):
+    """Heartbeat ticks after CONFIRMING->SUBMITTED transition must not falsely mark own lease superseded."""
+    local_app, _engine, TestingSession, test_settings, _mgr = lease_env
+    hdr = _citizen_headers(test_settings.auth_secret_key, "cit-confirm-slow", "sess-confirm-slow")
+
+    hb_settings = Settings(
+        _env_file=None,
+        app_env="development",
+        database_url="",
+        gemini_api_key="fake-step3-1-key",
+        auth_secret_key=test_settings.auth_secret_key,
+        checkpoint_encryption_key=test_settings.checkpoint_encryption_key,
+        langchain_tracing_v2=False,
+        sla_sweep_enabled=False,
+        rate_limit_enabled=False,
+        intake_lease_ttl_seconds=0.25,
+        intake_lease_renew_interval_seconds=0.05,
+    )
+    local_app.dependency_overrides[get_intake_settings] = lambda: hb_settings
+
+    from app.services import rag_service
+
+    original_post_confirm_rag = rag_service.run_post_confirmation_rag
+
+    def _slow_post_confirm_rag(*args, **kwargs):
+        # Sleep past multiple 0.05s heartbeat ticks and initial 0.25s TTL AFTER _confirmation_gate_node
+        # has committed status="SUBMITTED" and grievance_id with lease_token still attached.
+        time.sleep(0.32)
+        return original_post_confirm_rag(*args, **kwargs)
+
+    monkeypatch.setattr(rag_service, "run_post_confirmation_rag", _slow_post_confirm_rag)
+
+    with TestClient(local_app) as client:
+        draft = _start_intake(client, hdr, "Broken water main flooding Station Road Nanded.")
+        req_id = draft["request_id"]
+
+        confirm_res = client.post(
+            f"/api/intake/{req_id}/confirm",
+            headers={**hdr, "Idempotency-Key": req_id},
+            json={"confirmed": True, "language": "en", "draft": draft["draft"]},
+        )
+        assert confirm_res.status_code == 200, confirm_res.text
+        receipt = confirm_res.json()
+        pub_ref = receipt["public_reference"]
+        gid = receipt["grievance_id"]
+        assert pub_ref.startswith("GRV-")
+
+        # Verify persisted in DB and lease cleanly cleared
+        with TestingSession() as db:
+            session_row = db.get(IntakeSession, req_id)
+            assert session_row is not None
+            assert session_row.status == "SUBMITTED"
+            assert session_row.grievance_id == gid
+            assert session_row.lease_token is None
+            assert session_row.lease_expires_at is None
+            assert db.scalar(select(func.count(Grievance.grievance_id))) == 1
+
+        # Verify citizen Track Grievance retrieval returns exact persisted record
+        tracked = client.get(f"/api/grievances/{pub_ref}", headers=hdr)
+        assert tracked.status_code == 200
+        assert tracked.json()["grievance_id"] == gid
+        assert tracked.json()["public_reference"] == pub_ref
+
+        # Repeated confirmation request returns identical grievance with zero duplicates
+        replay = client.post(
+            f"/api/intake/{req_id}/confirm",
+            headers={**hdr, "Idempotency-Key": req_id},
+            json={"confirmed": True, "language": "en", "draft": draft["draft"]},
+        )
+        assert replay.status_code == 200
+        assert replay.json()["grievance_id"] == gid
+        assert replay.json()["public_reference"] == pub_ref
+        with TestingSession() as db:
+            assert db.scalar(select(func.count(Grievance.grievance_id))) == 1
+
+        # Simultaneous concurrent confirmations on a second draft create strictly 1 grievance
+        draft2 = _start_intake(client, hdr, "Open drain overflowing near Vazirabad market.")
+        req_id2 = draft2["request_id"]
+        barrier = threading.Barrier(2)
+
+        def _concurrent_confirm(_idx: int):
+            barrier.wait(timeout=5)
+            return client.post(
+                f"/api/intake/{req_id2}/confirm",
+                headers={**hdr, "Idempotency-Key": req_id2},
+                json={"confirmed": True, "language": "en", "draft": draft2["draft"]},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            concurrent_responses = list(pool.map(_concurrent_confirm, range(2)))
+
+        statuses = sorted(r.status_code for r in concurrent_responses)
+        assert statuses in ([200, 409], [200, 200])
+        ok_bodies = [r.json() for r in concurrent_responses if r.status_code == 200]
+        assert len({b["grievance_id"] for b in ok_bodies}) == 1
+        with TestingSession() as db:
+            assert db.scalar(select(func.count(Grievance.grievance_id))) == 2
+
+
+def test_superseded_confirmation_worker_with_mismatched_token_still_sets_lease_lost(lease_env):
+    """Genuine lease takeover by another worker (different or cleared lease_token) must still fence."""
+    from app.services.intake_session_service import IntakeLeaseHeartbeat
+
+    local_app, _engine, TestingSession, test_settings, _mgr = lease_env
+    hdr = _citizen_headers(test_settings.auth_secret_key, "cit-sup-chk", "sess-sup-chk")
+
+    with TestClient(local_app) as client:
+        draft = _start_intake(client, hdr, "Streetlight dark near college.")
+        req_id = draft["request_id"]
+
+    with TestingSession() as db:
+        row = db.get(IntakeSession, req_id)
+        assert row is not None
+        row.status = "SUBMITTED"
+        row.grievance_id = "grv-other-worker"
+        row.lease_token = "worker-b-token"
+        db.commit()
+
+    with IntakeLeaseHeartbeat(
+        TestingSession,
+        request_id=req_id,
+        lease_token="worker-a-stale-token",
+        lease_ttl_seconds=0.25,
+        renew_interval_seconds=0.05,
+        allow_submitted_completion=True,
+    ) as hb:
+        assert hb.lease_lost_event.wait(timeout=1.5) is True
+
+
 @pytest.mark.skipif(
     not live_settings.is_postgres_configured() or not live_settings.checkpoint_encryption_key.strip(),
     reason="Requires live PostgreSQL + checkpoint encryption key",

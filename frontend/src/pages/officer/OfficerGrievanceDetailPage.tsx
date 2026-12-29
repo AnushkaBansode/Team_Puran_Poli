@@ -138,7 +138,7 @@ export function OfficerGrievanceDetailPage() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const role = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR']);
+      const role = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
       const deptArg = canReassignDepartment
         ? selectedDept || undefined
         : item.department_id ?? undefined;

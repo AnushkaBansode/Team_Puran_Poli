@@ -535,6 +535,25 @@ def update_grievance_status(
                 message=f"Grievance {safe_ref} status changed to {new_status}.",
             )
             if new_status == "HUMAN_REVIEW":
+                if pending_review is None:
+                    try:
+                        base_codes = json.loads(grievance.policy_reason_codes_json or "[]")
+                        if not isinstance(base_codes, list):
+                            base_codes = []
+                    except Exception:
+                        base_codes = []
+                    review_codes = [str(c) for c in base_codes if c != "POLICY_CHECKS_PASSED"]
+                    escalation_code = f"ESCALATED_BY_{actor.actor_type}"
+                    if escalation_code not in review_codes:
+                        review_codes.append(escalation_code)
+                    db.add(
+                        HumanReview(
+                            grievance_id=grievance.grievance_id,
+                            reason_codes_json=json.dumps(review_codes),
+                            decision="PENDING",
+                            created_at=now,
+                        )
+                    )
                 send_mock_notification(
                     db,
                     grievance=grievance,

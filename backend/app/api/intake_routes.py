@@ -1142,6 +1142,7 @@ def confirm_intake_submission(
             lease_token=lease.lease_token,
             lease_ttl_seconds=app_settings.intake_lease_ttl_seconds,
             renew_interval_seconds=app_settings.intake_lease_renew_interval_seconds,
+            allow_submitted_completion=True,
         ) as heartbeat:
             with trace_manager.trace_workflow(
                 request_id=request_id,
@@ -1176,6 +1177,8 @@ def confirm_intake_submission(
                         }
                     },
                 )
+
+                heartbeat.stop()
 
                 if heartbeat.lease_lost_event.is_set():
                     raise IntakeLeaseLostError("Intake confirmation lease was superseded during execution.")

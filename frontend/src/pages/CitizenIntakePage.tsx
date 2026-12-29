@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -54,6 +54,7 @@ export function CitizenIntakePage() {
   const [createdCase, setCreatedCase] = useState<GrievanceCase | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
+  const confirmInFlightRef = useRef(false);
   const [isClarifying, setIsClarifying] = useState(false);
   const [clarificationReply, setClarificationReply] = useState('');
   const [landmarkNote, setLandmarkNote] = useState('');
@@ -176,7 +177,7 @@ export function CitizenIntakePage() {
 
   const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draftResponse || !editableDraft) return;
+    if (!draftResponse || !editableDraft || confirmInFlightRef.current || isLoading) return;
     setErrorMessage(null);
 
     if (!editableDraft.description.trim()) {
@@ -192,6 +193,7 @@ export function CitizenIntakePage() {
       return;
     }
 
+    confirmInFlightRef.current = true;
     setIsLoading(true);
     try {
       const cleanedLandmark = landmarkNote.trim();
@@ -218,6 +220,7 @@ export function CitizenIntakePage() {
         setErrorMessage(err instanceof Error ? err.message : 'Submission failed.');
       }
     } finally {
+      confirmInFlightRef.current = false;
       setIsLoading(false);
     }
   };
