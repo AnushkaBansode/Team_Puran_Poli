@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -26,6 +27,7 @@ import {
 import { grievanceService } from '../../services/grievanceService';
 import type {
   DepartmentRecord,
+  GrievanceCase,
   StaffAccountRecord,
   StaffRole,
   StaffTier,
@@ -35,8 +37,8 @@ import {
   DataTable,
   ErrorState,
   FilterDropdown,
-  KPIStatCard,
   SearchInput,
+  UnavailableBanner,
   type DataTableColumn,
 } from '../../components/ui';
 
@@ -95,6 +97,8 @@ function validateProvisionInputs(params: {
 
 export function AdminStaffPage() {
   const { t } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('view') === 'users' ? 'users' : 'staff';
   const isPreview = isDevStaffPreviewActive();
 
   const [staffSession, setStaffSession] = useState(() => getExplicitStaffSession());
@@ -106,6 +110,7 @@ export function AdminStaffPage() {
 
   const [accounts, setAccounts] = useState<StaffAccountRecord[]>([]);
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
+  const [cases, setCases] = useState<GrievanceCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isAuthError, setIsAuthError] = useState(false);
@@ -127,6 +132,14 @@ export function AdminStaffPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<StaffAccountRecord | null>(null);
+
+  // Citizen verification action (POST /api/auth/citizens/{account_id}/verify)
+  const [citizenAccountId, setCitizenAccountId] = useState('');
+  const [verifyingCitizen, setVerifyingCitizen] = useState(false);
+  const [citizenVerifyFeedback, setCitizenVerifyFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const requiresDepartment = tierRequiresDepartment(staffTier);
 
@@ -155,9 +168,10 @@ export function AdminStaffPage() {
     setIsAuthError(false);
     setDeptWarning(null);
 
-    const [staffResult, deptResult] = await Promise.allSettled([
+    const [staffResult, deptResult, casesResult] = await Promise.allSettled([
       listStaffAccounts(),
       grievanceService.listDepartments(),
+      grievanceService.listGrievances({ limit: 100 }, 'SUPERVISOR'),
     ]);
 
     if (deptResult.status === 'fulfilled') {
@@ -171,6 +185,10 @@ export function AdminStaffPage() {
           ? deptResult.reason.message
           : 'Unable to load departments from backend API.'
       );
+    }
+
+    if (casesResult.status === 'fulfilled') {
+      setCases(casesResult.value);
     }
 
     if (staffResult.status === 'fulfilled') {
@@ -233,7 +251,6 @@ export function AdminStaffPage() {
         password,
       });
 
-      // Immediately clear sensitive password field and reset text inputs
       setPassword('');
       setShowPassword(false);
       setFullName('');
@@ -241,7 +258,6 @@ export function AdminStaffPage() {
       setDepartmentId('');
       setFormSuccess(created);
 
-      // Refresh directory from backend source of truth (fallback prepend if refresh fails)
       try {
         const updatedList = await listStaffAccounts();
         setAccounts(updatedList);
@@ -250,11 +266,7 @@ export function AdminStaffPage() {
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.status === 401 || err.status === 403) {
-          setFormError(err.detail);
-        } else {
-          setFormError(err.detail);
-        }
+        setFormError(err.detail);
       } else {
         setFormError(err instanceof Error ? err.message : t.ui.endpointUnavailable);
       }
@@ -263,10 +275,48 @@ export function AdminStaffPage() {
     }
   };
 
+  const handleVerifyCitizen = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanId = citizenAccountId.trim();
+    if (!cleanId) {
+      setCitizenVerifyFeedback({ type: 'err', text: 'Enter a valid Citizen Account ID.' });
+      return;
+    }
+    setVerifyingCitizen(true);
+    setCitizenVerifyFeedback(null);
+    try {
+      const res = await grievanceService.verifyCitizenAccount(cleanId);
+      setCitizenAccountId('');
+      setCitizenVerifyFeedback({
+        type: 'ok',
+        text: `Citizen account ${res.account_id} marked ${res.verification_status}.`,
+      });
+    } catch (err) {
+      setCitizenVerifyFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to verify citizen account.',
+      });
+    } finally {
+      setVerifyingCitizen(false);
+    }
+  };
+
   const departmentNameMap = useMemo(
     () => new Map(departments.map((d) => [d.department_id, d.department_name])),
     [departments]
   );
+
+  const workloadByAssignee = useMemo(() => {
+    const map = new Map<string, { open: number; total: number }>();
+    for (const c of cases) {
+      if (!c.assignee_id) continue;
+      const cur = map.get(c.assignee_id) ?? { open: 0, total: 0 };
+      cur.total += 1;
+      if (c.status !== 'RESOLVED' && c.status !== 'CLOSED') cur.open += 1;
+      map.set(c.assignee_id, cur);
+    }
+    return map;
+  }, [cases]);
 
   const tierLabels: Record<StaffTier, string> = useMemo(
     () => ({
@@ -323,8 +373,8 @@ export function AdminStaffPage() {
       sortValue: (r) => r.full_name.toLowerCase(),
       render: (r) => (
         <div>
-          <p className="font-semibold text-[#0B1026] dark:text-[#F5F3FF]">{r.full_name}</p>
-          <p className="font-mono text-xs text-indigo-700 dark:text-violet-300">{r.username}</p>
+          <p className="font-semibold text-[#0F172A] dark:text-white">{r.full_name}</p>
+          <p className="font-mono text-xs text-[#0F766E] dark:text-teal-300">{r.username}</p>
         </div>
       ),
     },
@@ -334,10 +384,10 @@ export function AdminStaffPage() {
       sortValue: (r) => r.staff_tier,
       render: (r) => (
         <div className="space-y-1">
-          <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200">
+          <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] dark:bg-slate-800 dark:text-slate-100">
             {tierLabels[r.staff_tier] ?? r.staff_tier}
           </span>
-          <p className="font-mono text-[10px] text-slate-500 dark:text-[#D8DCEB]/70">
+          <p className="font-mono text-[10px] text-slate-500">
             {r.staff_tier} · {r.role}
           </p>
         </div>
@@ -350,21 +400,34 @@ export function AdminStaffPage() {
       render: (r) =>
         r.department_id ? (
           <div>
-            <span className="font-mono text-xs font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+            <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-white">
               {r.department_id}
             </span>
             {departmentNameMap.get(r.department_id) && (
-              <p className="text-xs text-slate-600 dark:text-[#D8DCEB]/75">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 {departmentNameMap.get(r.department_id)}
               </p>
             )}
           </div>
         ) : (
-          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200/80 bg-indigo-50/70 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:border-violet-400/25 dark:bg-violet-500/15 dark:text-violet-200">
-            <Shield className="h-3 w-3" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-[#F8F7F4] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+            <Shield className="h-3 w-3 text-[#0F766E]" />
             {t.adminPortal.staffDistrictWideBadge}
           </span>
         ),
+    },
+    {
+      key: 'workload',
+      header: 'Caseload',
+      sortValue: (r) => workloadByAssignee.get(r.username)?.open ?? 0,
+      render: (r) => {
+        const w = workloadByAssignee.get(r.username);
+        return (
+          <span className="text-xs text-slate-600 dark:text-slate-300">
+            {w ? `${w.open} open / ${w.total} total` : '0 assigned'}
+          </span>
+        );
+      },
     },
     {
       key: 'status',
@@ -372,11 +435,11 @@ export function AdminStaffPage() {
       sortValue: (r) => (r.is_active ? 1 : 0),
       render: (r) =>
         r.is_active ? (
-          <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+          <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
             {t.adminPortal.staffStatusActive}
           </span>
         ) : (
-          <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-200">
+          <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
             {t.adminPortal.staffStatusInactive}
           </span>
         ),
@@ -386,11 +449,9 @@ export function AdminStaffPage() {
       header: t.adminPortal.staffCreatedCol,
       sortValue: (r) => r.created_at,
       render: (r) => (
-        <div className="text-xs text-slate-600 dark:text-[#D8DCEB]/75">
+        <div className="text-xs text-slate-600 dark:text-slate-300">
           <p>{new Date(r.created_at).toLocaleString()}</p>
-          <p className="text-[10px] text-slate-500 dark:text-[#D8DCEB]/60">
-            by {r.provisioned_by}
-          </p>
+          <p className="text-[10px] text-slate-500">by {r.provisioned_by}</p>
         </div>
       ),
     },
@@ -431,22 +492,26 @@ export function AdminStaffPage() {
             label: t.portals.admin.name,
             to: isPreview ? '/dev-preview/admin/dashboard' : '/admin/dashboard',
           },
-          { label: t.portals.admin.nav.staff },
+          {
+            label:
+              activeTab === 'users'
+                ? t.portals.admin.nav.users
+                : t.portals.admin.nav.staff,
+          },
         ]}
       />
 
-      {/* Hero Header */}
-      <header className="midnights-hero rounded-2xl p-5 sm:p-6">
+      <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-indigo-800 dark:border-violet-400/30 dark:bg-violet-500/15 dark:text-violet-200">
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-amber-300">
               <UserCog className="h-3.5 w-3.5" />
               {t.portals.admin.shortName}
-            </div>
-            <h1 className="text-xl font-bold text-[#0B1026] sm:text-2xl dark:text-[#F5F3FF]">
+            </p>
+            <h1 className="text-xl font-bold text-[#0F172A] sm:text-2xl dark:text-white">
               {t.adminPortal.staffTitle}
             </h1>
-            <p className="max-w-3xl text-xs text-slate-600 sm:text-sm dark:text-[#D8DCEB]/80">
+            <p className="max-w-3xl text-xs text-slate-600 sm:text-sm dark:text-slate-300">
               {t.adminPortal.staffSubtitle}
             </p>
           </div>
@@ -454,332 +519,410 @@ export function AdminStaffPage() {
             type="button"
             onClick={() => void loadDirectoryAndDepartments()}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white/85 px-3.5 py-2 text-xs font-semibold text-[#0B1026] transition hover:bg-indigo-50 disabled:opacity-60 dark:border-violet-400/30 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/20"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t.adminPortal.staffRefreshBtn}
           </button>
         </div>
+
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeTab === 'staff'
+                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            {t.portals.admin.nav.staff}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchParams({ view: 'users' })}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeTab === 'users'
+                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            {t.portals.admin.nav.users}
+          </button>
+        </div>
       </header>
 
-      {/* KPI Strip */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KPIStatCard
-          label={t.adminPortal.staffTotalLabel}
-          value={kpis.total}
-          icon={<Users className="h-5 w-5" />}
-          tone="default"
-        />
-        <KPIStatCard
-          label={t.adminPortal.staffActiveLabel}
-          value={kpis.activeCount}
-          icon={<UserCheck className="h-5 w-5" />}
-          tone="emerald"
-        />
-        <KPIStatCard
-          label={t.adminPortal.staffDeptScopedLabel}
-          value={kpis.deptScopedCount}
-          icon={<Building2 className="h-5 w-5" />}
-          tone="lavender"
-        />
-        <KPIStatCard
-          label={t.adminPortal.staffDistrictWideLabel}
-          value={kpis.districtWideCount}
-          icon={<Shield className="h-5 w-5" />}
-          tone="amber"
-        />
-      </section>
+      {activeTab === 'users' ? (
+        <section className="space-y-4">
+          <UnavailableBanner
+            title="Citizen User Management Scope"
+            detail="Backend supports authorized citizen verification by Account ID (POST /api/auth/citizens/{account_id}/verify). Full citizen account directory listing or user deactivation endpoints are not present in the API; newly registered citizens are immediately active under current production policy."
+          />
 
-      {deptWarning && (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-900 dark:border-amber-400/35 dark:bg-amber-950/35 dark:text-amber-100"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>{deptWarning}</p>
-        </div>
-      )}
-
-      {/* Add Staff Account Form */}
-      <section className="midnights-card rounded-2xl p-5 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#6366F1] to-[#8B5CF6] text-white shadow-sm">
-              <UserPlus className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 className="text-base font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-                {t.adminPortal.staffAddTitle}
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
-                Backend Role: <span className="font-mono font-semibold">{TIER_TO_ROLE[staffTier]}</span> ·{' '}
-                {requiresDepartment ? 'Department assignment required' : 'District-wide (no department)'}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <h2 className="mb-3 text-base font-bold text-[#0F172A] dark:text-white">
+              Verify Citizen Account by ID
+            </h2>
+            <form onSubmit={handleVerifyCitizen} className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[260px] flex-1">
+                <label
+                  htmlFor="verify-citizen-account-id"
+                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Citizen Account ID
+                </label>
+                <input
+                  id="verify-citizen-account-id"
+                  type="text"
+                  value={citizenAccountId}
+                  onChange={(e) => setCitizenAccountId(e.target.value)}
+                  placeholder="Enter citizen account_id..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={verifyingCitizen || isPreview}
+                className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+              >
+                {verifyingCitizen ? t.common.loading : 'Verify Citizen Account'}
+              </button>
+            </form>
+            {citizenVerifyFeedback && (
+              <p
+                role={citizenVerifyFeedback.type === 'err' ? 'alert' : 'status'}
+                className={`mt-3 rounded-lg px-3 py-2 text-xs font-semibold ${
+                  citizenVerifyFeedback.type === 'ok'
+                    ? 'bg-emerald-50 text-emerald-900'
+                    : 'bg-rose-50 text-rose-900'
+                }`}
+              >
+                {citizenVerifyFeedback.text}
               </p>
-            </div>
+            )}
           </div>
-          {isPreview && (
-            <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold uppercase text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-100">
-              Preview Read-Only
-            </span>
-          )}
-        </div>
-
-        <form onSubmit={handleProvisionSubmit} className="space-y-4" noValidate>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label
-                htmlFor="staff-full-name"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]"
-              >
-                {t.adminPortal.staffFullNameLabel} <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="staff-full-name"
-                type="text"
-                required
-                maxLength={120}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder={t.adminPortal.staffFullNamePlaceholder}
-                className="w-full rounded-xl border border-indigo-200 bg-white/90 px-3 py-2 text-sm text-[#0B1026] placeholder:text-slate-400 focus:border-violet-400 focus:outline-none dark:border-violet-400/30 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF] dark:placeholder:text-[#D8DCEB]/45"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="staff-username"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]"
-              >
-                {t.adminPortal.staffUsernameLabel} <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="staff-username"
-                type="text"
-                required
-                maxLength={80}
-                autoComplete="off"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={t.adminPortal.staffUsernamePlaceholder}
-                className="w-full rounded-xl border border-indigo-200 bg-white/90 px-3 py-2 font-mono text-sm text-[#0B1026] placeholder:text-slate-400 focus:border-violet-400 focus:outline-none dark:border-violet-400/30 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF] dark:placeholder:text-[#D8DCEB]/45"
-              />
-              <p className="mt-1 text-[10px] text-slate-500 dark:text-[#D8DCEB]/60">
-                {t.adminPortal.staffUsernameHint}
+        </section>
+      ) : (
+        <>
+          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F172A] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                <Users className="h-3.5 w-3.5" /> {t.adminPortal.staffTotalLabel}
               </p>
+              <p className="mt-1 text-2xl font-bold text-[#0F172A] dark:text-white">{kpis.total}</p>
             </div>
-
-            <div>
-              <label
-                htmlFor="staff-tier"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]"
-              >
-                {t.adminPortal.staffTierLabel} <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="staff-tier"
-                value={staffTier}
-                onChange={(e) => handleTierChange(e.target.value as StaffTier)}
-                className="w-full rounded-xl border border-indigo-200 bg-white/90 px-3 py-2 text-sm text-[#0B1026] focus:border-violet-400 focus:outline-none dark:border-violet-400/30 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF]"
-              >
-                <option value="DEPARTMENT_OFFICER">{tierLabels.DEPARTMENT_OFFICER}</option>
-                <option value="DEPARTMENT_SUPERVISOR">{tierLabels.DEPARTMENT_SUPERVISOR}</option>
-                <option value="HUMAN_REVIEWER">{tierLabels.HUMAN_REVIEWER}</option>
-                <option value="DISTRICT_ADMIN">{tierLabels.DISTRICT_ADMIN}</option>
-              </select>
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                <UserCheck className="h-3.5 w-3.5" /> {t.adminPortal.staffActiveLabel}
+              </p>
+              <p className="mt-1 text-2xl font-bold text-emerald-700">{kpis.activeCount}</p>
             </div>
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                <Building2 className="h-3.5 w-3.5" /> {t.adminPortal.staffDeptScopedLabel}
+              </p>
+              <p className="mt-1 text-2xl font-bold text-[#0F766E]">{kpis.deptScopedCount}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                <Shield className="h-3.5 w-3.5" /> {t.adminPortal.staffDistrictWideLabel}
+              </p>
+              <p className="mt-1 text-2xl font-bold text-[#B45309]">{kpis.districtWideCount}</p>
+            </div>
+          </section>
 
-            <div>
-              <label
-                htmlFor="staff-department"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]"
-              >
-                {t.adminPortal.staffDepartmentLabel}{' '}
-                {requiresDepartment && <span className="text-rose-500">*</span>}
-              </label>
-              <select
-                id="staff-department"
-                value={requiresDepartment ? departmentId : ''}
-                disabled={!requiresDepartment || departments.length === 0}
-                required={requiresDepartment}
-                onChange={(e) => setDepartmentId(e.target.value)}
-                className="w-full rounded-xl border border-indigo-200 bg-white/90 px-3 py-2 text-sm text-[#0B1026] focus:border-violet-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 dark:border-violet-400/30 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF]"
-              >
-                <option value="">
-                  {requiresDepartment
-                    ? t.adminPortal.staffDepartmentSelectPlaceholder
-                    : t.adminPortal.staffDistrictWideBadge}
-                </option>
-                {departments.map((dept) => (
-                  <option key={dept.department_id} value={dept.department_id}>
-                    {dept.department_id} — {dept.department_name}
-                  </option>
-                ))}
-              </select>
-              {!requiresDepartment && (
-                <p className="mt-1 text-[10px] text-slate-500 dark:text-[#D8DCEB]/65">
-                  {t.adminPortal.staffDepartmentDisabledNote}
-                </p>
+          {deptWarning && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>{deptWarning}</p>
+            </div>
+          )}
+
+          {/* Add Staff Account Form */}
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0F766E] text-white">
+                  <UserPlus className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
+                    {t.adminPortal.staffAddTitle}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Backend Role: <span className="font-mono font-semibold">{TIER_TO_ROLE[staffTier]}</span> ·{' '}
+                    {requiresDepartment ? 'Department assignment required' : 'District-wide (no department)'}
+                  </p>
+                </div>
+              </div>
+              {isPreview && (
+                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold uppercase text-amber-900">
+                  Preview Read-Only
+                </span>
               )}
             </div>
 
-            <div>
-              <label
-                htmlFor="staff-password"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-[#D8DCEB]"
-              >
-                {t.adminPortal.staffPasswordLabel} <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <input
-                  id="staff-password"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  autoComplete="new-password"
-                  maxLength={128}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t.adminPortal.staffPasswordPlaceholder}
-                  className="w-full rounded-xl border border-indigo-200 bg-white/90 py-2 pl-3 pr-10 text-sm text-[#0B1026] placeholder:text-slate-400 focus:border-violet-400 focus:outline-none dark:border-violet-400/30 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF] dark:placeholder:text-[#D8DCEB]/45"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide initial password' : 'Show initial password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-indigo-700 dark:text-[#D8DCEB]/70 dark:hover:text-violet-300"
+            <form onSubmit={handleProvisionSubmit} className="space-y-4" noValidate>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="staff-full-name"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {t.adminPortal.staffFullNameLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="staff-full-name"
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder={t.adminPortal.staffFullNamePlaceholder}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="staff-username"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {t.adminPortal.staffUsernameLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="staff-username"
+                    type="text"
+                    required
+                    maxLength={80}
+                    autoComplete="off"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={t.adminPortal.staffUsernamePlaceholder}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <p className="mt-1 text-[10px] text-slate-500">{t.adminPortal.staffUsernameHint}</p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="staff-tier"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {t.adminPortal.staffTierLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    id="staff-tier"
+                    value={staffTier}
+                    onChange={(e) => handleTierChange(e.target.value as StaffTier)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="DEPARTMENT_OFFICER">{tierLabels.DEPARTMENT_OFFICER}</option>
+                    <option value="DEPARTMENT_SUPERVISOR">{tierLabels.DEPARTMENT_SUPERVISOR}</option>
+                    <option value="HUMAN_REVIEWER">{tierLabels.HUMAN_REVIEWER}</option>
+                    <option value="DISTRICT_ADMIN">{tierLabels.DISTRICT_ADMIN}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="staff-department"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {t.adminPortal.staffDepartmentLabel}{' '}
+                    {requiresDepartment && <span className="text-rose-500">*</span>}
+                  </label>
+                  <select
+                    id="staff-department"
+                    value={requiresDepartment ? departmentId : ''}
+                    disabled={!requiresDepartment || departments.length === 0}
+                    required={requiresDepartment}
+                    onChange={(e) => setDepartmentId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="">
+                      {requiresDepartment
+                        ? t.adminPortal.staffDepartmentSelectPlaceholder
+                        : t.adminPortal.staffDistrictWideBadge}
+                    </option>
+                    {departments.map((dept) => (
+                      <option key={dept.department_id} value={dept.department_id}>
+                        {dept.department_id} — {dept.department_name}
+                      </option>
+                    ))}
+                  </select>
+                  {!requiresDepartment && (
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      {t.adminPortal.staffDepartmentDisabledNote}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="staff-password"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {t.adminPortal.staffPasswordLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="staff-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={t.adminPortal.staffPasswordPlaceholder}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide initial password' : 'Show initial password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-[#0F766E]"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={submitting || isPreview}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0D5F59] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        {t.adminPortal.staffCreatingBtn}
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-4 w-4" />
+                        {t.adminPortal.staffSubmitBtn}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {formError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              {formSuccess && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    Provisioned <span className="font-mono font-bold">{formSuccess.username}</span> (
+                    {formSuccess.staff_tier} → {formSuccess.role}
+                    {formSuccess.department_id
+                      ? `, Department ${formSuccess.department_id}`
+                      : ', District-Wide'}
+                    ).
+                  </span>
+                </div>
+              )}
+            </form>
+          </section>
+
+          {/* Staff Directory Controls & Table */}
+          <section className="space-y-4">
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-[#111C33]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
+                  {t.adminPortal.staffDirectoryTitle}
+                </h2>
+                <span className="text-xs text-slate-500">
+                  {filteredAccounts.length} / {accounts.length}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search name, username, department..."
+                  className="min-w-[220px] flex-1"
+                />
+                <FilterDropdown
+                  label={`Filter by ${t.adminPortal.staffTierLabel}`}
+                  value={tierFilter}
+                  onChange={setTierFilter}
+                  allLabel={t.adminPortal.staffAllTiers}
+                  options={[
+                    { value: 'DEPARTMENT_OFFICER', label: tierLabels.DEPARTMENT_OFFICER },
+                    { value: 'DEPARTMENT_SUPERVISOR', label: tierLabels.DEPARTMENT_SUPERVISOR },
+                    { value: 'HUMAN_REVIEWER', label: tierLabels.HUMAN_REVIEWER },
+                    { value: 'DISTRICT_ADMIN', label: tierLabels.DISTRICT_ADMIN },
+                  ]}
+                />
+                <FilterDropdown
+                  label={`Filter by ${t.adminPortal.staffDepartmentCol}`}
+                  value={departmentFilter}
+                  onChange={setDepartmentFilter}
+                  allLabel={t.adminPortal.staffAllDepartments}
+                  options={[
+                    { value: '__NONE__', label: t.adminPortal.staffDistrictWideBadge },
+                    ...departments.map((d) => ({
+                      value: d.department_id,
+                      label: `${d.department_id} — ${d.department_name}`,
+                    })),
+                  ]}
+                />
+                <FilterDropdown
+                  label={`Filter by ${t.adminPortal.staffStatusCol}`}
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  allLabel={t.adminPortal.staffAllStatuses}
+                  options={[
+                    { value: 'active', label: t.adminPortal.staffStatusActive },
+                    { value: 'inactive', label: t.adminPortal.staffStatusInactive },
+                  ]}
+                />
               </div>
             </div>
 
-            <div className="flex items-end">
-              <button
-                type="submit"
-                disabled={submitting || isPreview}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6366F1] via-[#7C3AED] to-[#A855F7] px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t.adminPortal.staffCreatingBtn}
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="h-4 w-4" />
-                    {t.adminPortal.staffSubmitBtn}
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {formError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/35 dark:bg-rose-950/45 dark:text-rose-200"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{formError}</span>
-            </div>
-          )}
-
-          {formSuccess && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950/40 dark:text-emerald-200"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Provisioned <span className="font-mono font-bold">{formSuccess.username}</span> (
-                {formSuccess.staff_tier} → {formSuccess.role}
-                {formSuccess.department_id
-                  ? `, Department ${formSuccess.department_id}`
-                  : ', District-Wide'}
-                ).
-              </span>
-            </div>
-          )}
-        </form>
-      </section>
-
-      {/* Staff Directory Controls & Table */}
-      <section className="space-y-4">
-        <div className="midnights-card rounded-2xl p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-              {t.adminPortal.staffDirectoryTitle}
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-[#D8DCEB]/70">
-              {filteredAccounts.length} / {accounts.length}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search name, username, department..."
-              className="min-w-[220px] flex-1"
-            />
-            <FilterDropdown
-              label={`Filter by ${t.adminPortal.staffTierLabel}`}
-              value={tierFilter}
-              onChange={setTierFilter}
-              allLabel={t.adminPortal.staffAllTiers}
-              options={[
-                { value: 'DEPARTMENT_OFFICER', label: tierLabels.DEPARTMENT_OFFICER },
-                { value: 'DEPARTMENT_SUPERVISOR', label: tierLabels.DEPARTMENT_SUPERVISOR },
-                { value: 'HUMAN_REVIEWER', label: tierLabels.HUMAN_REVIEWER },
-                { value: 'DISTRICT_ADMIN', label: tierLabels.DISTRICT_ADMIN },
-              ]}
-            />
-            <FilterDropdown
-              label={`Filter by ${t.adminPortal.staffDepartmentCol}`}
-              value={departmentFilter}
-              onChange={setDepartmentFilter}
-              allLabel={t.adminPortal.staffAllDepartments}
-              options={[
-                { value: '__NONE__', label: t.adminPortal.staffDistrictWideBadge },
-                ...departments.map((d) => ({
-                  value: d.department_id,
-                  label: `${d.department_id} — ${d.department_name}`,
-                })),
-              ]}
-            />
-            <FilterDropdown
-              label={`Filter by ${t.adminPortal.staffStatusCol}`}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              allLabel={t.adminPortal.staffAllStatuses}
-              options={[
-                { value: 'active', label: t.adminPortal.staffStatusActive },
-                { value: 'inactive', label: t.adminPortal.staffStatusInactive },
-              ]}
-            />
-          </div>
-        </div>
-
-        {loadError ? (
-          <ErrorState
-            message={loadError}
-            isAuthError={isAuthError}
-            onRetry={() => void loadDirectoryAndDepartments()}
-            onSignIn={requestDistrictAdminLogin}
-          />
-        ) : (
-          <DataTable
-            data={filteredAccounts}
-            columns={columns}
-            rowKey={(r) => r.staff_id}
-            loading={loading}
-            emptyTitle={t.adminPortal.staffEmptyTitle}
-            emptyDescription={t.adminPortal.staffEmptyDesc}
-            pageSize={15}
-            initialSortKey="created_at"
-            initialSortDir="desc"
-          />
-        )}
-      </section>
+            {loadError ? (
+              <ErrorState
+                message={loadError}
+                isAuthError={isAuthError}
+                onRetry={() => void loadDirectoryAndDepartments()}
+                onSignIn={requestDistrictAdminLogin}
+              />
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+                <DataTable
+                  data={filteredAccounts}
+                  columns={columns}
+                  rowKey={(r) => r.staff_id}
+                  loading={loading}
+                  emptyTitle={t.adminPortal.staffEmptyTitle}
+                  emptyDescription={t.adminPortal.staffEmptyDesc}
+                  pageSize={15}
+                  initialSortKey="created_at"
+                  initialSortDir="desc"
+                />
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

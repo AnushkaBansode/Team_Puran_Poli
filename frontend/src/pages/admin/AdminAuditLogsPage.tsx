@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   ApiError,
@@ -24,9 +25,10 @@ export function AdminAuditLogsPage() {
   const [isAuthError, setIsAuthError] = useState(false);
 
   const [actorFilter, setActorFilter] = useState('');
+  const [actionGroup, setActionGroup] = useState('');
   const [search, setSearch] = useState('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setIsAuthError(false);
@@ -46,29 +48,39 @@ export function AdminAuditLogsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [actorFilter, t.ui.endpointUnavailable]);
 
   useEffect(() => {
     void load();
     const onAuthChanged = () => void load();
     window.addEventListener(STAFF_AUTH_CHANGED_EVENT, onAuthChanged);
     return () => window.removeEventListener(STAFF_AUTH_CHANGED_EVENT, onAuthChanged);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actorFilter]);
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return events.filter((e) => {
+      if (actionGroup === 'STAFF' && !e.action.includes('STAFF') && !e.action.includes('CITIZEN')) {
+        return false;
+      }
+      if (actionGroup === 'ASSIGN' && !e.action.includes('ASSIGN')) return false;
+      if (actionGroup === 'SLA' && !e.action.includes('SLA') && !e.action.includes('ESCALAT')) {
+        return false;
+      }
+      if (actionGroup === 'STATUS' && !e.action.includes('STATUS') && !e.action.includes('RESOLV')) {
+        return false;
+      }
       if (!q) return true;
       return (
         e.entity_id.toLowerCase().includes(q) ||
+        e.actor_id.toLowerCase().includes(q) ||
         e.action.toLowerCase().includes(q) ||
         e.reasoning_summary.toLowerCase().includes(q) ||
         (e.policy_rule ?? '').toLowerCase().includes(q) ||
         (e.agent_name ?? '').toLowerCase().includes(q)
       );
     });
-  }, [events, search]);
+  }, [actionGroup, events, search]);
 
   const columns: DataTableColumn<AuditEvent>[] = [
     {
@@ -76,7 +88,7 @@ export function AdminAuditLogsPage() {
       header: 'Timestamp',
       sortValue: (r) => r.timestamp,
       render: (r) => (
-        <span className="text-[11px] text-slate-600 dark:text-[#D8DCEB]/75">
+        <span className="text-[11px] text-slate-600 dark:text-slate-300">
           {new Date(r.timestamp).toLocaleString()}
         </span>
       ),
@@ -87,10 +99,10 @@ export function AdminAuditLogsPage() {
       sortValue: (r) => r.actor_type,
       render: (r) => (
         <div>
-          <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200">
+          <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-slate-200">
             {r.actor_type}
           </span>
-          <p className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-[#D8DCEB]/70">
+          <p className="mt-0.5 font-mono text-[10px] text-slate-500">
             {r.agent_name || r.actor_id}
           </p>
         </div>
@@ -102,8 +114,8 @@ export function AdminAuditLogsPage() {
       sortValue: (r) => r.action,
       render: (r) => (
         <div>
-          <p className="font-mono text-xs font-bold text-[#0B1026] dark:text-[#F5F3FF]">{r.action}</p>
-          <p className="font-mono text-[11px] text-indigo-700 dark:text-violet-300">
+          <p className="font-mono text-xs font-bold text-[#0F172A] dark:text-white">{r.action}</p>
+          <p className="font-mono text-[11px] text-[#0F766E] dark:text-teal-300">
             {r.entity_type}: {r.entity_id}
           </p>
         </div>
@@ -114,9 +126,9 @@ export function AdminAuditLogsPage() {
       header: 'Structured Rationale & Rule',
       render: (r) => (
         <div className="max-w-md space-y-1 text-xs">
-          <p className="text-slate-700 dark:text-[#D8DCEB]">{r.reasoning_summary}</p>
+          <p className="text-slate-700 dark:text-slate-200">{r.reasoning_summary}</p>
           {r.policy_rule && (
-            <span className="inline-block rounded border border-indigo-200 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:border-violet-400/25 dark:text-violet-300">
+            <span className="inline-block rounded border border-slate-200 bg-[#F8F7F4] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
               {r.policy_rule}
             </span>
           )}
@@ -128,7 +140,7 @@ export function AdminAuditLogsPage() {
       header: 'Outcome',
       sortValue: (r) => r.result,
       render: (r) => (
-        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
           {r.result}
         </span>
       ),
@@ -144,14 +156,13 @@ export function AdminAuditLogsPage() {
         ]}
       />
 
-      <header className="midnights-hero rounded-2xl p-5 space-y-4">
+      <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div>
-          <h1 className="text-xl font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-            {t.adminPortal.auditLogsTitle}
+          <h1 className="inline-flex items-center gap-2 text-xl font-bold text-[#0F172A] dark:text-white">
+            <ShieldCheck className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
+            <span>{t.adminPortal.auditLogsTitle}</span>
           </h1>
-          <p className="mt-1 text-xs text-slate-600 dark:text-[#D8DCEB]/80">
-            {t.officer.auditTitle}
-          </p>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{t.officer.auditTitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -169,6 +180,18 @@ export function AdminAuditLogsPage() {
             onChange={setActorFilter}
             allLabel="All Actors"
           />
+          <FilterDropdown
+            label="Event Category"
+            value={actionGroup}
+            options={[
+              { value: 'STAFF', label: 'Staff & User Accounts' },
+              { value: 'ASSIGN', label: 'Assignment Changes' },
+              { value: 'SLA', label: 'SLA & Escalations' },
+              { value: 'STATUS', label: 'Status & Resolution' },
+            ]}
+            onChange={setActionGroup}
+            allLabel="All Actions"
+          />
         </div>
       </header>
 
@@ -184,7 +207,15 @@ export function AdminAuditLogsPage() {
           }
         />
       ) : (
-        <DataTable data={filtered} columns={columns} rowKey={(r) => r.event_id} loading={loading} pageSize={15} />
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+          <DataTable
+            data={filtered}
+            columns={columns}
+            rowKey={(r) => r.event_id}
+            loading={loading}
+            pageSize={15}
+          />
+        </div>
       )}
     </div>
   );

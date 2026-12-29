@@ -83,7 +83,10 @@ const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
 export function DashboardLayout({ portal, devPreview = false, children }: DashboardLayoutProps) {
   const isDevPreview = devPreview && import.meta.env.DEV && !import.meta.env.PROD;
   const usesCivicShell =
-    portal === 'citizen' || portal === 'officer' || portal === 'department';
+    portal === 'citizen' ||
+    portal === 'officer' ||
+    portal === 'department' ||
+    portal === 'admin';
   const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
   const { theme, setTheme, toggleTheme } = useTheme();
@@ -111,7 +114,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         ? 'mastermind_citizen_theme_pref'
         : portal === 'officer'
           ? 'mastermind_officer_theme_pref'
-          : 'mastermind_department_theme_pref';
+          : portal === 'department'
+            ? 'mastermind_department_theme_pref'
+            : 'mastermind_admin_theme_pref';
     try {
       const pref = window.localStorage.getItem(prefKey);
       if (pref !== 'dark') {
@@ -129,7 +134,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           ? 'mastermind_citizen_theme_pref'
           : portal === 'officer'
             ? 'mastermind_officer_theme_pref'
-            : 'mastermind_department_theme_pref';
+            : portal === 'department'
+              ? 'mastermind_department_theme_pref'
+              : 'mastermind_admin_theme_pref';
       const nextTheme = theme === 'dark' ? 'light' : 'dark';
       try {
         window.localStorage.setItem(prefKey, nextTheme);
@@ -317,29 +324,59 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             end: true,
           },
           {
+            to: `${routePrefix}/admin/dashboard?view=grievances`,
+            label: t.portals.admin.nav.grievances,
+            icon: <ClipboardList className="h-4 w-4" />,
+          },
+          {
             to: `${routePrefix}/admin/departments`,
             label: t.portals.admin.nav.departments,
             icon: <Building2 className="h-4 w-4" />,
-          },
-          {
-            to: `${routePrefix}/admin/analytics`,
-            label: t.portals.admin.nav.analytics,
-            icon: <BarChart3 className="h-4 w-4" />,
-          },
-          {
-            to: `${routePrefix}/admin/escalations`,
-            label: t.portals.admin.nav.escalations,
-            icon: <Activity className="h-4 w-4" />,
-          },
-          {
-            to: `${routePrefix}/admin/audit-logs`,
-            label: t.portals.admin.nav.auditLogs,
-            icon: <Scale className="h-4 w-4" />,
+            end: true,
           },
           {
             to: `${routePrefix}/admin/staff`,
             label: t.portals.admin.nav.staff,
             icon: <UserCog className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/dashboard?view=assign`,
+            label: t.portals.admin.nav.assign,
+            icon: <UserCheck className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/escalations`,
+            label: t.portals.admin.nav.sla,
+            icon: <Clock className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/escalations?view=alerts`,
+            label: t.portals.admin.nav.escalations,
+            icon: <AlertTriangle className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/analytics`,
+            label: t.portals.admin.nav.analytics,
+            icon: <BarChart3 className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/analytics?view=reports`,
+            label: t.portals.admin.nav.reports,
+            icon: <Activity className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/staff?view=users`,
+            label: t.portals.admin.nav.users,
+            icon: <Users className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/audit-logs`,
+            label: t.portals.admin.nav.auditLogs,
+            icon: <Scale className="h-4 w-4" />,
+            end: true,
           },
         ];
     }
@@ -400,7 +437,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {/* Active portal navigation */}
         <nav aria-label={portalMeta.name} className="space-y-1">
           {navItems.map((item) => {
-            if (portal === 'officer' || portal === 'department') {
+            if (portal === 'officer' || portal === 'department' || portal === 'admin') {
               const currentFull = `${location.pathname}${location.search}`;
               const isExactMatch = item.to.includes('?')
                 ? currentFull === item.to

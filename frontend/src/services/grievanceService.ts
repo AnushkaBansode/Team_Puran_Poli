@@ -1286,4 +1286,17 @@ export const grievanceService = {
       body: JSON.stringify(payload),
     });
   },
+
+  async verifyCitizenAccount(accountId: string): Promise<{
+    account_id: string;
+    actor_id: string;
+    is_verified: boolean;
+    verification_status: string;
+  }> {
+    return apiRequest(`/api/auth/citizens/${encodeURIComponent(accountId.trim())}/verify`, {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
 };

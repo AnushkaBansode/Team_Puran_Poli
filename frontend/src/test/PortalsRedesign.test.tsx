@@ -732,4 +732,312 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     expect(screen.getByText(/Cluster INC-2026-D001/i)).toBeInTheDocument();
     analyticsView.unmount();
   });
+
+  it('renders redesigned Administrator / Collector Portal command centre views, assignment oversight, SLA sweep/ack, and user verification', async () => {
+    window.sessionStorage.setItem('mastermind_role_auth_SUPERVISOR', 'jwt-collector');
+    window.sessionStorage.setItem(
+      'mastermind_role_meta_SUPERVISOR',
+      JSON.stringify({
+        role: 'SUPERVISOR',
+        staff_tier: 'DISTRICT_ADMIN',
+        actorId: 'collector_nanded',
+        departmentId: null,
+      })
+    );
+    const apiCalls: Array<{ url: string; method: string }> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      apiCalls.push({ url, method });
+
+      if (url.endsWith('/api/health')) {
+        return new Response(JSON.stringify({ status: 'ok', auth_mode: 'production' }), { status: 200 });
+      }
+      if (url.includes('/api/health/ready')) {
+        return new Response(
+          JSON.stringify({
+            status: 'ready',
+            checks: {
+              database: { status: 'ready', dialect: 'postgresql' },
+              master_data: { status: 'ready', categories_count: 20, departments_count: 10 },
+              checkpointer: { status: 'ready' },
+              rag_vector_store: { status: 'ready', indexed_vectors: 800 },
+              sla_model: { status: 'ready', model_version: 'v1' },
+              sla_scheduler: { enabled: true, runs: 3, errors: 0 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/departments')) {
+        return new Response(
+          JSON.stringify([
+            {
+              department_id: 'D001',
+              department_name: 'Public Works Department',
+              service_scope: 'Roads & Drains',
+              jurisdiction_type: 'District',
+              jurisdiction_mapping: 'All Talukas',
+              contact_channel: 'email',
+              mock_webhook_id: 'wh_1',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/categories')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith('/api/auth/staff')) {
+        return new Response(
+          JSON.stringify([
+            {
+              staff_id: 'st-1',
+              username: 'officer_kinwat_01',
+              full_name: 'Officer Kinwat',
+              role: 'OFFICER',
+              staff_tier: 'DEPARTMENT_OFFICER',
+              department_id: 'D001',
+              is_active: true,
+              provisioned_by: 'collector_nanded',
+              created_at: '2026-12-20T09:00:00Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/auth/citizens/cit-acc-9/verify') && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            account_id: 'cit-acc-9',
+            actor_id: 'cit_9',
+            is_verified: true,
+            verification_status: 'VERIFIED',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/dashboard/sla-risk/sweep') && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            scanned_count: 5,
+            warning_count: 1,
+            escalated_count: 1,
+            new_escalations_created: 1,
+            overdue_count: 0,
+            errors_count: 0,
+            completed_at: '2026-12-29T18:00:00Z',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/dashboard/sla-risk')) {
+        return new Response(
+          JSON.stringify({
+            workloads: [
+              {
+                department_id: 'D001',
+                department_name: 'Public Works Department',
+                open_cases: 3,
+                at_risk_cases: 1,
+                overdue_cases: 1,
+                human_review_cases: 0,
+              },
+            ],
+            escalations: [
+              {
+                escalation_id: 'esc-adm-1',
+                grievance_id: 'grv-adm-1',
+                public_reference: 'GRV-2026-ADM1',
+                department_name: 'Public Works Department',
+                risk_band: 'CRITICAL',
+                predicted_risk: 0.91,
+                remaining_hours: 1.5,
+                due_at: '2026-12-30T08:00:00Z',
+                drivers: ['Critical backlog'],
+                recommended_action: 'Escalate to PWD Executive Engineer',
+                created_at: '2026-12-29T08:00:00Z',
+                acknowledged: false,
+              },
+            ],
+            incidents: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/dashboard/sla-risk/esc-adm-1/acknowledge') && method === 'POST') {
+        return new Response(JSON.stringify({ acknowledged: true }), { status: 200 });
+      }
+      if (url.includes('/api/grievances/') && url.endsWith('/assign') && method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            grievance_id: 'grv-adm-1',
+            public_reference: 'GRV-2026-ADM1',
+            department_id: 'D001',
+            department_name: 'Public Works Department',
+            assignee_id: 'officer_kinwat_01',
+            status: 'ASSIGNED',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/grievances')) {
+        return new Response(
+          JSON.stringify([
+            {
+              grievance_id: 'grv-adm-1',
+              public_reference: 'GRV-2026-ADM1',
+              complainant_display: 'Citizen (Nanded)',
+              category_label: 'Roads',
+              department_id: 'D001',
+              department_name: 'Public Works Department',
+              assignee_id: null,
+              broad_location_taluka: 'Nanded',
+              broad_location_locality: 'Vazirabad',
+              urgency: 'high',
+              status: 'TRIAGED',
+              confidence: 0.92,
+              sensitive: false,
+              identity_hiding: false,
+              created_at: '2026-12-28T08:00:00Z',
+              due_at: '2026-12-30T08:00:00Z',
+              root_incident_id: null,
+              duplicate_candidates: [],
+              explainability: {
+                category_reason: 'Road damage detected',
+                department_reason: 'PWD jurisdiction',
+                sensitivity_reason: 'Standard civic issue',
+                duplicate_reason: 'No duplicate',
+                priority_sla_reason: 'High arterial traffic corridor',
+                confidence: 0.92,
+                supporting_evidence: [],
+              },
+              sla_prediction: {
+                predicted_risk: 0.91,
+                risk_band: 'CRITICAL',
+                remaining_hours: 1.5,
+                is_overdue: false,
+                sla_state: 'APPROACHING',
+                due_at: '2026-12-30T08:00:00Z',
+                drivers: ['High arterial traffic'],
+                recommended_action: 'Escalate to PWD Executive Engineer',
+                model_version: 'v1',
+                escalation_triggered: true,
+              },
+              status_history: [],
+              notifications: [],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/audit-logs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              event_id: 'aud-adm-1',
+              entity_type: 'staff_account',
+              entity_id: 'st-1',
+              action: 'STAFF_ACCOUNT_PROVISIONED',
+              actor_type: 'SUPERVISOR',
+              actor_id: 'collector_nanded',
+              reasoning_summary: 'Provisioned officer_kinwat_01 for D001',
+              timestamp: '2026-12-29T09:00:00Z',
+              result: 'ALLOWED',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // 1. District Overview + organized sidebar links
+    const overview = renderAt('/admin/dashboard');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Nanded District Command Centre/i })).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('link', { name: /All Grievances/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /Department Management/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /Officer \/ Staff Management/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /Assignment Oversight/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /SLA Monitoring/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /Reports/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('link', { name: /User Management/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Department Performance Matrix/i)).toBeInTheDocument();
+    expect(screen.getByText('STAFF_ACCOUNT_PROVISIONED')).toBeInTheDocument();
+    overview.unmount();
+
+    // 2. All Grievances view
+    const grievancesView = renderAt('/admin/dashboard?view=grievances');
+    await waitFor(() => {
+      expect(screen.getByText(/District-Wide Grievance Register/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('Citizen (Nanded)')).toBeInTheDocument();
+    grievancesView.unmount();
+
+    // 3. Assignment Oversight view (PATCH /assign)
+    const assignView = renderAt('/admin/dashboard?view=assign');
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /District Grievance Assignment & Reassignment Oversight/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Assigned Officer \/ Supervisor ID/i), {
+      target: { value: 'officer_kinwat_01' },
+    });
+    fireEvent.change(screen.getByLabelText(/Administrative Assignment Reason/i), {
+      target: { value: 'Collector balancing arterial corridor backlog' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Review & Confirm Assignment/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^confirm$/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'PATCH' && c.url.endsWith('/assign'))).toBe(true);
+    });
+    assignView.unmount();
+
+    // 4. Escalations & SLA Command Centre (Acknowledge + Manual Sweep)
+    const slaView = renderAt('/admin/escalations');
+    await waitFor(() => {
+      expect(screen.getByText(/Department-Level SLA Standing/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Acknowledge Alert/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'POST' && c.url.includes('/acknowledge'))).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Run SLA Sweep/i }));
+    await waitFor(() => {
+      expect(apiCalls.some((c) => c.method === 'POST' && c.url.endsWith('/sweep'))).toBe(true);
+    });
+    slaView.unmount();
+
+    // 5. Analytics & Reports (Explainable AI + CSV export controls)
+    const reportsView = renderAt('/admin/analytics?view=reports');
+    await waitFor(() => {
+      expect(
+        screen.getByText(/District AI Intelligence & Explainable SLA Predictions/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText(/High arterial traffic corridor/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Export Grievances CSV/i })).toBeInTheDocument();
+    reportsView.unmount();
+
+    // 6. User Management view (Citizen Account Verification)
+    const usersView = renderAt('/admin/staff?view=users');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Verify Citizen Account by ID/i })).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Citizen Account ID/i), {
+      target: { value: 'cit-acc-9' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Verify Citizen Account/i }));
+    await waitFor(() => {
+      expect(
+        apiCalls.some((c) => c.method === 'POST' && c.url.includes('/api/auth/citizens/cit-acc-9/verify'))
+      ).toBe(true);
+    });
+    usersView.unmount();
+  });
 });
