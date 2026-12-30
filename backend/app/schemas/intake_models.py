@@ -166,3 +166,42 @@ class VoiceTranscriptionResponse(BaseModel):
     language_bcp47: Literal["mr-IN", "hi-IN", "en-IN"]
     confidence: float = Field(ge=0.0, le=1.0)
     provider: str = "gemini"
+
+
+class OfflineIntakeDraftPayload(BaseModel):
+    """Optional offline-edited draft metadata preserved during poor-connectivity capture."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    broad_location_taluka: str | None = Field(default=None, max_length=80)
+    broad_location_locality: str | None = Field(default=None, max_length=120)
+    urgency: UrgencyLevel | None = None
+    contact_preference: str | None = Field(default=None, max_length=32)
+    answers: dict[str, Any] | None = None
+
+
+class OfflineIntakeSyncRequest(BaseModel):
+    """Idempotent offline-queued grievance submission synced once connectivity returns."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_draft_id: str | None = Field(default=None, max_length=128)
+    text: str = Field(min_length=3, max_length=5000)
+    language_hint: SupportedLanguage = "en"
+    intake_mode: Literal["text", "voice"] = "text"
+    client_captured_at: datetime | None = None
+    confirmed: bool = True
+    draft: OfflineIntakeDraftPayload | None = None
+
+
+class OfflineIntakeSyncResponse(BaseModel):
+    """Structured sync receipt preserving offline capture time and replay detection."""
+
+    sync_status: Literal["SYNCED", "REPLAYED"]
+    replayed: bool
+    idempotency_key: str
+    client_captured_at: datetime | None = None
+    synced_at: datetime
+    confirmation: IntakeConfirmResponse

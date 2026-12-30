@@ -36,15 +36,15 @@ export const legalInfoEn: LegalInfoDictionary = {
   privacy: {
     pageTitle: 'Privacy Policy',
     pageSubtitle:
-      'Transparent explanation of what data MASTERmind AI collects, how it is processed, and how citizen privacy is safeguarded.',
+      'Transparent explanation of what data MasterMind AI collects, how it is processed, and how citizen privacy is safeguarded.',
     lastUpdated: 'Last Updated: 25 December 2026',
     prototypeNotice:
-      'Prototype Status Notice: MASTERmind AI is a civic grievance redressal software prototype built for Nanded District workflows. It is not an officially deployed or government-authorised municipal portal.',
+      'Prototype Status Notice: MasterMind AI is a civic grievance redressal software prototype built for Nanded District workflows. It is not an officially deployed or government-authorised municipal portal.',
     sections: [
       {
         id: 'privacy-a',
         title: 'A. Introduction',
-        body: 'MASTERmind AI enables citizens to submit and track civic complaints in English, Marathi, and Hindi while helping authorized personnel triage and resolve cases. This Privacy Policy describes how personal, grievance, and session information is handled in the actual implemented application.',
+        body: 'MasterMind AI enables citizens to submit and track civic complaints in English, Marathi, and Hindi while helping authorized personnel triage and resolve cases. This Privacy Policy describes how personal, grievance, and session information is handled in the actual implemented application.',
       },
       {
         id: 'privacy-b',
@@ -74,7 +74,7 @@ export const legalInfoEn: LegalInfoDictionary = {
       {
         id: 'privacy-g',
         title: 'G. Data Retention and User Rights',
-        body: 'MASTERmind AI is a prototype system and does not currently enforce automated statutory deletion schedules, self-service account deletion endpoints, or automated data-export APIs. Audit logs remain immutable for accountability. Citizens review and edit intake drafts prior to explicit confirmation, and questions regarding prototype data handling can be raised with the instance administrator through the project governance channel.',
+        body: 'MasterMind AI is a prototype system and does not currently enforce automated statutory deletion schedules, self-service account deletion endpoints, or automated data-export APIs. Audit logs remain immutable for accountability. Citizens review and edit intake drafts prior to explicit confirmation, and questions regarding prototype data handling can be raised with the instance administrator through the project governance channel.',
       },
       {
         id: 'privacy-h',
@@ -91,15 +91,15 @@ export const legalInfoEn: LegalInfoDictionary = {
   terms: {
     pageTitle: 'Terms of Use',
     pageSubtitle:
-      'Clear usage expectations, scope boundaries, and responsibilities for citizens and staff using the MASTERmind AI prototype.',
+      'Clear usage expectations, scope boundaries, and responsibilities for citizens and staff using the MasterMind AI prototype.',
     lastUpdated: 'Last Updated: 25 December 2026',
     prototypeNotice:
-      'Important Notice: MASTERmind AI is a prototype platform for Nanded District civic workflows. These Terms describe intended prototype usage and do not constitute officially gazetted municipal regulations or a substitute for statutory government grievance channels.',
+      'Important Notice: MasterMind AI is a prototype platform for Nanded District civic workflows. These Terms describe intended prototype usage and do not constitute officially gazetted municipal regulations or a substitute for statutory government grievance channels.',
     sections: [
       {
         id: 'terms-1',
         title: '1. Purpose and Scope of the Platform',
-        body: 'MASTERmind AI provides a demonstration and testbed for multilingual citizen grievance intake, explainable AI routing, Human-in-the-Loop review, and departmental SLA tracking tailored to Nanded District scenarios.',
+        body: 'MasterMind AI provides a demonstration and testbed for multilingual citizen grievance intake, explainable AI routing, Human-in-the-Loop review, and departmental SLA tracking tailored to Nanded District scenarios.',
       },
       {
         id: 'terms-2',
@@ -139,7 +139,7 @@ export const legalInfoEn: LegalInfoDictionary = {
       {
         id: 'terms-9',
         title: '9. SLA Targets vs. Guaranteed Resolution',
-        body: 'Category Master SLA days and ML risk scores represent operational monitoring targets trained in part on synthetic baseline records. MASTERmind AI does not guarantee resolution outcomes or completion within a specific timeframe.',
+        body: 'Category Master SLA days and ML risk scores represent operational monitoring targets trained in part on synthetic baseline records. MasterMind AI does not guarantee resolution outcomes or completion within a specific timeframe.',
       },
       {
         id: 'terms-10',
@@ -166,15 +166,15 @@ export const legalInfoEn: LegalInfoDictionary = {
   accessibility: {
     pageTitle: 'Accessibility Statement',
     pageSubtitle:
-      'Our commitment, implemented accessibility capabilities, honest limitations, and support guidance for MASTERmind AI.',
+      'Our commitment, implemented accessibility capabilities, honest limitations, and support guidance for MasterMind AI.',
     lastUpdated: 'Last Updated: 25 December 2026',
     prototypeNotice:
-      'Transparency Statement: MASTERmind AI strives to support diverse users and low-digital-literacy citizens, but has not yet undergone an independent third-party WCAG 2.1/2.2 or GIGW certification audit.',
+      'Transparency Statement: MasterMind AI strives to support diverse users and low-digital-literacy citizens, but has not yet undergone an independent third-party WCAG 2.1/2.2 or GIGW certification audit.',
     sections: [
       {
         id: 'a11y-a',
         title: 'A. Accessibility Commitment',
-        body: 'MASTERmind AI aims to make civic grievance filing, tracking, and help resources clear, calm, and navigable for citizens and staff across varying visual abilities, assistive tools, and levels of digital familiarity.',
+        body: 'MasterMind AI aims to make civic grievance filing, tracking, and help resources clear, calm, and navigable for citizens and staff across varying visual abilities, assistive tools, and levels of digital familiarity.',
       },
       {
         id: 'a11y-b',

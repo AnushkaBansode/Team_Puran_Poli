@@ -38,6 +38,8 @@ NotificationEventType = Literal[
     "SUPERVISOR_ESCALATION",
     "SENIOR_OFFICER_ESCALATION",
     "HUMAN_INTERVENTION_REQUIRED",
+    "CITIZEN_FOLLOWUP_REMINDER",
+    "CITIZEN_SILENCE_ESCALATED",
 ]
 
 NotificationRecipientRole = Literal[

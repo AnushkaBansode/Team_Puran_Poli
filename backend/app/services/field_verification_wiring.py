@@ -609,6 +609,14 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         old_status = grievance.status
         if old_status == "HUMAN_REVIEW" and next_status in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
             grievance.status = next_status
+            from app.services.silent_citizen_service import sync_waiting_for_citizen_metadata
+
+            sync_waiting_for_citizen_metadata(
+                grievance,
+                old_status=old_status,
+                new_status=next_status,
+                now=saved.decided_at,
+            )
             # Clear ONLY the E04-triggered HUMAN_REVIEW policy_decision on non-sensitive cases so
             # subsequent direct resolution attempts hit the authoritative Extension 04 guard
             # (FIELD_VERIFICATION_REJECTED / ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER) instead of

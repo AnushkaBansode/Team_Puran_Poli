@@ -115,7 +115,7 @@ export function DepartmentOfficerPerformancePage() {
       header: t.departmentPortal.assigneeCol,
       sortValue: (r) => r.assignee_id,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
           {r.assignee_id}
         </span>
       ),
@@ -130,7 +130,7 @@ export function DepartmentOfficerPerformancePage() {
       key: 'pending',
       header: 'Pending Workload',
       sortValue: (r) => r.pending,
-      render: (r) => <span className="font-semibold text-amber-700 dark:text-amber-300">{r.pending}</span>,
+      render: (r) => <span className="font-semibold text-violet-700 dark:text-violet-300">{r.pending}</span>,
     },
     {
       key: 'inProgress',
@@ -142,7 +142,7 @@ export function DepartmentOfficerPerformancePage() {
       key: 'resolved',
       header: t.departmentPortal.resolvedCasesCol,
       sortValue: (r) => r.resolved,
-      render: (r) => <span className="font-semibold text-[#0F766E] dark:text-teal-300">{r.resolved}</span>,
+      render: (r) => <span className="font-semibold text-[#6554D0] dark:text-violet-300">{r.resolved}</span>,
     },
     {
       key: 'overdue',
@@ -161,7 +161,7 @@ export function DepartmentOfficerPerformancePage() {
       render: (r) => (
         <div className="flex items-center gap-2">
           <div className="h-2 w-20 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-            <div className="h-full rounded-full bg-[#0F766E]" style={{ width: `${r.sharePct}%` }} />
+            <div className="h-full rounded-full bg-[#6554D0]" style={{ width: `${r.sharePct}%` }} />
           </div>
           <span className="text-xs text-slate-600 dark:text-slate-300">{r.sharePct}%</span>
         </div>
@@ -177,7 +177,7 @@ export function DepartmentOfficerPerformancePage() {
             e.stopPropagation();
             setSelectedOfficer(selectedOfficer === r.assignee_id ? null : r.assignee_id);
           }}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300"
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#6554D0] hover:bg-violet-50 dark:border-slate-700 dark:bg-slate-900 dark:text-violet-300"
         >
           {selectedOfficer === r.assignee_id ? 'Hide Cases' : 'View Cases'}
         </button>
@@ -197,7 +197,7 @@ export function DepartmentOfficerPerformancePage() {
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div>
           <h1 className="inline-flex items-center gap-2 text-xl font-bold text-[#0F172A] dark:text-white">
-            <Users className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
+            <Users className="h-5 w-5 text-[#6554D0]" aria-hidden="true" />
             <span>{t.departmentPortal.performanceTitle}</span>
           </h1>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -239,7 +239,7 @@ export function DepartmentOfficerPerformancePage() {
             <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
-                  Assigned Records — <span className="font-mono text-[#0F766E]">{selectedOfficer}</span>
+                  Assigned Records — <span className="font-mono text-[#6554D0]">{selectedOfficer}</span>
                 </h2>
                 <button
                   type="button"
@@ -262,7 +262,7 @@ export function DepartmentOfficerPerformancePage() {
                       <Link
                         to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                        className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                       >
                         {c.public_reference}
                       </Link>

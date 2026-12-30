@@ -13,7 +13,7 @@ function renderAt(initialRoute: string) {
 
 const originalFetch = globalThis.fetch;
 
-describe('MASTERmind AI Five Role-Based Government Portals', () => {
+describe('MasterMind AI Five Role-Based Government Portals', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();

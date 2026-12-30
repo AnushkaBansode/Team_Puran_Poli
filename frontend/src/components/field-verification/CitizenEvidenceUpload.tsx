@@ -88,7 +88,7 @@ export function CitizenEvidenceUpload({
     setLoadingExisting(true);
     try {
       const items = await fieldVerificationService.listEvidence(idOrRef, 'CITIZEN', false);
-      setExisting(items);
+      setExisting(Array.isArray(items) ? items : []);
     } catch {
       setExisting([]);
     } finally {

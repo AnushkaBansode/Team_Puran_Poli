@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NANDED_TALUKAS } from '../constants/nandedMedia';
+import { useOfflineOutbox } from '../hooks/useOfflineOutbox';
 import {
   ApiError,
   getActiveIntakeRequestId,
@@ -21,14 +22,25 @@ import {
   setActiveIntakeRequestId,
 } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
+import {
+  cacheOfflineCatalogData,
+  clearIntakeDraft,
+  isDraftMeaningfullyPopulated,
+  loadCachedOfflineCatalogData,
+  loadIntakeDraft,
+  saveIntakeDraft,
+} from '../services/offlineDraftService';
+import { isOfflineNetworkError } from '../services/offlineOutboxService';
 import type {
   ActivePolicySchema,
   CategoryMasterRecord,
   GrievanceCase,
   IntakeDraftFields,
   IntakeDraftResponse,
+  OfflineIntakeDraftData,
   UrgencyLevel,
 } from '../types/grievance';
+import { OfflineStatusIndicator } from '../components/offline/OfflineStatusIndicator';
 import {
   DynamicPolicyFieldsSection,
   validateDynamicAnswersMap,
@@ -58,6 +70,18 @@ type IntakeStage = 'input' | 'review' | 'receipt';
 
 export function CitizenIntakePage() {
   const { language, t } = useLanguage();
+  const {
+    isOnline,
+    items: outboxItems,
+    pendingCount,
+    syncing: outboxSyncing,
+    lastSyncMessage,
+    lastSyncError,
+    syncNow,
+    retryItem,
+    discardFailedItem,
+    enqueueSubmission,
+  } = useOfflineOutbox();
   const [stage, setStage] = useState<IntakeStage>('input');
   const [mode, setMode] = useState<IntakeMode>('text');
 
@@ -83,6 +107,16 @@ export function CitizenIntakePage() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifiedRole, setVerifiedRole] = useState<string | null>(null);
+
+  // Extension 05 offline draft & poor-connectivity metadata (stored safely without credentials)
+  const [offlineCategoryId, setOfflineCategoryId] = useState<string>('');
+  const [offlineTaluka, setOfflineTaluka] = useState<string>('Nanded');
+  const [offlineLocality, setOfflineLocality] = useState<string>('');
+  const [offlineUrgency, setOfflineUrgency] = useState<UrgencyLevel>('medium');
+  const [offlineConfirmed, setOfflineConfirmed] = useState<boolean>(false);
+  const [localCaptureAt, setLocalCaptureAt] = useState<string | null>(null);
+  const [localDraftRecord, setLocalDraftRecord] = useState<OfflineIntakeDraftData | null>(null);
+  const draftHydratedRef = useRef(false);
 
   const shouldFetchVerifiedRole = Boolean(
     draftResponse?.adversarial_detected ||
@@ -143,14 +177,21 @@ export function CitizenIntakePage() {
   };
 
   useEffect(() => {
-    grievanceService
-      .listCategories()
-      .then(setCategories)
-      .catch(() => setCategories([]));
-    grievanceService
-      .getActivePolicySchema()
-      .then((schemaRes) => setPolicySchema(schemaRes))
-      .catch(() => setPolicySchema(null));
+    Promise.all([
+      grievanceService.listCategories().catch(() => [] as CategoryMasterRecord[]),
+      grievanceService.getActivePolicySchema().catch(() => null),
+    ]).then(([cats, schemaRes]) => {
+      if (cats.length > 0 || schemaRes) {
+        if (cats.length > 0) setCategories(cats);
+        if (schemaRes) setPolicySchema(schemaRes);
+        void cacheOfflineCatalogData({ categories: cats, policySchema: schemaRes });
+      } else {
+        void loadCachedOfflineCatalogData().then((cached) => {
+          if (cached.categories.length > 0) setCategories(cached.categories);
+          if (cached.policySchema) setPolicySchema(cached.policySchema);
+        });
+      }
+    });
 
     const activeRequestId = getActiveIntakeRequestId();
     if (activeRequestId) {
@@ -172,9 +213,82 @@ export function CitizenIntakePage() {
           if (err instanceof ApiError && err.status === 410) {
             setErrorMessage(t.intake.sessionExpiredError);
           }
+        })
+        .finally(() => {
+          draftHydratedRef.current = true;
+        });
+    } else {
+      void loadIntakeDraft()
+        .then((savedDraft) => {
+          if (!savedDraft) return;
+          setMode(savedDraft.mode);
+          setRawText(savedDraft.rawText);
+          setVoiceTranscript(savedDraft.voiceTranscript);
+          setOfflineCategoryId(savedDraft.categoryId ?? '');
+          setOfflineTaluka(savedDraft.broadLocationTaluka || 'Nanded');
+          setOfflineLocality(savedDraft.broadLocationLocality || '');
+          setOfflineUrgency(savedDraft.urgency || 'medium');
+          setLandmarkNote(savedDraft.landmarkNote || '');
+          setDynamicAnswers(savedDraft.answers || {});
+          setLocalCaptureAt(savedDraft.clientCapturedAt || null);
+          setLocalDraftRecord(savedDraft);
+          setSessionNotice('Restored your locally saved offline grievance draft (SAVED_LOCALLY).');
+        })
+        .finally(() => {
+          draftHydratedRef.current = true;
         });
     }
   }, [t.intake.sessionExpiredError, t.intake.sessionRestoredNotice]);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current || stage === 'receipt') return;
+    const effectiveRawText = stage === 'review' && editableDraft ? editableDraft.description : rawText;
+    const effectiveCategory = stage === 'review' && editableDraft ? editableDraft.category_id : offlineCategoryId || null;
+    const effectiveTaluka = stage === 'review' && editableDraft ? editableDraft.broad_location_taluka : offlineTaluka;
+    const effectiveLocality = stage === 'review' && editableDraft ? editableDraft.broad_location_locality : offlineLocality;
+    const effectiveUrgency = stage === 'review' && editableDraft ? editableDraft.urgency : offlineUrgency;
+
+    const candidate = {
+      mode,
+      rawText: effectiveRawText,
+      voiceTranscript,
+      languageHint: language,
+      categoryId: effectiveCategory,
+      broadLocationTaluka: effectiveTaluka,
+      broadLocationLocality: effectiveLocality,
+      urgency: effectiveUrgency,
+      landmarkNote,
+      answers: dynamicAnswers,
+      clientCapturedAt: localCaptureAt,
+    };
+
+    const timer = window.setTimeout(() => {
+      if (isDraftMeaningfullyPopulated(candidate)) {
+        void saveIntakeDraft(candidate).then((saved) => {
+          setLocalDraftRecord(saved);
+          if (!localCaptureAt) {
+            setLocalCaptureAt(saved.clientCapturedAt);
+          }
+        });
+      }
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    dynamicAnswers,
+    editableDraft,
+    landmarkNote,
+    language,
+    localCaptureAt,
+    mode,
+    offlineCategoryId,
+    offlineLocality,
+    offlineTaluka,
+    offlineUrgency,
+    rawText,
+    stage,
+    voiceTranscript,
+  ]);
 
   const handleAnalyze = async (e: FormEvent) => {
     e.preventDefault();
@@ -260,9 +374,95 @@ export function CitizenIntakePage() {
   };
 
   const activeCategorySchema = policySchema?.categories.find(
-    (c) => c.category_id === (editableDraft?.category_id ?? '')
+    (c) =>
+      c.category_id ===
+      ((stage === 'input' ? offlineCategoryId : editableDraft?.category_id) ?? '')
   );
   const activeRequiredFieldIds = activeCategorySchema?.required_fields ?? [];
+
+  const handleSaveDraftLocally = async () => {
+    setErrorMessage(null);
+    const saved = await saveIntakeDraft({
+      mode,
+      rawText,
+      voiceTranscript,
+      languageHint: language,
+      categoryId: offlineCategoryId || null,
+      broadLocationTaluka: offlineTaluka,
+      broadLocationLocality: offlineLocality,
+      urgency: offlineUrgency,
+      landmarkNote,
+      answers: dynamicAnswers,
+      clientCapturedAt: localCaptureAt,
+    });
+    setLocalDraftRecord(saved);
+    setLocalCaptureAt(saved.clientCapturedAt);
+    setSessionNotice('Grievance draft saved locally in IndexedDB (SAVED_LOCALLY).');
+  };
+
+  const handleQueueOfflineSubmit = async () => {
+    setErrorMessage(null);
+    const complaintText = (mode === 'voice' ? voiceTranscript : rawText).trim();
+    if (!complaintText || complaintText.length < 3) {
+      setErrorMessage(t.intake.validationEmpty);
+      return;
+    }
+    if (!offlineConfirmed) {
+      setErrorMessage(t.intake.validationConfirmRequired);
+      return;
+    }
+
+    let cleanedAnswers: Record<string, unknown> | null = null;
+    if (offlineCategoryId && activeRequiredFieldIds.length > 0 && policySchema) {
+      const check = validateDynamicAnswersMap(
+        activeRequiredFieldIds,
+        policySchema.fields,
+        dynamicAnswers,
+        language
+      );
+      if (!check.valid) {
+        setErrorMessage(check.error ?? 'Please fill all required policy fields.');
+        return;
+      }
+      cleanedAnswers = check.cleaned;
+    }
+
+    setIsLoading(true);
+    try {
+      const capturedAt = localCaptureAt || new Date().toISOString();
+      await enqueueSubmission({
+        text: complaintText,
+        languageHint: language,
+        intakeMode: mode,
+        clientCapturedAt: capturedAt,
+        confirmed: true,
+        draft: {
+          category_id: offlineCategoryId || null,
+          description: landmarkNote.trim()
+            ? `${complaintText} [Landmark: ${landmarkNote.trim()}]`
+            : complaintText,
+          broad_location_taluka: offlineTaluka.trim() || 'Nanded',
+          broad_location_locality: offlineLocality.trim() || null,
+          urgency: offlineUrgency,
+          answers: cleanedAnswers,
+        },
+      });
+      await clearIntakeDraft();
+      setLocalDraftRecord(null);
+      setLocalCaptureAt(null);
+      setRawText('');
+      setVoiceTranscript('');
+      setOfflineLocality('');
+      setLandmarkNote('');
+      setDynamicAnswers({});
+      setOfflineConfirmed(false);
+      setSessionNotice(
+        'Saved to offline outbox (PENDING_SYNC). It will automatically synchronize when internet connectivity returns.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -314,6 +514,8 @@ export function CitizenIntakePage() {
         draftResponse.language,
         explicitlyConfirmed
       );
+      void clearIntakeDraft();
+      setLocalDraftRecord(null);
       setCreatedCase(submitted);
       setStage('receipt');
       if (selectedEvidenceFile) {
@@ -323,7 +525,32 @@ export function CitizenIntakePage() {
         );
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 410) {
+      if (isOfflineNetworkError(err)) {
+        const queuedText =
+          (mode === 'voice' ? voiceTranscript : rawText).trim() || editableDraft.description.trim();
+        await enqueueSubmission({
+          text: queuedText,
+          languageHint: draftResponse.language,
+          intakeMode: mode,
+          clientCapturedAt: localCaptureAt || new Date().toISOString(),
+          confirmed: true,
+          draft: {
+            category_id: editableDraft.category_id,
+            description: editableDraft.description,
+            broad_location_taluka: editableDraft.broad_location_taluka,
+            broad_location_locality: editableDraft.broad_location_locality,
+            urgency: editableDraft.urgency,
+            answers: cleanedAnswers ?? null,
+          },
+        });
+        await clearIntakeDraft();
+        setLocalDraftRecord(null);
+        setActiveIntakeRequestId(null);
+        setStage('input');
+        setSessionNotice(
+          'Network connection lost during confirmation. Grievance queued safely in offline outbox (PENDING_SYNC).'
+        );
+      } else if (err instanceof ApiError && err.status === 410) {
         setActiveIntakeRequestId(null);
         setStage('input');
         setErrorMessage(t.intake.sessionExpiredError);
@@ -338,6 +565,14 @@ export function CitizenIntakePage() {
 
   const resetAll = () => {
     setActiveIntakeRequestId(null);
+    void clearIntakeDraft();
+    setLocalDraftRecord(null);
+    setLocalCaptureAt(null);
+    setOfflineCategoryId('');
+    setOfflineTaluka('Nanded');
+    setOfflineLocality('');
+    setOfflineUrgency('medium');
+    setOfflineConfirmed(false);
     setStage('input');
     setRawText('');
     setVoiceTranscript('');
@@ -363,7 +598,7 @@ export function CitizenIntakePage() {
   const stepIndex = stage === 'input' ? 1 : stage === 'review' ? 2 : 3;
 
   const fieldClass =
-    'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white';
+    'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 transition focus:border-violet-600 focus:ring-2 focus:ring-violet-600/15 focus:outline-none dark:border-violet-400/35 dark:!bg-[#0B1026] dark:text-white dark:placeholder:text-slate-400 dark:[color-scheme:dark]';
 
   return (
     <div className="space-y-6">
@@ -377,7 +612,7 @@ export function CitizenIntakePage() {
       {/* Civic Guided Application Header & 3-Stage Progress */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]">
         <div className="max-w-3xl">
-          <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-3 py-0.5 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200">
+          <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-3 py-0.5 text-[11px] font-semibold text-violet-800 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-200">
             {t.portalHeroes.districtBadge}
           </span>
           <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
@@ -402,18 +637,18 @@ export function CitizenIntakePage() {
                 key={item.idx}
                 className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
                   active
-                    ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-teal-600 dark:bg-teal-700'
+                    ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-violet-600 dark:bg-violet-700'
                     : done
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/45 dark:text-emerald-200'
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-700 dark:bg-indigo-950/45 dark:text-indigo-200'
                       : 'border-slate-200 bg-[#F8F7F4] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
                 }`}
               >
                 <span
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                     active
-                      ? 'bg-white text-[#0F172A] dark:text-teal-900'
+                      ? 'bg-white text-[#0F172A] dark:text-violet-900'
                       : done
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-indigo-600 text-white'
                         : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
@@ -426,10 +661,24 @@ export function CitizenIntakePage() {
         </ol>
       </section>
 
+      <OfflineStatusIndicator
+        isOnline={isOnline}
+        items={outboxItems}
+        pendingCount={pendingCount}
+        syncing={outboxSyncing}
+        hasLocalDraft={Boolean(localDraftRecord)}
+        lastSyncMessage={lastSyncMessage}
+        lastSyncError={lastSyncError}
+        language={language}
+        onSyncNow={() => void syncNow(true)}
+        onRetryItem={(itemId) => void retryItem(itemId)}
+        onDiscardItem={(itemId) => void discardFailedItem(itemId)}
+      />
+
       {sessionNotice ? (
         <div
           role="status"
-          className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-medium text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
+          className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs font-medium text-violet-950 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-100"
         >
           {sessionNotice}
         </div>
@@ -459,7 +708,7 @@ export function CitizenIntakePage() {
               onClick={() => setMode('text')}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
                 mode === 'text'
-                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-violet-700'
                   : 'text-slate-700 hover:bg-white hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
@@ -474,7 +723,7 @@ export function CitizenIntakePage() {
               onClick={() => setMode('voice')}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
                 mode === 'voice'
-                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-violet-700'
                   : 'text-slate-700 hover:bg-white hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
@@ -497,7 +746,7 @@ export function CitizenIntakePage() {
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder={t.intake.complaintPlaceholder}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-4 py-3 text-sm leading-relaxed text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-4 py-3 text-sm leading-relaxed text-[#0F172A] placeholder:text-slate-400 transition focus:border-violet-600 focus:bg-white focus:ring-2 focus:ring-violet-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                 {t.intake.sampleHint}
@@ -525,15 +774,136 @@ export function CitizenIntakePage() {
             />
           </div>
 
-          <div className="mt-6 flex justify-end border-t border-slate-100 pt-5 dark:border-slate-800">
+          {!isOnline ? (
+            <div className="mt-5 space-y-4 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-700/60 dark:bg-amber-950/30">
+              <div className="space-y-1 text-xs text-amber-950 dark:text-amber-100">
+                <p className="font-bold">Offline Grievance Preparation & Outbox Queue</p>
+                <p>
+                  You are currently offline. Complete optional classification/location details below and queue your grievance safely; it will sync automatically when connectivity returns.
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldCategory}
+                  </label>
+                  <select
+                    aria-label="Offline category"
+                    value={offlineCategoryId}
+                    onChange={(e) => {
+                      setOfflineCategoryId(e.target.value);
+                      setDynamicAnswers({});
+                    }}
+                    className={fieldClass}
+                  >
+                    <option value="">Auto-detect upon sync</option>
+                    {categories.map((cat) => (
+                      <option key={cat.category_id} value={cat.category_id}>
+                        {cat.category} — {cat.subcategory}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldUrgency}
+                  </label>
+                  <select
+                    aria-label="Offline urgency"
+                    value={offlineUrgency}
+                    onChange={(e) => setOfflineUrgency(e.target.value as UrgencyLevel)}
+                    className={fieldClass}
+                  >
+                    <option value="low">{t.urgency.low}</option>
+                    <option value="medium">{t.urgency.medium}</option>
+                    <option value="high">{t.urgency.high}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldTaluka}
+                  </label>
+                  <select
+                    aria-label="Offline taluka"
+                    value={offlineTaluka}
+                    onChange={(e) => setOfflineTaluka(e.target.value)}
+                    className={fieldClass}
+                  >
+                    {NANDED_TALUKAS.map((taluka) => (
+                      <option key={taluka} value={taluka}>
+                        {taluka}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldLocality}
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="Offline locality"
+                    value={offlineLocality}
+                    onChange={(e) => setOfflineLocality(e.target.value)}
+                    placeholder="e.g. Station Road, Vazirabad"
+                    className={fieldClass}
+                  />
+                </div>
+              </div>
+
+              {offlineCategoryId && policySchema && activeRequiredFieldIds.length > 0 ? (
+                <DynamicPolicyFieldsSection
+                  requiredFieldIds={activeRequiredFieldIds}
+                  fieldDefs={policySchema.fields}
+                  answers={dynamicAnswers}
+                  onChange={setDynamicAnswers}
+                  policyVersionLabel={policySchema.version_label}
+                  language={language}
+                />
+              ) : null}
+
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[#0F172A] dark:text-slate-100">
+                <input
+                  type="checkbox"
+                  checked={offlineConfirmed}
+                  onChange={(e) => setOfflineConfirmed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#6554D0] focus:ring-[#6554D0]"
+                />
+                <span>{t.intake.explicitConfirmCheckbox}</span>
+              </label>
+            </div>
+          ) : null}
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
             <button
-              type="submit"
+              type="button"
               disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
+              onClick={() => void handleSaveDraftLocally()}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             >
-              <span>{isLoading ? t.intake.analyzingButton : t.intake.analyzeButton}</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <span>Save Draft Locally</span>
             </button>
+
+            {isOnline ? (
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#5141B8] disabled:opacity-60"
+              >
+                <span>{isLoading ? t.intake.analyzingButton : t.intake.analyzeButton}</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void handleQueueOfflineSubmit()}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#6D28D9] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#92400E] disabled:opacity-60"
+              >
+                <span>Queue Offline Grievance</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </form>
       ) : null}
@@ -560,7 +930,7 @@ export function CitizenIntakePage() {
                   {t.intake.clarificationPendingBadge}
                 </span>
               ) : draftResponse.clarification_complete ? (
-                <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 dark:border-emerald-600/40 dark:bg-emerald-950/50 dark:text-emerald-200">
+                <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 dark:border-indigo-600/40 dark:bg-indigo-950/50 dark:text-indigo-200">
                   {t.intake.clarificationCompleteBadge}
                 </span>
               ) : null}
@@ -599,7 +969,7 @@ export function CitizenIntakePage() {
           {draftResponse.simulated_notification ? (
             <div
               role="status"
-              className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-medium text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
+              className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs font-medium text-violet-950 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-100"
             >
               {draftResponse.simulated_notification}
             </div>
@@ -635,7 +1005,7 @@ export function CitizenIntakePage() {
                 )}
                 %
                 {draftResponse.classification?.classification_uncertain ? (
-                  <span className="ml-2 font-medium text-amber-700 dark:text-amber-300">
+                  <span className="ml-2 font-medium text-violet-700 dark:text-violet-300">
                     ({t.intake.classificationUncertainBadge})
                   </span>
                 ) : null}
@@ -646,16 +1016,16 @@ export function CitizenIntakePage() {
           {editableDraft.follow_up_questions.length > 0 ? (
             <div
               role="status"
-              className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-600/45 dark:bg-amber-950/45"
+              className="rounded-xl border border-violet-300 bg-violet-50 p-4 dark:border-violet-600/45 dark:bg-violet-950/45"
             >
-              <div className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+              <div className="flex items-center gap-2 text-sm font-semibold text-violet-900 dark:text-violet-200">
                 <HelpCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{t.intake.followUpTitle}</span>
               </div>
-              <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+              <p className="mt-1 text-xs text-violet-800 dark:text-violet-300">
                 {t.intake.followUpHint}
               </p>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs font-medium text-amber-900 dark:text-amber-100">
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs font-medium text-violet-900 dark:text-violet-100">
                 {editableDraft.follow_up_questions.map((q) => (
                   <li key={q}>{q}</li>
                 ))}
@@ -668,13 +1038,13 @@ export function CitizenIntakePage() {
                     value={clarificationReply}
                     onChange={(e) => setClarificationReply(e.target.value)}
                     placeholder={t.intake.clarifyPlaceholder}
-                    className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-teal-600 focus:outline-none dark:border-amber-600/40 dark:bg-slate-900 dark:text-white"
+                    className="flex-1 rounded-lg border border-violet-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-violet-600 focus:outline-none dark:border-violet-600/40 dark:bg-slate-900 dark:text-white"
                   />
                   <button
                     type="button"
                     disabled={isClarifying || isLoading}
                     onClick={handleClarifySubmit}
-                    className="rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-60 dark:bg-teal-700"
+                    className="rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-60 dark:bg-violet-700"
                   >
                     {isClarifying ? t.intake.clarifyingButton : t.intake.clarifySubmitButton}
                   </button>
@@ -792,7 +1162,7 @@ export function CitizenIntakePage() {
             <div className="space-y-2 rounded-xl border border-slate-200 bg-[#F8F7F4] p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] dark:text-white">
-                  <MapPin className="h-3.5 w-3.5 text-[#0F766E]" />
+                  <MapPin className="h-3.5 w-3.5 text-[#6554D0]" />
                   {t.portalHeroes.districtBadge}
                 </span>
               </div>
@@ -819,12 +1189,12 @@ export function CitizenIntakePage() {
                       setGpsCoords(t.portalHeroes.gpsDeniedNote);
                     }
                   }}
-                  className="mt-0.5 h-3.5 w-3.5 rounded accent-teal-700"
+                  className="mt-0.5 h-3.5 w-3.5 rounded accent-violet-700"
                 />
                 <span>{t.portalHeroes.gpsConsentLabel}</span>
               </label>
               {gpsCoords && (
-                <p className="font-mono text-[10px] text-[#0F766E] dark:text-teal-300">
+                <p className="font-mono text-[10px] text-[#6554D0] dark:text-violet-300">
                   {gpsCoords}
                 </p>
               )}
@@ -862,13 +1232,13 @@ export function CitizenIntakePage() {
             />
           </div>
 
-          <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4 dark:border-teal-800 dark:bg-teal-950/35">
+          <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 dark:border-violet-800 dark:bg-violet-950/35">
             <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#0F172A] dark:text-white">
               <input
                 type="checkbox"
                 checked={explicitlyConfirmed}
                 onChange={(e) => setExplicitlyConfirmed(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded accent-teal-700"
+                className="mt-1 h-4 w-4 rounded accent-violet-700"
               />
               <span>{t.intake.explicitConfirmCheckbox}</span>
             </label>
@@ -887,7 +1257,7 @@ export function CitizenIntakePage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#5141B8] disabled:opacity-60"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>{isLoading ? t.intake.submittingButton : t.intake.confirmSubmitButton}</span>
@@ -899,17 +1269,17 @@ export function CitizenIntakePage() {
       {/* STAGE 3: RECEIPT & TRACKING DETAILS */}
       {stage === 'receipt' && createdCase ? (
         <div className="space-y-5">
-          <section className="rounded-2xl border border-emerald-300 bg-white p-6 shadow-xs sm:p-7 dark:border-emerald-700/60 dark:bg-[#111C33]">
+          <section className="rounded-2xl border border-indigo-300 bg-white p-6 shadow-xs sm:p-7 dark:border-indigo-700/60 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-[#0F766E] dark:text-teal-300">
+                <div className="flex items-center gap-2 text-[#6554D0] dark:text-violet-300">
                   <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
                   <h2 className="text-lg font-bold">{t.intake.receiptTitle}</h2>
                 </div>
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                   {t.intake.receiptReferenceLabel}
                 </p>
-                <p className="mt-0.5 font-mono text-2xl font-bold text-[#0F172A] dark:text-teal-300">
+                <p className="mt-0.5 font-mono text-2xl font-bold text-[#0F172A] dark:text-violet-300">
                   {createdCase.public_reference}
                 </p>
                 <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
@@ -949,7 +1319,7 @@ export function CitizenIntakePage() {
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
                 to={`/citizen/track-grievance/${createdCase.public_reference}`}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0D5F59]"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#5141B8]"
               >
                 <span>{t.intake.receiptTrackCta}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -991,8 +1361,8 @@ export function CitizenIntakePage() {
             }
           />
 
-          <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs text-teal-950 dark:border-teal-800/50 dark:bg-teal-950/30 dark:text-teal-100">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300" />
+          <div className="flex items-start gap-2.5 rounded-2xl border border-violet-200 bg-violet-50/70 p-4 text-xs text-violet-950 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#6554D0] dark:text-violet-300" />
             <span>{t.portalHeroes.citizenPrivacyNote}</span>
           </div>
 
