@@ -23,6 +23,7 @@ import {
   SearchCheck,
   Shield,
   ShieldAlert,
+  Sliders,
   Sparkles,
   Sun,
   UserCheck,
@@ -361,6 +362,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             to: `${routePrefix}/admin/staff`,
             label: t.portals.admin.nav.staff,
             icon: <UserCog className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/policies`,
+            label: language === 'mr' ? 'थेट धोरण व फॉर्म' : language === 'hi' ? 'लाइव नीति एवं फ़ॉर्म' : 'Live Policy & Schema',
+            icon: <Sliders className="h-4 w-4" />,
             end: true,
           },
           {

@@ -83,6 +83,8 @@ from app.schemas.api_models import (
     TokenResponse,
     UpdateStatusRequest,
 )
+from app.schemas.policy_models import SupplementMissingInfoRequest
+from app.services.live_policy_service import supplement_grievance_missing_fields
 from app.services.audit_service import write_audit_event
 from app.services.cache_service import (
     get_cache_metrics,
@@ -254,6 +256,19 @@ def _serialize_grievances_batch(
                 policy_decision=grievance.policy_decision,
                 policy_reason_codes=json.loads(grievance.policy_reason_codes_json),
                 auto_close_blocked=grievance.sensitive,
+                policy_version_number=int(grievance.policy_version_number or 1),
+                policy_history=json.loads(grievance.policy_history_json or "[]"),
+                answers=(
+                    {
+                        str(k): redact_sensitive_text(should_mask, str(v)) if should_mask else v
+                        for k, v in json.loads(grievance.answers_json or "{}").items()
+                    }
+                    if grievance.answers_json
+                    else {}
+                ),
+                missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+                evidence_mode=grievance.evidence_mode,
+                escalation_hours=grievance.escalation_hours,
                 root_incident_id=grievance.root_incident_id,
                 created_at=grievance.created_at,
                 due_at=grievance.due_at,
@@ -1248,12 +1263,34 @@ def create_grievance_endpoint(
         ai_summary=payload.ai_summary,
         agent_name=payload.agent_name,
         model_version=payload.model_version,
+        answers=payload.answers,
+        app_settings=active_settings,
     )
     try:
         sla_res = predict_sla_breach(db, grievance=grievance, model_path=active_settings.sla_model_path)
         persist_sla_prediction_and_escalation(db, grievance=grievance, prediction=sla_res, commit_audit=True)
     except Exception:
         db.rollback()
+    return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
+
+
+@router.post("/grievances/{id_or_ref}/supplement", response_model=GrievanceDetailOut)
+def supplement_grievance_endpoint(
+    id_or_ref: str,
+    payload: SupplementMissingInfoRequest,
+    request: Request,
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Allow the owning citizen to submit newly requested policy fields on an open grievance."""
+    active_settings = _resolve_runtime_settings(request)
+    grievance = supplement_grievance_missing_fields(
+        db,
+        id_or_ref=id_or_ref,
+        answers=payload.answers,
+        actor=actor,
+        app_settings=active_settings,
+    )
     return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
 
 

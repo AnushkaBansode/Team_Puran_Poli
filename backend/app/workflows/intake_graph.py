@@ -209,6 +209,9 @@ def _confirmation_gate_node(
         projected_state["category_id"] = edited_cat_id
         projected_state["grievance_description"] = edited_description or normalised_text
         projected_state["description"] = edited_description or normalised_text
+        projected_state["broad_location_taluka"] = edited_taluka
+        projected_state["broad_location_locality"] = edited_locality
+        draft_answers = draft.get("answers") if isinstance(draft.get("answers"), dict) else None
         # If the citizen explicitly supplied an edited category, clear uncertainty flag so policy re-evaluates it
         if "category_id" in draft and draft.get("category_id") != state.get("category_id"):
             projected_state["classification_uncertain"] = False
@@ -275,6 +278,8 @@ def _confirmation_gate_node(
             ai_summary=ai_summary,
             agent_name="grievance_coordination_agent",
             model_version="langgraph-intake-v1",
+            answers=draft_answers,
+            app_settings=app_settings,
         )
 
         # Harmonize intake-level sensitivity / human-review enforcement if intake detected sensitivity
