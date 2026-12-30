@@ -139,6 +139,7 @@ def _enforce_evidence_access(
     action: str,
     evidence_role: EvidenceRole | None = None,
     citizen_owner_id: str | None = None,
+    require_officer_department_scope: bool = False,
 ) -> None:
     """Hierarchical-RBAC-compatible access guard (works on both develop and main)."""
     role = actor.actor_type.upper()
@@ -157,6 +158,10 @@ def _enforce_evidence_access(
     if role == "HUMAN_REVIEWER" or actor.is_district_admin:
         return
     if role in {"OFFICER", "SUPERVISOR"}:
+        if role == "OFFICER" and require_officer_department_scope and not (actor.department_id or "").strip():
+            raise EvidenceAccessError(
+                "OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment."
+            )
         if actor.department_id and policy.department_id and actor.department_id != policy.department_id:
             raise EvidenceAccessError(
                 "CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only access evidence in their department."
@@ -237,6 +242,7 @@ class FieldVerificationService:
         max_file_bytes: int = MAX_IMAGE_BYTES_DEFAULT,
         max_pixels: int = MAX_IMAGE_PIXELS_DEFAULT,
         max_dimension: int = MAX_IMAGE_DIMENSION_DEFAULT,
+        require_officer_department_scope: bool = False,
     ) -> None:
         self.repository = repository
         self.storage = storage
@@ -246,6 +252,7 @@ class FieldVerificationService:
         self.max_file_bytes = max_file_bytes
         self.max_pixels = max_pixels
         self.max_dimension = max_dimension
+        self.require_officer_department_scope = require_officer_department_scope
 
     def _emit_audit(self, event: AuditRecordDraft) -> None:
         if self.audit_sink is not None:
@@ -272,6 +279,7 @@ class FieldVerificationService:
             action="upload",
             evidence_role=evidence_role,
             citizen_owner_id=citizen_owner_id,
+            require_officer_department_scope=self.require_officer_department_scope,
         )
         clean_idem = (idempotency_key or "").strip() or None
         if clean_idem:
@@ -361,7 +369,13 @@ class FieldVerificationService:
         citizen_owner_id: str | None = None,
         active_only: bool = False,
     ) -> list[EvidencePublicOut]:
-        _enforce_evidence_access(actor, policy, action="read", citizen_owner_id=citizen_owner_id)
+        _enforce_evidence_access(
+            actor,
+            policy,
+            action="read",
+            citizen_owner_id=citizen_owner_id,
+            require_officer_department_scope=self.require_officer_department_scope,
+        )
         rows = self.repository.list_evidence_for_grievance(grievance_id, active_only=active_only)
         return [to_public_evidence(r, actor=actor) for r in rows]
 
@@ -376,7 +390,13 @@ class FieldVerificationService:
         rec = self.repository.get_evidence_by_id(evidence_id)
         if rec is None:
             raise FileNotFoundError(f"Evidence '{evidence_id}' not found.")
-        _enforce_evidence_access(actor, policy, action="read", citizen_owner_id=citizen_owner_id)
+        _enforce_evidence_access(
+            actor,
+            policy,
+            action="read",
+            citizen_owner_id=citizen_owner_id,
+            require_officer_department_scope=self.require_officer_department_scope,
+        )
         return self.storage.read_bytes(rec.storage_key), rec
 
     def _find_reuse_and_similarity_matches(
@@ -536,7 +556,12 @@ class FieldVerificationService:
         now: datetime | None = None,
     ) -> tuple[FieldVerificationResult, bool]:
         """Run deterministic forensic checks + optional vision comparison."""
-        _enforce_evidence_access(actor, policy, action="verify")
+        _enforce_evidence_access(
+            actor,
+            policy,
+            action="verify",
+            require_officer_department_scope=self.require_officer_department_scope,
+        )
         clean_idem = (idempotency_key or "").strip() or None
         if clean_idem:
             existing = self.repository.get_verification_by_idempotency(grievance_id, clean_idem)
@@ -913,7 +938,33 @@ class FieldVerificationService:
                         allow_external=True,
                     )
                     ai_status = "MOCKED" if getattr(self.vision_client, "is_mock", False) else "COMPLETED"
-                    if ai_res.observed_changes:
+                    deterministic_conflict_kinds = {
+                        "BEFORE_AFTER_IDENTICAL",
+                        "BEFORE_AFTER_UNCHANGED",
+                        "EXACT_SHA256",
+                        "NEAR_DUPLICATE_HASH",
+                        "POTENTIAL_CROP_SUBHASH",
+                        "POTENTIAL_CROP_NCC",
+                    }
+                    has_det_reuse_conflict = any(
+                        m.match_kind in deterministic_conflict_kinds for m in similarity_matches
+                    )
+                    ai_claims_repair = bool(
+                        ai_res.same_issue_or_location is True and ai_res.change_consistent_with_repair is True
+                    )
+                    if has_det_reuse_conflict and ai_claims_repair:
+                        uncertain.append(
+                            VerificationFinding(
+                                code="DETERMINISTIC_FORENSIC_OVERRIDE",
+                                category="UNCERTAIN",
+                                severity="WARNING",
+                                summary=(
+                                    "Deterministic reuse/similarity conflict takes precedence over "
+                                    "favourable advisory AI observations; human review remains required."
+                                ),
+                            )
+                        )
+                    elif ai_res.observed_changes:
                         changed.append(
                             VerificationFinding(
                                 code="AI_OBSERVED_CHANGES",
@@ -944,7 +995,7 @@ class FieldVerificationService:
                                 summary="Advisory visual comparison indicates AFTER photo may not match the reported complaint or BEFORE scene.",
                             )
                         )
-                    elif ai_res.same_issue_or_location is True and ai_res.change_consistent_with_repair is True:
+                    elif ai_claims_repair and not has_det_reuse_conflict:
                         matched.append(
                             VerificationFinding(
                                 code="AI_REPAIR_CONSISTENT_ADVISORY",
@@ -1095,9 +1146,68 @@ class FieldVerificationService:
             created_by_actor_id=actor.actor_id,
             created_at=eval_time,
         )
+        prior_pair_approvals = self.repository.list_review_approvals_for_grievance(grievance_id)
+        prior_pair_rejection = next(
+            (
+                a
+                for a in reversed(prior_pair_approvals)
+                if a.before_evidence_id == result.before_evidence_id
+                and a.after_evidence_id == result.after_evidence_id
+                and a.decision == "REJECTED"
+            ),
+            None,
+        )
+        prior_pair_info_req = (
+            None
+            if prior_pair_rejection is not None
+            else next(
+                (
+                    a
+                    for a in reversed(prior_pair_approvals)
+                    if a.before_evidence_id == result.before_evidence_id
+                    and a.after_evidence_id == result.after_evidence_id
+                    and a.decision == "INFO_REQUESTED"
+                ),
+                None,
+            )
+        )
+        if prior_pair_rejection is not None:
+            result.suspicious.append(
+                VerificationFinding(
+                    code="PRIOR_REJECTION_STILL_ACTIVE",
+                    category="SUSPICIOUS",
+                    severity="SUSPICIOUS",
+                    summary=(
+                        f"This unchanged evidence pair was previously rejected by "
+                        f"{prior_pair_rejection.reviewer_actor_id} ({prior_pair_rejection.reason}). "
+                        "Re-running verification does not clear the rejection; replace the rejected "
+                        "evidence before reconsideration."
+                    ),
+                    details={"rejected_approval_id": prior_pair_rejection.approval_id},
+                )
+            )
+            result.supporting_reasons.append(
+                "Existing reviewer rejection persists for unchanged evidence pair; not re-queued as pending review."
+            )
+            result.recommended_next_action = (
+                "Upload replacement evidence for the rejected photo pair and run fresh verification."
+            )
+        elif prior_pair_info_req is not None:
+            result.supporting_reasons.append(
+                "Existing reviewer request for additional evidence persists for unchanged evidence pair."
+            )
+            result.recommended_next_action = (
+                "Upload clearer replacement evidence before running fresh verification."
+            )
+
         saved = self.repository.save_verification(result)
 
-        if human_review_required and self.review_bridge is not None:
+        if (
+            prior_pair_rejection is None
+            and prior_pair_info_req is None
+            and human_review_required
+            and self.review_bridge is not None
+        ):
             review_codes = ["FIELD_EVIDENCE_REVIEW_REQUIRED"] + sorted({f.code for f in suspicious})
             self.review_bridge.enqueue_evidence_review(
                 grievance_id=grievance_id,
@@ -1136,13 +1246,20 @@ class FieldVerificationService:
         requested_items: list[str],
         actor: ActorRef,
         policy: GrievancePolicySnapshot,
+        requested_from: str = "OFFICER_AFTER",
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Record an explicit request for additional/clearer evidence (never closes grievance)."""
-        _enforce_evidence_access(actor, policy, action="verify")
+        _enforce_evidence_access(
+            actor,
+            policy,
+            action="verify",
+            require_officer_department_scope=self.require_officer_department_scope,
+        )
         clean_reason = reason.strip()
         if len(clean_reason) < 5:
             raise ValueError("Please provide a clear reason (at least 5 characters) for requesting more evidence.")
+        target = requested_from if requested_from in {"OFFICER_AFTER", "CITIZEN_BEFORE", "BOTH"} else "OFFICER_AFTER"
         event_ts = _ensure_utc(now) or _utcnow()
         self._emit_audit(
             AuditRecordDraft(
@@ -1151,10 +1268,13 @@ class FieldVerificationService:
                 action="ADDITIONAL_EVIDENCE_REQUESTED",
                 entity_type="grievance",
                 entity_id=grievance_id,
-                reasoning_summary=f"Requested additional evidence ({', '.join(requested_items) or 'general clarity'}): {clean_reason}",
+                reasoning_summary=(
+                    f"Requested additional evidence from {target} "
+                    f"({', '.join(requested_items) or 'general clarity'}): {clean_reason}"
+                ),
                 policy_rule="E04_ADDITIONAL_EVIDENCE_REQUEST",
                 input_ref=public_reference,
-                output_ref="WAITING_FOR_EVIDENCE",
+                output_ref=f"WAITING_FOR_EVIDENCE:{target}",
                 result="PENDING",
                 timestamp=event_ts,
             )
@@ -1163,6 +1283,7 @@ class FieldVerificationService:
             "grievance_id": grievance_id,
             "public_reference": public_reference,
             "status": "ADDITIONAL_EVIDENCE_REQUESTED",
+            "requested_from": target,
             "requested_items": list(requested_items),
             "reason": clean_reason,
             "closes_grievance": False,
@@ -1178,6 +1299,7 @@ class FieldVerificationService:
         reason: str,
         actor: ActorRef,
         policy: GrievancePolicySnapshot,
+        evidence_target: str | None = None,
         now: datetime | None = None,
     ) -> ReviewApprovalRecord:
         """Pin a human-reviewer decision to the exact verification_id & evidence versions."""
@@ -1191,7 +1313,52 @@ class FieldVerificationService:
         if len(reason.strip()) < 5:
             raise ValueError("Review decision reason must be at least 5 characters.")
 
+        existing_decisions = self.repository.list_review_approvals_for_grievance(grievance_id)
+        already_decided = next(
+            (
+                a
+                for a in reversed(existing_decisions)
+                if a.verification_id == latest.verification_id
+                and a.before_evidence_id == latest.before_evidence_id
+                and a.after_evidence_id == latest.after_evidence_id
+            ),
+            None,
+        )
+        if already_decided is not None:
+            raise ValueError(
+                f"DECISION_ALREADY_RECORDED: A reviewer decision ({already_decided.decision}) has "
+                "already been recorded for this verification snapshot. Upload replacement evidence "
+                "and run fresh verification before reviewing again."
+            )
+        prior_pair_rejection = next(
+            (
+                a
+                for a in reversed(existing_decisions)
+                if a.before_evidence_id == latest.before_evidence_id
+                and a.after_evidence_id == latest.after_evidence_id
+                and a.decision == "REJECTED"
+            ),
+            None,
+        )
+        if prior_pair_rejection is not None:
+            raise ValueError(
+                f"EVIDENCE_PAIR_PREVIOUSLY_REJECTED: This exact BEFORE/AFTER evidence pair was "
+                f"already rejected by {prior_pair_rejection.reviewer_actor_id} "
+                f"({prior_pair_rejection.reason}). Replace the rejected evidence and run fresh "
+                "verification before reconsidering."
+            )
+
         event_ts = _ensure_utc(now) or _utcnow()
+        target_label = (
+            evidence_target
+            if evidence_target in {"OFFICER_AFTER", "CITIZEN_BEFORE", "BOTH"}
+            else None
+        )
+        formatted_reason = (
+            f"[Requested from: {target_label}] {reason.strip()}"
+            if (decision == "INFO_REQUESTED" and target_label and not reason.strip().startswith("[Requested from:"))
+            else reason.strip()
+        )
         approval = ReviewApprovalRecord(
             approval_id=str(uuid4()),
             grievance_id=grievance_id,
@@ -1202,7 +1369,7 @@ class FieldVerificationService:
             after_evidence_version=latest.after_evidence_version,
             reviewer_actor_id=actor.actor_id,
             decision=decision,  # type: ignore[arg-type]
-            reason=reason.strip(),
+            reason=formatted_reason,
             decided_at=event_ts,
         )
         saved = self.repository.save_review_approval(approval)
@@ -1299,6 +1466,65 @@ class FieldVerificationService:
                 active_evidence_versions=cur_versions,
             )
 
+        # Check pair-level reviewer decisions FIRST so re-running verification on an unchanged
+        # rejected (or info-requested) evidence pair NEVER resets it to "Pending human review".
+        approvals = self.repository.list_review_approvals_for_grievance(grievance_id)
+        cur_before_id = cur_before.evidence_id if cur_before else None
+        cur_after_id = cur_after.evidence_id if cur_after else None
+        pair_rejection = next(
+            (
+                a
+                for a in reversed(approvals)
+                if a.before_evidence_id == cur_before_id
+                and a.after_evidence_id == cur_after_id
+                and a.decision == "REJECTED"
+            ),
+            None,
+        )
+        if pair_rejection is not None:
+            return ResolutionGateEvaluation(
+                allowed=False,
+                blocking_reason_code="FIELD_VERIFICATION_REJECTED",
+                message=(
+                    f"Evidence rejected by reviewer ({pair_rejection.reason}). "
+                    "Re-running verification does not clear this rejection; upload replacement "
+                    "evidence and run fresh verification before resolving."
+                ),
+                requires_human_review=False,
+                active_verification_id=latest.verification_id,
+                active_evidence_versions=cur_versions,
+                latest_review_decision=pair_rejection.decision,
+                latest_review_reason=pair_rejection.reason,
+                latest_review_actor_id=pair_rejection.reviewer_actor_id,
+                latest_review_decided_at=pair_rejection.decided_at,
+            )
+        pair_info_requested = next(
+            (
+                a
+                for a in reversed(approvals)
+                if a.before_evidence_id == cur_before_id
+                and a.after_evidence_id == cur_after_id
+                and a.decision == "INFO_REQUESTED"
+            ),
+            None,
+        )
+        if pair_info_requested is not None:
+            return ResolutionGateEvaluation(
+                allowed=False,
+                blocking_reason_code="ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER",
+                message=(
+                    f"Reviewer requested additional evidence ({pair_info_requested.reason}). "
+                    "Upload clearer replacement evidence and run fresh verification before resolving."
+                ),
+                requires_human_review=False,
+                active_verification_id=latest.verification_id,
+                active_evidence_versions=cur_versions,
+                latest_review_decision=pair_info_requested.decision,
+                latest_review_reason=pair_info_requested.reason,
+                latest_review_actor_id=pair_info_requested.reviewer_actor_id,
+                latest_review_decided_at=pair_info_requested.decided_at,
+            )
+
         if latest.outcome == "ADDITIONAL_EVIDENCE_REQUIRED":
             return ResolutionGateEvaluation(
                 allowed=False,
@@ -1310,25 +1536,75 @@ class FieldVerificationService:
 
         if latest.outcome == "HUMAN_REVIEW_REQUIRED":
             approvals = self.repository.list_review_approvals_for_grievance(grievance_id)
-            matching_approval = next(
+            matching_decision = next(
                 (
                     a
                     for a in reversed(approvals)
                     if a.verification_id == latest.verification_id
                     and a.before_evidence_id == latest.before_evidence_id
                     and a.after_evidence_id == latest.after_evidence_id
-                    and a.decision == "APPROVED"
                 ),
                 None,
             )
-            if matching_approval is None:
+            if matching_decision is None:
                 return ResolutionGateEvaluation(
                     allowed=False,
                     blocking_reason_code="FIELD_VERIFICATION_REVIEW_REQUIRED",
-                    message="Doubtful field evidence requires authorized Human Reviewer approval for the current evidence version before resolving.",
+                    message=(
+                        "Pending human review: doubtful field evidence requires authorized Human "
+                        "Reviewer approval for the current evidence version before resolving."
+                    ),
                     requires_human_review=True,
                     active_verification_id=latest.verification_id,
                     active_evidence_versions=cur_versions,
+                )
+            if matching_decision.decision == "REJECTED":
+                return ResolutionGateEvaluation(
+                    allowed=False,
+                    blocking_reason_code="FIELD_VERIFICATION_REJECTED",
+                    message=(
+                        f"Evidence rejected by reviewer ({matching_decision.reason}). "
+                        "Upload replacement evidence and run fresh verification before resolving."
+                    ),
+                    requires_human_review=False,
+                    active_verification_id=latest.verification_id,
+                    active_evidence_versions=cur_versions,
+                    latest_review_decision=matching_decision.decision,
+                    latest_review_reason=matching_decision.reason,
+                    latest_review_actor_id=matching_decision.reviewer_actor_id,
+                    latest_review_decided_at=matching_decision.decided_at,
+                )
+            if matching_decision.decision == "INFO_REQUESTED":
+                return ResolutionGateEvaluation(
+                    allowed=False,
+                    blocking_reason_code="ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER",
+                    message=(
+                        f"Reviewer requested additional evidence ({matching_decision.reason}). "
+                        "Upload clearer replacement evidence and run fresh verification before resolving."
+                    ),
+                    requires_human_review=False,
+                    active_verification_id=latest.verification_id,
+                    active_evidence_versions=cur_versions,
+                    latest_review_decision=matching_decision.decision,
+                    latest_review_reason=matching_decision.reason,
+                    latest_review_actor_id=matching_decision.reviewer_actor_id,
+                    latest_review_decided_at=matching_decision.decided_at,
+                )
+            if matching_decision.decision == "REASSIGNED":
+                return ResolutionGateEvaluation(
+                    allowed=False,
+                    blocking_reason_code="FIELD_VERIFICATION_REASSIGNED",
+                    message=(
+                        f"Evidence review was reassigned ({matching_decision.reason}). "
+                        "Replacement evidence and fresh verification/review are required before resolving."
+                    ),
+                    requires_human_review=True,
+                    active_verification_id=latest.verification_id,
+                    active_evidence_versions=cur_versions,
+                    latest_review_decision=matching_decision.decision,
+                    latest_review_reason=matching_decision.reason,
+                    latest_review_actor_id=matching_decision.reviewer_actor_id,
+                    latest_review_decided_at=matching_decision.decided_at,
                 )
 
         if policy.sensitive or policy.identity_hiding or not policy.auto_resolution_allowed:
@@ -1341,9 +1617,29 @@ class FieldVerificationService:
                 active_evidence_versions=cur_versions,
             )
 
+        approved_match = next(
+            (
+                a
+                for a in reversed(self.repository.list_review_approvals_for_grievance(grievance_id))
+                if a.verification_id == latest.verification_id
+                and a.before_evidence_id == latest.before_evidence_id
+                and a.after_evidence_id == latest.after_evidence_id
+                and a.decision == "APPROVED"
+            ),
+            None,
+        )
         return ResolutionGateEvaluation(
             allowed=True,
-            message="Field evidence checks satisfied (advisory only; does not independently certify physical repair).",
+            message=(
+                "Reviewer approved the current evidence pair (advisory; manual resolution still "
+                "requires officer verification)."
+                if approved_match is not None
+                else "Field evidence checks satisfied (advisory only; does not independently certify physical repair)."
+            ),
             active_verification_id=latest.verification_id,
             active_evidence_versions=cur_versions,
+            latest_review_decision=approved_match.decision if approved_match else None,
+            latest_review_reason=approved_match.reason if approved_match else None,
+            latest_review_actor_id=approved_match.reviewer_actor_id if approved_match else None,
+            latest_review_decided_at=approved_match.decided_at if approved_match else None,
         )

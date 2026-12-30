@@ -36,6 +36,7 @@ import type {
   EvidenceRole,
   FieldVerificationResult,
   ResolutionGateEvaluation,
+  ReviewApprovalRecord,
   VerificationFinding,
 } from '../../types/fieldVerification';
 import { EvidenceImagePreview } from './EvidenceImagePreview';
@@ -101,6 +102,7 @@ export function FieldVerificationPanel({
 
   const [evidence, setEvidence] = useState<EvidencePublicOut[]>([]);
   const [verifications, setVerifications] = useState<FieldVerificationResult[]>([]);
+  const [approvals, setApprovals] = useState<ReviewApprovalRecord[]>([]);
   const [gate, setGate] = useState<ResolutionGateEvaluation | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploadingRole, setUploadingRole] = useState<EvidenceRole | null>(null);
@@ -116,14 +118,16 @@ export function FieldVerificationPanel({
     setLoading(true);
     setError(null);
     try {
-      const [evRows, verRows, gateRes] = await Promise.all([
+      const [evRows, verRows, gateRes, approvalRows] = await Promise.all([
         fieldVerificationService.listEvidence(grievanceIdOrRef, authRole, false),
         fieldVerificationService.getVerifications(grievanceIdOrRef, authRole, false),
         fieldVerificationService.getResolutionGate(grievanceIdOrRef, authRole),
+        fieldVerificationService.getReviewApprovals(grievanceIdOrRef, authRole).catch(() => [] as ReviewApprovalRecord[]),
       ]);
-      setEvidence(evRows);
-      setVerifications(verRows);
+      setEvidence(Array.isArray(evRows) ? evRows : []);
+      setVerifications(Array.isArray(verRows) ? verRows : []);
       setGate(gateRes);
+      setApprovals(Array.isArray(approvalRows) ? approvalRows : []);
       onGateChange?.(gateRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : copy.officer.verificationErrorFallback);
@@ -262,7 +266,7 @@ export function FieldVerificationPanel({
               evidenceId={rec.evidence_id}
               authRole={authRole}
               alt={`${label} v${rec.evidence_version}`}
-              className="h-44 w-full object-cover"
+              className="h-48 w-full bg-slate-100 object-contain dark:bg-slate-950"
             />
             <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
               <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px]">
@@ -410,9 +414,32 @@ export function FieldVerificationPanel({
               {copy.officer.gateInvalidatedNote}
             </p>
           ) : null}
-          {gate.requires_human_review ? (
+          {gate.blocking_reason_code === 'FIELD_VERIFICATION_REJECTED' ? (
+            <p className="font-semibold text-rose-800 dark:text-rose-200">
+              {copy.officer.gateRejectedNote}
+            </p>
+          ) : gate.blocking_reason_code === 'ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER' ? (
+            <p className="font-semibold text-amber-900 dark:text-amber-200">
+              {copy.officer.gateInfoRequestedNote}
+            </p>
+          ) : gate.blocking_reason_code === 'FIELD_VERIFICATION_REASSIGNED' ? (
+            <p className="font-semibold text-amber-900 dark:text-amber-200">
+              {copy.officer.gateReassignedNote}
+            </p>
+          ) : gate.allowed && gate.latest_review_decision === 'APPROVED' ? (
+            <p className="font-semibold text-emerald-800 dark:text-emerald-200">
+              {copy.officer.gateApprovedNote}
+            </p>
+          ) : gate.requires_human_review ? (
             <p className="font-semibold text-amber-900 dark:text-amber-200">
               {copy.officer.gateReviewPendingNote}
+            </p>
+          ) : null}
+          {gate.latest_review_decision ? (
+            <p className="text-[11px] opacity-90">
+              <strong>{gate.latest_review_decision}</strong>
+              {gate.latest_review_actor_id ? ` · ${gate.latest_review_actor_id}` : ''}
+              {gate.latest_review_reason ? ` — ${gate.latest_review_reason}` : ''}
             </p>
           ) : null}
         </div>
@@ -516,23 +543,34 @@ export function FieldVerificationPanel({
             </div>
           ) : null}
 
-          {latestVerification.similarity_matches.length > 0 ? (
-            <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3 text-xs space-y-1.5 dark:border-amber-500/40 dark:bg-amber-950/40">
-              <p className="font-bold text-amber-950 dark:text-amber-100">
-                {copy.officer.similarityTitle}
-              </p>
-              <ul className="space-y-1">
-                {latestVerification.similarity_matches.map((m, idx) => (
-                  <li key={`${m.match_kind}-${idx}`} className="text-amber-950/90 dark:text-amber-100/90">
-                    <span className="mr-1.5 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold dark:bg-slate-950/60">
-                      {m.match_kind}
-                    </span>
-                    <span>{m.explanation}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          {(() => {
+            const shownSuspiciousCodes = new Set(latestVerification.suspicious.map((s) => s.code));
+            const uniqueSimilarity = latestVerification.similarity_matches.filter((m) => {
+              // Avoid repeating identical BEFORE_AFTER_IDENTICAL / EXACT_SHA256 / POTENTIAL_CROP_NCC
+              // warnings verbatim when already shown in the Suspicious findings group above,
+              // unless the match adds cross-case / region context.
+              const alreadyListed = shownSuspiciousCodes.has(m.match_kind);
+              return !alreadyListed || Boolean(m.matched_region) || (!m.same_grievance && m.is_redacted);
+            });
+            if (uniqueSimilarity.length === 0) return null;
+            return (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3 text-xs space-y-1.5 dark:border-amber-500/40 dark:bg-amber-950/40">
+                <p className="font-bold text-amber-950 dark:text-amber-100">
+                  {copy.officer.similarityTitle}
+                </p>
+                <ul className="space-y-1">
+                  {uniqueSimilarity.map((m, idx) => (
+                    <li key={`${m.match_kind}-${idx}`} className="text-amber-950/90 dark:text-amber-100/90">
+                      <span className="mr-1.5 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold dark:bg-slate-950/60">
+                        {m.match_kind}
+                      </span>
+                      <span>{m.explanation}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
 
           <p className="text-xs text-slate-700 dark:text-slate-200">
             <strong>{copy.officer.recommendedActionLabel}:</strong>{' '}
@@ -580,7 +618,7 @@ export function FieldVerificationPanel({
         >
           <History className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {copy.officer.historyTitle} ({evidence.length} / {verifications.length})
+            {copy.officer.historyTitle} ({evidence.length} / {verifications.length} / {approvals.length})
           </span>
           {historyOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
@@ -627,6 +665,43 @@ export function FieldVerificationPanel({
                     <span className="font-semibold">{copy.outcomes[v.outcome]}</span>
                   </div>
                 ))}
+                {approvals.length > 0 ? (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {copy.officer.reviewHistoryTitle}
+                    </p>
+                    {approvals.map((a) => (
+                      <div
+                        key={a.approval_id}
+                        className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 space-y-0.5 dark:border-amber-500/30 dark:bg-amber-950/30"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[10px]">
+                            {a.verification_id.slice(0, 8)} · B:v{a.before_evidence_version ?? '—'} / A:v
+                            {a.after_evidence_version ?? '—'}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              a.decision === 'APPROVED'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                                : a.decision === 'REJECTED'
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200'
+                            }`}
+                          >
+                            {a.decision}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-700 dark:text-slate-200">
+                          {a.reason}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {a.reviewer_actor_id} · {new Date(a.decided_at).toLocaleString()}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </>
             )}
           </div>

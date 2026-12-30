@@ -255,6 +255,7 @@ class FieldVerificationResult(BaseModel):
         "UNAVAILABLE_FALLBACK",
         "FAILED_FALLBACK",
     ] = "NOT_INVOKED"
+    linked_review_id: str | None = None
     matched: list[VerificationFinding] = Field(default_factory=list)
     appeared_changed: list[VerificationFinding] = Field(default_factory=list)
     suspicious: list[VerificationFinding] = Field(default_factory=list)
@@ -282,6 +283,7 @@ class ReviewApprovalRecord(BaseModel):
     approval_id: str
     grievance_id: str
     verification_id: str
+    linked_review_id: str | None = None
     before_evidence_id: str | None = None
     before_evidence_version: int | None = None
     after_evidence_id: str | None = None
@@ -304,3 +306,7 @@ class ResolutionGateEvaluation(BaseModel):
     approval_invalidated_by_new_evidence: bool = False
     active_verification_id: str | None = None
     active_evidence_versions: dict[str, int | None] = Field(default_factory=dict)
+    latest_review_decision: Literal["APPROVED", "REASSIGNED", "INFO_REQUESTED", "REJECTED"] | None = None
+    latest_review_reason: str | None = None
+    latest_review_actor_id: str | None = None
+    latest_review_decided_at: datetime | None = None

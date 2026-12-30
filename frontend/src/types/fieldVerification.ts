@@ -34,6 +34,8 @@ export type AiAssessmentStatus =
 
 export type EvidenceReviewDecision = 'APPROVED' | 'REASSIGNED' | 'INFO_REQUESTED' | 'REJECTED';
 
+export type EvidenceRequestTarget = 'OFFICER_AFTER' | 'CITIZEN_BEFORE' | 'BOTH';
+
 export interface EvidencePublicOut {
   evidence_id: string;
   grievance_id: string;
@@ -102,6 +104,7 @@ export interface FieldVerificationResult {
   human_review_required: boolean;
   additional_evidence_required: boolean;
   ai_assessment_status: AiAssessmentStatus;
+  linked_review_id?: string | null;
   matched: VerificationFinding[];
   appeared_changed: VerificationFinding[];
   suspicious: VerificationFinding[];
@@ -121,6 +124,7 @@ export interface ReviewApprovalRecord {
   approval_id: string;
   grievance_id: string;
   verification_id: string;
+  linked_review_id?: string | null;
   before_evidence_id: string | null;
   before_evidence_version: number | null;
   after_evidence_id: string | null;
@@ -143,6 +147,10 @@ export interface ResolutionGateEvaluation {
     after_version?: number | null;
     [key: string]: number | null | undefined;
   };
+  latest_review_decision?: EvidenceReviewDecision | null;
+  latest_review_reason?: string | null;
+  latest_review_actor_id?: string | null;
+  latest_review_decided_at?: string | null;
 }
 
 export interface AdditionalEvidenceResponse {

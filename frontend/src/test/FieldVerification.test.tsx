@@ -313,6 +313,8 @@ describe('Extension 04 — Field Verification & Anti-Spoofing Frontend', () => {
       screen.getByText(/AI assessment unavailable \(deterministic checks preserved\)/i)
     ).toBeInTheDocument();
     expect(screen.getAllByText(/BEFORE_AFTER_IDENTICAL/).length).toBeGreaterThanOrEqual(1);
+    // Dedup check: identical BEFORE_AFTER_IDENTICAL warning is NOT repeated inside Similarity section
+    expect(screen.queryByText(/Similarity \/ Potential Reuse Checks/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Location information unavailable/i)).toBeInTheDocument();
     expect(screen.getByText(/Capture timestamp unavailable/i)).toBeInTheDocument();
 
@@ -442,8 +444,349 @@ describe('Extension 04 — Field Verification & Anti-Spoofing Frontend', () => {
     expect(formatVerificationReasonCode('BEFORE_AFTER_IDENTICAL', 'en')).toBe(
       'BEFORE and AFTER images are identical'
     );
+    expect(formatVerificationReasonCode('FIELD_VERIFICATION_REJECTED', 'en')).toContain('rejected');
     expect(formatVerificationReasonCode('FUTURE_POLICY_RULE_XYZ', 'en')).toBe(
       'Future policy rule xyz'
     );
+    expect(formatVerificationReasonCode('CUSTOM_AI_GPS_EXIF_CHECK', 'en')).toBe(
+      'Custom AI GPS EXIF check'
+    );
+    expect(formatVerificationReasonCode('GPS_OUTSIDE_DISTRICT_ENVELOPE', 'en')).toContain('GPS');
+    expect(formatVerificationReasonCode('AI_UNCERTAINTY', 'en')).toContain('AI');
+  });
+
+  it('displays rejected resolution gate (not pending human review) and locks repeat reviewer decisions', async () => {
+    const rejectedGate: ResolutionGateEvaluation = {
+      allowed: false,
+      blocking_reason_code: 'FIELD_VERIFICATION_REJECTED',
+      message: 'Evidence rejected by reviewer (Blurry duplicate). Upload replacement evidence and run fresh verification before resolving.',
+      requires_human_review: false,
+      approval_invalidated_by_new_evidence: false,
+      active_verification_id: 'ver-1111-2222',
+      active_evidence_versions: { before_version: 1, after_version: 1 },
+      latest_review_decision: 'REJECTED',
+      latest_review_reason: 'Blurry duplicate.',
+      latest_review_actor_id: 'rev-1',
+      latest_review_decided_at: '2026-12-21T10:30:00Z',
+    };
+    const recordedApproval = [
+      {
+        approval_id: 'app-rej-1',
+        grievance_id: 'grv-1',
+        verification_id: 'ver-1111-2222',
+        before_evidence_id: 'ev-before-1',
+        before_evidence_version: 1,
+        after_evidence_id: 'ev-after-1',
+        after_evidence_version: 1,
+        reviewer_actor_id: 'rev-1',
+        decision: 'REJECTED',
+        reason: 'Blurry duplicate.',
+        decided_at: '2026-12-21T10:30:00Z',
+      },
+    ];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/content')) {
+        return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 });
+      }
+      if (url.includes('/field-verification/approvals')) {
+        return new Response(JSON.stringify(recordedApproval), { status: 200 });
+      }
+      if (url.includes('/field-verification/resolution-gate')) {
+        return new Response(JSON.stringify(rejectedGate), { status: 200 });
+      }
+      if (url.includes('/field-verification')) {
+        return new Response(JSON.stringify([SAMPLE_SUSPICIOUS_VER]), { status: 200 });
+      }
+      if (url.includes('/evidence')) {
+        return new Response(JSON.stringify([SAMPLE_BEFORE, SAMPLE_AFTER]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const panel = wrapWithLang(
+      <FieldVerificationPanel grievanceIdOrRef="GRV-2026-FV1" authRole="OFFICER" />
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText(/Evidence rejected by reviewer/i).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(screen.queryByText(/Pending human review/i)).not.toBeInTheDocument();
+    // Expand history to verify rejection reason is visible there too
+    fireEvent.click(screen.getByRole('button', { name: /Evidence & Verification History/i }));
+    expect(screen.getByText('Reviewer Decisions')).toBeInTheDocument();
+    expect(screen.getAllByText(/Blurry duplicate\./i).length).toBeGreaterThanOrEqual(2);
+    panel.unmount();
+
+    // Reviewer card must lock/hide decision buttons after rejection EVEN WHEN a newer
+    // verification_id exists for the unchanged (before_evidence_id, after_evidence_id) pair.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/content')) {
+        return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 });
+      }
+      if (url.includes('/field-verification/approvals')) {
+        return new Response(JSON.stringify(recordedApproval), { status: 200 });
+      }
+      if (url.includes('/field-verification?latest_only=true')) {
+        return new Response(
+          JSON.stringify([{ ...SAMPLE_SUSPICIOUS_VER, verification_id: 'ver-rerun-v2-unchanged' }]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    wrapWithLang(
+      <FieldVerificationReviewCard grievanceIdOrRef="GRV-2026-FV1" authRole="HUMAN_REVIEWER" />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Decision recorded for this verification snapshot: REJECTED/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Approve Evidence Pair/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reject Insufficient Evidence/i })).not.toBeInTheDocument();
+  });
+
+  it('shows GPS/timestamp metadata, defaults evidence request target to OFFICER_AFTER, and blocks general routing Resolve/Close when E04 gate rejects', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/content')) {
+        return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 });
+      }
+      if (url.includes('/evidence') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify([SAMPLE_BEFORE, SAMPLE_AFTER]), { status: 200 });
+      }
+      if (url.includes('/field-verification/approvals')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes('/field-verification/resolution-gate')) {
+        return new Response(
+          JSON.stringify({
+            allowed: false,
+            blocking_reason_code: 'FIELD_VERIFICATION_REJECTED',
+            message: 'Evidence rejected by reviewer. Upload replacement evidence.',
+            requires_human_review: false,
+            approval_invalidated_by_new_evidence: false,
+            active_verification_id: 'ver-1111-2222',
+            active_evidence_versions: { before_version: 1, after_version: 1 },
+            latest_review_decision: 'REJECTED',
+            latest_review_reason: 'Wrong location.',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/review-decision')) {
+        sentBodies.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            approval_id: 'app-info-1',
+            grievance_id: 'grv-1',
+            verification_id: 'ver-1111-2222',
+            before_evidence_id: 'ev-before-1',
+            before_evidence_version: 1,
+            after_evidence_id: 'ev-after-1',
+            after_evidence_version: 1,
+            reviewer_actor_id: 'rev-1',
+            decision: 'INFO_REQUESTED',
+            reason: '[Requested from: OFFICER_AFTER] Upload clearer AFTER repair photo.',
+            decided_at: '2026-12-21T10:25:00Z',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/field-verification?latest_only=true')) {
+        return new Response(JSON.stringify([SAMPLE_SUSPICIOUS_VER]), { status: 200 });
+      }
+      if (url.includes('/api/reviews')) {
+        return new Response(
+          JSON.stringify([
+            {
+              review_id: 'rev-routing-1',
+              grievance_id: 'grv-1',
+              public_reference: 'GRV-2026-FV1',
+              reason_codes: ['FIELD_EVIDENCE_REVIEW_REQUIRED'],
+              sensitive: false,
+              identity_hiding: false,
+              auto_close_blocked: false,
+              masked_complainant_label: 'Citizen',
+              decision: 'APPROVED',
+              reviewed_at: '2026-12-21T09:30:00Z',
+              created_at: '2026-12-21T09:00:00Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const card = wrapWithLang(
+      <FieldVerificationReviewCard grievanceIdOrRef="GRV-2026-FV1" authRole="HUMAN_REVIEWER" />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/EXIF Location: 19\.1500, 77\.3100/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Location information unavailable/i)).toBeInTheDocument();
+    const targetSelect = screen.getByLabelText(/Request additional evidence from/i) as HTMLSelectElement;
+    expect(targetSelect.value).toBe('OFFICER_AFTER');
+
+    fireEvent.change(screen.getByLabelText(/Reviewer decision reason/i), {
+      target: { value: 'Upload clearer AFTER repair photo.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Request Additional Evidence/i }));
+    await waitFor(() => {
+      expect(sentBodies).toHaveLength(1);
+    });
+    expect(sentBodies[0].evidence_target).toBe('OFFICER_AFTER');
+    card.unmount();
+
+    // Now mount HumanReviewDashboardPage and confirm general routing APPROVED cannot enable Resolve/Close
+    const { HumanReviewDashboardPage } = await import('../pages/human-review/HumanReviewDashboardPage');
+    wrapWithLang(<HumanReviewDashboardPage />);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/General routing is approved, but resolution\/closure remain blocked/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /resolve approved case/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /close approved case/i })).toBeDisabled();
+  });
+
+  it('keeps historical review card pinned to its own verification, photos, findings, and read-only decision', async () => {
+    const v1 = {
+      ...SAMPLE_SUSPICIOUS_VER,
+      verification_id: 'ver-v1-gps-0001',
+      linked_review_id: 'hr-v1-old',
+      before_evidence_id: 'ev-before-1',
+      before_evidence_version: 1,
+      after_evidence_id: 'ev-after-v1',
+      after_evidence_version: 1,
+      suspicious: [
+        {
+          code: 'GPS_MISMATCH_BEFORE_AFTER',
+          category: 'SUSPICIOUS',
+          severity: 'SUSPICIOUS',
+          summary: 'AFTER GPS is 370.20 km from BEFORE GPS.',
+          details: {},
+        },
+      ],
+      uncertain: [],
+    };
+    const v2 = {
+      ...SAMPLE_SUSPICIOUS_VER,
+      verification_id: 'ver-v2-dup-0002',
+      linked_review_id: 'hr-v2-new',
+      before_evidence_id: 'ev-before-1',
+      before_evidence_version: 1,
+      after_evidence_id: 'ev-after-v2',
+      after_evidence_version: 2,
+      suspicious: [
+        {
+          code: 'EXACT_SHA256',
+          category: 'SUSPICIOUS',
+          severity: 'SUSPICIOUS',
+          summary: 'Exact duplicate photo matched GRV-REAL-REPAIR.',
+          details: {},
+        },
+      ],
+      uncertain: [],
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/content')) {
+        return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 });
+      }
+      if (url.includes('/field-verification/approvals')) {
+        return new Response(
+          JSON.stringify([
+            {
+              approval_id: 'app-1',
+              grievance_id: 'grv-gps',
+              verification_id: 'ver-v1-gps-0001',
+              linked_review_id: 'hr-v1-old',
+              before_evidence_id: 'ev-before-1',
+              before_evidence_version: 1,
+              after_evidence_id: 'ev-after-v1',
+              after_evidence_version: 1,
+              reviewer_actor_id: 'reviewer_nanded',
+              decision: 'INFO_REQUESTED',
+              reason: 'Original v1 photo GPS is 370.20 km away.',
+              decided_at: '2026-12-29T23:52:00Z',
+            },
+            {
+              approval_id: 'app-2',
+              grievance_id: 'grv-gps',
+              verification_id: 'ver-v2-dup-0002',
+              linked_review_id: 'hr-v2-new',
+              before_evidence_id: 'ev-before-1',
+              before_evidence_version: 1,
+              after_evidence_id: 'ev-after-v2',
+              after_evidence_version: 2,
+              reviewer_actor_id: 'reviewer_nanded',
+              decision: 'REJECTED',
+              reason: 'Replacement v2 photo is identical to GRV-REAL-REPAIR.',
+              decided_at: '2026-12-30T00:04:09Z',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/field-verification/resolution-gate')) {
+        return new Response(JSON.stringify(BLOCKED_GATE), { status: 200 });
+      }
+      if (url.endsWith('/field-verification')) {
+        return new Response(JSON.stringify([v1, v2]), { status: 200 });
+      }
+      if (url.includes('/evidence')) {
+        return new Response(
+          JSON.stringify([
+            { ...SAMPLE_BEFORE, evidence_id: 'ev-before-1', evidence_version: 1, gps_lat: 19.155, gps_lon: 77.31 },
+            { ...SAMPLE_AFTER, evidence_id: 'ev-after-v1', evidence_version: 1, gps_lat: 18.5204, gps_lon: 73.8567 },
+            { ...SAMPLE_AFTER, evidence_id: 'ev-after-v2', evidence_version: 2, gps_lat: 19.1552, gps_lon: 77.3103 },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const oldView = wrapWithLang(
+      <FieldVerificationReviewCard
+        grievanceIdOrRef="GRV-REAL-GPS"
+        authRole="HUMAN_REVIEWER"
+        reviewId="hr-v1-old"
+        isHistorical={true}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/ver-v1-gps-0/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Previous Review · Read-Only/i)).toBeInTheDocument();
+    expect(screen.getByText(/AFTER v1/i)).toBeInTheDocument();
+    expect(screen.getByText(/370\.20 km from BEFORE GPS/i)).toBeInTheDocument();
+    expect(screen.getByText(/INFO_REQUESTED/i)).toBeInTheDocument();
+    expect(screen.queryByText(/ver-v2-dup-0/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/EXACT_SHA256/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/REJECTED/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve Evidence Pair/i })).not.toBeInTheDocument();
+    oldView.unmount();
+
+    wrapWithLang(
+      <FieldVerificationReviewCard
+        grievanceIdOrRef="GRV-REAL-GPS"
+        authRole="HUMAN_REVIEWER"
+        reviewId="hr-v2-new"
+        isHistorical={false}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/ver-v2-dup-0/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/AFTER v2/i)).toBeInTheDocument();
+    expect(screen.getByText(/Exact duplicate photo matched GRV-REAL-REPAIR/i)).toBeInTheDocument();
+    expect(screen.getByText(/REJECTED/i)).toBeInTheDocument();
+    expect(screen.queryByText(/ver-v1-gps-0/i)).not.toBeInTheDocument();
   });
 });

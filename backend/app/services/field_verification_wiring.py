@@ -149,6 +149,15 @@ class ExistingHumanReviewBridge:
             except Exception:
                 pass
             existing.reason_codes_json = json.dumps(merged_codes)
+            e04_reason = (
+                f"Extension 04 verification {verification.verification_id} flagged evidence for human review."
+            )
+            prior_parts = [
+                part.strip()
+                for part in (existing.reason or "").split("|")
+                if part.strip() and not part.strip().startswith("Extension 04 verification ")
+            ]
+            existing.reason = " | ".join([*prior_parts, e04_reason]) if prior_parts else e04_reason
             existing.version = int(existing.version) + 1
             review_id = existing.review_id
         else:
@@ -325,6 +334,7 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         reason: str,
         actor: ActorRef,
         policy: GrievancePolicySnapshot,
+        evidence_target: str | None = None,
         now: datetime | None = None,
     ) -> ReviewApprovalRecord:
         # Resolve linked HumanReview ID before lock acquisition so we follow the exact
@@ -367,6 +377,7 @@ class TransactionalFieldVerificationService(FieldVerificationService):
                     reason=reason,
                     actor=actor,
                     policy=policy,
+                    evidence_target=evidence_target,
                     now=now,
                 )
                 self._sync_linked_human_review(
@@ -376,6 +387,7 @@ class TransactionalFieldVerificationService(FieldVerificationService):
                     saved=saved,
                     actor=actor,
                     policy=policy,
+                    evidence_target=evidence_target,
                 )
                 self._db.commit()
                 return saved
@@ -392,13 +404,18 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         saved: ReviewApprovalRecord,
         actor: ActorRef,
         policy: GrievancePolicySnapshot,
+        evidence_target: str | None = None,
     ) -> None:
         """Transactionally synchronize linked HumanReview ONLY when no non-E04/sensitive holds remain."""
         if candidate_review_id is None:
             return
+        from app.db.models import FieldEvidenceApproval
         from app.services.grievance_service import ALLOWED_STATUS_TRANSITIONS
 
         review = lock_human_review_for_update(self._db, candidate_review_id)
+        approval_row = self._db.get(FieldEvidenceApproval, saved.approval_id)
+        if approval_row is not None and approval_row.linked_review_id is None:
+            approval_row.linked_review_id = candidate_review_id
         if review.grievance_id != grievance.grievance_id or review.decision != "PENDING":
             return
 
@@ -450,9 +467,23 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         review.reviewed_at = saved.decided_at
         review.version = int(review.version) + 1
 
+        # Determine compatible target status for INFO_REQUESTED:
+        # - OFFICER_AFTER (default when BEFORE exists or omitted): return to IN_PROGRESS so the
+        #   field officer supplies replacement repair evidence (NOT WAITING_FOR_CITIZEN!).
+        # - CITIZEN_BEFORE / BOTH: move to WAITING_FOR_CITIZEN with explicit ownership in history.
+        effective_target = (
+            evidence_target
+            if evidence_target in {"OFFICER_AFTER", "CITIZEN_BEFORE", "BOTH"}
+            else "OFFICER_AFTER"
+        )
+        info_req_status = (
+            "WAITING_FOR_CITIZEN"
+            if effective_target in {"CITIZEN_BEFORE", "BOTH"}
+            else "IN_PROGRESS"
+        )
         target_status_map = {
             "APPROVED": "IN_PROGRESS",
-            "INFO_REQUESTED": "WAITING_FOR_CITIZEN",
+            "INFO_REQUESTED": info_req_status,
             "REASSIGNED": "ASSIGNED",
             "REJECTED": "IN_PROGRESS",
         }
@@ -460,9 +491,18 @@ class TransactionalFieldVerificationService(FieldVerificationService):
         old_status = grievance.status
         if old_status == "HUMAN_REVIEW" and next_status in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
             grievance.status = next_status
-            if saved.decision == "APPROVED":
+            # Clear ONLY the E04-triggered HUMAN_REVIEW policy_decision on non-sensitive cases so
+            # subsequent direct resolution attempts hit the authoritative Extension 04 guard
+            # (FIELD_VERIFICATION_REJECTED / ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER) instead of
+            # the generic BR-03 pending-human-review error.
+            if saved.decision in {"APPROVED", "REJECTED", "INFO_REQUESTED"}:
                 grievance.policy_decision = "AUTO_ELIGIBLE"
             grievance.version = int(grievance.version) + 1
+            recipient_note = (
+                f" Requested from={effective_target}."
+                if saved.decision == "INFO_REQUESTED"
+                else ""
+            )
             self._db.add(
                 StatusHistory(
                     grievance_id=grievance.grievance_id,
@@ -472,7 +512,7 @@ class TransactionalFieldVerificationService(FieldVerificationService):
                     actor_id=actor.actor_id,
                     note=(
                         f"Linked field-evidence review {saved.decision} "
-                        f"(verification={verification_id}); grievance NOT auto-closed."
+                        f"(verification={verification_id});{recipient_note} grievance NOT auto-closed."
                     ),
                     created_at=saved.decided_at,
                 )
@@ -551,6 +591,7 @@ def build_production_fv_service(
         vision_client=vision_client,
         audit_sink=SqlAlchemyAuditSink(db),
         review_bridge=ExistingHumanReviewBridge(db),
+        require_officer_department_scope=app_settings.is_production(),
     )
 
 

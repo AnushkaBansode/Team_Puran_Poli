@@ -747,9 +747,25 @@ def _extract_subcrops(gray: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
+def _resize_antialiased(gray: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
+    """Anti-aliased grayscale resize using Pillow LANCZOS when installed; falls back to bilinear."""
+    in_h, in_w = gray.shape
+    if in_h == out_h and in_w == out_w:
+        return gray.astype(np.float32, copy=True)
+    if is_pillow_available():
+        from PIL import Image
+
+        arr_u8 = np.clip(np.round(gray), 0, 255).astype(np.uint8)
+        resized = Image.fromarray(arr_u8, mode="L").resize(
+            (out_w, out_h), Image.Resampling.LANCZOS
+        )
+        return np.asarray(resized, dtype=np.float32)
+    return _resize_bilinear(gray, out_h, out_w)
+
+
 def encode_thumbnail(gray: np.ndarray, size: int = 48) -> tuple[str, int, int]:
     """Compact grayscale thumbnail serialized as base64 uint8 for fast crop NCC comparison."""
-    small = np.clip(np.round(_resize_bilinear(gray, size, size)), 0, 255).astype(np.uint8)
+    small = np.clip(np.round(_resize_antialiased(gray, size, size)), 0, 255).astype(np.uint8)
     return base64.b64encode(small.tobytes()).decode("ascii"), size, size
 
 
@@ -836,7 +852,7 @@ def detect_cropped_copy_ncc(
         for scale in (0.55, 0.65, 0.75):
             sh = max(12, int(reference.shape[0] * scale))
             sw = max(12, int(reference.shape[1] * scale))
-            resized_cand = _resize_bilinear(candidate, sh, sw)
+            resized_cand = _resize_antialiased(candidate, sh, sw)
             score = _ncc_patch_in_image(resized_cand, reference)
             if score > best_score:
                 best_score = score

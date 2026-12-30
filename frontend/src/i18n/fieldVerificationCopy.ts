@@ -73,6 +73,11 @@ export interface FieldVerificationCopy {
     gateBlockedTitle: string;
     gateInvalidatedNote: string;
     gateReviewPendingNote: string;
+    gateRejectedNote: string;
+    gateInfoRequestedNote: string;
+    gateReassignedNote: string;
+    gateApprovedNote: string;
+    reviewHistoryTitle: string;
     matchedTitle: string;
     changedTitle: string;
     suspiciousTitle: string;
@@ -111,6 +116,19 @@ export interface FieldVerificationCopy {
     noAutoCloseNotice: string;
     noVerificationFound: string;
     unauthorizedNotice: string;
+    decisionLockedTitle: string;
+    decisionLockedHint: string;
+    requestTargetLabel: string;
+    requestTargetOfficerAfter: string;
+    requestTargetCitizenBefore: string;
+    requestTargetBoth: string;
+    evidenceBlockedResolveNote: string;
+    routingApprovedLabel: string;
+    classificationConfidenceNote: string;
+    currentReviewBadge: string;
+    historicalReviewBadge: string;
+    historicalReadOnlyNote: string;
+    historicalNoLinkedSnapshot: string;
   };
   reasonCodes: Record<string, string>;
 }
@@ -188,8 +206,13 @@ const EN: FieldVerificationCopy = {
     refreshBtn: 'Refresh',
     gateAllowedTitle: 'Resolution gate: evidence checks satisfied (advisory)',
     gateBlockedTitle: 'Resolution gate blocked',
-    gateInvalidatedNote: 'Evidence changed since the last verification. Previous approvals are invalidated.',
-    gateReviewPendingNote: 'Authorized Human Reviewer approval is required for the current evidence version.',
+    gateInvalidatedNote: 'Evidence changed since the last verification. Previous approvals are invalidated; run fresh verification.',
+    gateReviewPendingNote: 'Pending authorized Human Reviewer decision for the current evidence version.',
+    gateRejectedNote: 'Evidence rejected by reviewer. Upload replacement evidence and run fresh verification before resolving.',
+    gateInfoRequestedNote: 'Reviewer requested additional or clearer evidence before resolution can proceed.',
+    gateReassignedNote: 'Evidence review was reassigned; replacement evidence and fresh verification/review are required.',
+    gateApprovedNote: 'Current evidence pair approved by authorized Human Reviewer (manual resolution still required).',
+    reviewHistoryTitle: 'Reviewer Decisions',
     matchedTitle: 'Matched Evidence Indicators',
     changedTitle: 'Observed Changes',
     suspiciousTitle: 'Needs Review (Potential Reuse / Conflict)',
@@ -230,6 +253,21 @@ const EN: FieldVerificationCopy = {
     noAutoCloseNotice: 'Approving evidence NEVER automatically closes the grievance.',
     noVerificationFound: 'No field verification snapshot is attached to this grievance yet.',
     unauthorizedNotice: 'Only an authorized HUMAN_REVIEWER or District Admin may record evidence review decisions.',
+    decisionLockedTitle: 'Decision recorded for this verification snapshot',
+    decisionLockedHint: 'Repeated decisions on the same verification ID are blocked. Upload replacement evidence and run fresh verification to re-review.',
+    requestTargetLabel: 'Request additional evidence from',
+    requestTargetOfficerAfter: 'Field Officer (replacement AFTER repair photo)',
+    requestTargetCitizenBefore: 'Citizen (original BEFORE issue photo)',
+    requestTargetBoth: 'Both Citizen and Field Officer',
+    evidenceBlockedResolveNote: 'General routing is approved, but resolution/closure remain blocked by the field evidence gate.',
+    routingApprovedLabel: 'Routing Review',
+    classificationConfidenceNote: 'Classification Confidence',
+    currentReviewBadge: 'Current Review',
+    historicalReviewBadge: 'Previous Review · Read-Only',
+    historicalReadOnlyNote:
+      'Superseded by a newer review for this grievance. Displayed for audit history only; decisions are disabled.',
+    historicalNoLinkedSnapshot:
+      'No archived field verification snapshot is directly linked to this historical review.',
   },
   reasonCodes: {
     FIELD_EVIDENCE_REVIEW_REQUIRED: 'Field evidence requires human review',
@@ -238,6 +276,33 @@ const EN: FieldVerificationCopy = {
     EVIDENCE_UPDATED_REVERIFICATION_REQUIRED: 'Evidence updated — re-verification required',
     ADDITIONAL_EVIDENCE_REQUIRED: 'Additional or clearer evidence requested',
     FIELD_VERIFICATION_REVIEW_REQUIRED: 'Pending human review of doubtful evidence',
+    FIELD_VERIFICATION_REJECTED: 'Evidence rejected — replacement & fresh verification required',
+    ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER: 'Additional evidence requested by reviewer',
+    FIELD_VERIFICATION_REASSIGNED: 'Evidence review reassigned — fresh review required',
+    DETERMINISTIC_FORENSIC_OVERRIDE: 'Deterministic forensic conflict overrode advisory AI text',
+    PRIOR_REJECTION_STILL_ACTIVE: 'Prior reviewer rejection remains active for this unchanged pair',
+    GPS_MISMATCH_BEFORE_AFTER: 'GPS location mismatch between BEFORE and AFTER photos',
+    GPS_MISMATCH_COMPLAINT_LOCATION: 'Photo GPS location differs from complaint area',
+    GPS_OUTSIDE_DISTRICT_ENVELOPE: 'Photo GPS coordinates lie outside Nanded district',
+    NEAR_DUPLICATE_HASH: 'Potential near-duplicate (resized or recompressed) photo',
+    EXACT_SHA256: 'Exact duplicate photograph (identical file hash)',
+    POTENTIAL_CROP_NCC: 'Potential cropped or zoomed copy detected',
+    POTENTIAL_CROP_SUBHASH: 'Potential cropped region match detected',
+    MISSING_CAPTURE_TIMESTAMP: 'Capture timestamp unavailable in photo metadata',
+    MISSING_GPS_METADATA: 'GPS location unavailable in photo metadata',
+    AFTER_IMAGE_QUALITY_LOW: 'AFTER photo quality or clarity appears insufficient',
+    BEFORE_IMAGE_QUALITY_LOW: 'BEFORE photo quality or clarity appears insufficient',
+    AI_UNCERTAINTY: 'AI visual assessment uncertainty',
+    AI_VISION_BLOCKED_SENSITIVE: 'External AI skipped to protect sensitive evidence',
+    AI_VISION_UNAVAILABLE: 'AI visual comparison unavailable',
+    AI_VISION_FAILED: 'AI visual comparison failed safely',
+    AI_REPAIR_CONSISTENT_ADVISORY: 'AI observation consistent with repair (advisory)',
+    AI_VISUAL_MISMATCH: 'AI visual mismatch detected (advisory)',
+    AI_NO_REPAIR_CHANGE_VISIBLE: 'AI did not observe visible repair changes',
+    PROMPT_INJECTION_IN_EVIDENCE: 'Instruction-like text detected inside complaint or photo',
+    SENSITIVE_CATEGORY: 'Sensitive category — mandatory human review',
+    IDENTITY_HIDING_ENABLED: 'Identity masking enabled for citizen protection',
+    LOW_CLASSIFICATION_CONFIDENCE: 'Low NLP classification confidence',
     SENSITIVE_POLICY_RESTRICTION_ACTIVE: 'Sensitive case policy restriction active',
     AI_CANNOT_CERTIFY_REPAIR: 'AI findings alone cannot certify repair',
     BEFORE_AFTER_IDENTICAL: 'BEFORE and AFTER images are identical',
@@ -326,8 +391,13 @@ const HI: FieldVerificationCopy = {
     refreshBtn: 'ताज़ा करें',
     gateAllowedTitle: 'निस्तारण गेट: साक्ष्य जांच पूर्ण (सलाहकारी)',
     gateBlockedTitle: 'निस्तारण गेट अवरुद्ध है',
-    gateInvalidatedNote: 'पिछले सत्यापन के बाद साक्ष्य बदले गए हैं। पूर्व स्वीकृतियाँ अमान्य हो गई हैं।',
-    gateReviewPendingNote: 'वर्तमान साक्ष्य संस्करण के लिए अधिकृत मानव समीक्षक की स्वीकृति आवश्यक है।',
+    gateInvalidatedNote: 'पिछले सत्यापन के बाद साक्ष्य बदले गए हैं। पूर्व स्वीकृतियाँ अमान्य हैं; पुनः सत्यापन चलाएँ।',
+    gateReviewPendingNote: 'वर्तमान साक्ष्य संस्करण के लिए अधिकृत मानव समीक्षक का निर्णय लंबित है।',
+    gateRejectedNote: 'समीक्षक द्वारा साक्ष्य अस्वीकार किया गया। निस्तारण से पहले नया साक्ष्य अपलोड कर पुनः सत्यापन चलाएँ।',
+    gateInfoRequestedNote: 'समीक्षक ने निस्तारण से पहले अतिरिक्त या स्पष्ट साक्ष्य मांगा है।',
+    gateReassignedNote: 'साक्ष्य समीक्षा पुनः आवंटित की गई है; नया साक्ष्य और पुनः सत्यापन आवश्यक है।',
+    gateApprovedNote: 'वर्तमान साक्ष्य जोड़ी समीक्षक द्वारा स्वीकृत है (अंतिम निस्तारण मैनुअल रहेगा)।',
+    reviewHistoryTitle: 'समीक्षक निर्णय',
     matchedTitle: 'मेल खाने वाले संकेतक',
     changedTitle: 'देखे गए परिवर्तन',
     suspiciousTitle: 'समीक्षा आवश्यक (संभावित पुनः उपयोग / अंतर)',
@@ -368,6 +438,21 @@ const HI: FieldVerificationCopy = {
     noAutoCloseNotice: 'साक्ष्य स्वीकृति से शिकायत स्वतः बंद नहीं होती।',
     noVerificationFound: 'इस शिकायत से अभी कोई फ़ील्ड सत्यापन रिकॉर्ड नहीं जुड़ा है।',
     unauthorizedNotice: 'केवल अधिकृत HUMAN_REVIEWER या जिला प्रशासक साक्ष्य निर्णय दर्ज कर सकते हैं।',
+    decisionLockedTitle: 'इस सत्यापन के लिए निर्णय पहले से दर्ज है',
+    decisionLockedHint: 'एक ही सत्यापन ID पर दोबारा निर्णय की अनुमति नहीं है। पुनः समीक्षा हेतु नया साक्ष्य अपलोड कर सत्यापन चलाएँ।',
+    requestTargetLabel: 'अतिरिक्त साक्ष्य किससे मांगें',
+    requestTargetOfficerAfter: 'फ़ील्ड अधिकारी (मरम्मत बाद की नई फ़ोटो)',
+    requestTargetCitizenBefore: 'नागरिक (मूल शिकायत की पहले वाली फ़ोटो)',
+    requestTargetBoth: 'नागरिक और फ़ील्ड अधिकारी दोनों',
+    evidenceBlockedResolveNote: 'सामान्य रूटिंग स्वीकृत है, लेकिन फ़ील्ड साक्ष्य गेट के कारण निस्तारण/बंद करना अवरुद्ध है।',
+    routingApprovedLabel: 'रूटिंग समीक्षा',
+    classificationConfidenceNote: 'वर्गीकरण विश्वास स्तर',
+    currentReviewBadge: 'वर्तमान समीक्षा',
+    historicalReviewBadge: 'पिछली समीक्षा · केवल पठनीय',
+    historicalReadOnlyNote:
+      'इस शिकायत के लिए नई समीक्षा उपलब्ध है। यह केवल ऑडिट इतिहास के लिए है; निर्णय अक्षम हैं।',
+    historicalNoLinkedSnapshot:
+      'इस ऐतिहासिक समीक्षा से कोई संग्रहित फ़ील्ड सत्यापन रिकॉर्ड सीधे नहीं जुड़ा है।',
   },
   reasonCodes: {
     FIELD_EVIDENCE_REVIEW_REQUIRED: 'फ़ील्ड साक्ष्य के लिए मानव समीक्षा आवश्यक',
@@ -376,6 +461,11 @@ const HI: FieldVerificationCopy = {
     EVIDENCE_UPDATED_REVERIFICATION_REQUIRED: 'साक्ष्य बदला गया — पुनः सत्यापन आवश्यक',
     ADDITIONAL_EVIDENCE_REQUIRED: 'अतिरिक्त या स्पष्ट साक्ष्य मांगा गया',
     FIELD_VERIFICATION_REVIEW_REQUIRED: 'संदेहास्पद साक्ष्य की मानव समीक्षा लंबित',
+    FIELD_VERIFICATION_REJECTED: 'साक्ष्य अस्वीकार — नया साक्ष्य व पुनः सत्यापन आवश्यक',
+    ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER: 'समीक्षक द्वारा अतिरिक्त साक्ष्य मांगा गया',
+    FIELD_VERIFICATION_REASSIGNED: 'साक्ष्य समीक्षा पुनः आवंटित — नई समीक्षा आवश्यक',
+    DETERMINISTIC_FORENSIC_OVERRIDE: 'निर्धारित फ़ोरेंसिक विरोध ने AI सलाह को अधिरोहित किया',
+    PRIOR_REJECTION_STILL_ACTIVE: 'अपरिवर्तित साक्ष्य जोड़ी के लिए पूर्व अस्वीकृति सक्रिय है',
     SENSITIVE_POLICY_RESTRICTION_ACTIVE: 'संवेदनशील नीति प्रतिबंध सक्रिय',
     AI_CANNOT_CERTIFY_REPAIR: 'केवल AI निष्कर्ष मरम्मत प्रमाणित नहीं कर सकते',
     BEFORE_AFTER_IDENTICAL: 'पहले और बाद की फ़ोटो बिल्कुल समान हैं',
@@ -464,8 +554,13 @@ const MR: FieldVerificationCopy = {
     refreshBtn: 'ताजे करा',
     gateAllowedTitle: 'निवारण गेट: पुरावे तपासण्या पूर्ण (सल्लागार)',
     gateBlockedTitle: 'निवारण गेट अडवलेले आहे',
-    gateInvalidatedNote: 'मागील पडताळणीनंतर पुरावे बदलले आहेत. पूर्वीच्या मंजुऱ्या अवैध ठरल्या आहेत.',
-    gateReviewPendingNote: 'सध्याच्या पुरावा आवृत्तीसाठी अधिकृत मानवी समीक्षकाची मंजुरी आवश्यक आहे.',
+    gateInvalidatedNote: 'मागील पडताळणीनंतर पुरावे बदलले आहेत. पूर्वीच्या मंजुऱ्या अवैध आहेत; पुन्हा पडताळणी चालवा.',
+    gateReviewPendingNote: 'सध्याच्या पुरावा आवृत्तीसाठी अधिकृत मानवी समीक्षकाचा निर्णय प्रलंबित आहे.',
+    gateRejectedNote: 'समीक्षकाने पुरावा नाकारला आहे. निवारणापूर्वी नवीन पुरावा अपलोड करून पुन्हा पडताळणी चालवा.',
+    gateInfoRequestedNote: 'समीक्षकाने निवारणापूर्वी अतिरिक्त किंवा स्पष्ट पुरावे मागितले आहेत.',
+    gateReassignedNote: 'पुरावा पुनरावलोकन पुन्हा सोपवले आहे; नवीन पुरावे व पडताळणी आवश्यक आहे.',
+    gateApprovedNote: 'सध्याची पुरावा जोडी समीक्षकाने मंजूर केली आहे (निवारण मॅन्युअलच राहील).',
+    reviewHistoryTitle: 'समीक्षक निर्णय',
     matchedTitle: 'जुळणारे निर्देशक',
     changedTitle: 'दिसून आलेले बदल',
     suspiciousTitle: 'पुनरावलोकन आवश्यक (संभाव्य पुनर्वापर / तफावत)',
@@ -506,6 +601,21 @@ const MR: FieldVerificationCopy = {
     noAutoCloseNotice: 'पुरावा मंजुरीमुळे तक्रार आपोआप बंद होत नाही.',
     noVerificationFound: 'या तक्रारीसाठी अद्याप फील्ड पडताळणी नोंद उपलब्ध नाही.',
     unauthorizedNotice: 'फक्त अधिकृत HUMAN_REVIEWER किंवा जिल्हा प्रशासक पुरावा निर्णय नोंदवू शकतात.',
+    decisionLockedTitle: 'या पडताळणीसाठी निर्णय आधीच नोंदवला आहे',
+    decisionLockedHint: 'एकाच पडताळणी ID वर पुन्हा निर्णय देता येत नाही. पुन्हा पुनरावलोकनासाठी नवीन पुरावे अपलोड करून पडताळणी चालवा.',
+    requestTargetLabel: 'अतिरिक्त पुरावे कोणाकडे मागायचे',
+    requestTargetOfficerAfter: 'फील्ड अधिकारी (दुरुस्तीनंतरचा नवीन फोटो)',
+    requestTargetCitizenBefore: 'नागरिक (मूळ तक्रारीचा पूर्वीचा फोटो)',
+    requestTargetBoth: 'नागरिक आणि फील्ड अधिकारी दोघेही',
+    evidenceBlockedResolveNote: 'सामान्य रूटिंग मंजूर आहे, पण फील्ड पुरावा गेटमुळे निवारण/बंद करणे अडवले आहे.',
+    routingApprovedLabel: 'रूटिंग पुनरावलोकन',
+    classificationConfidenceNote: 'वर्गीकरण आत्मविश्वास स्तर',
+    currentReviewBadge: 'सध्याचे पुनरावलोकन',
+    historicalReviewBadge: 'पूर्वीचे पुनरावलोकन · फक्त वाचण्यासाठी',
+    historicalReadOnlyNote:
+      'या तक्रारीसाठी नवीन पुनरावलोकन उपलब्ध आहे. हे केवळ ऑडिट इतिहासासाठी आहे; निर्णय अक्षम केले आहेत.',
+    historicalNoLinkedSnapshot:
+      'या ऐतिहासिक पुनरावलोकनाशी कोणताही संग्रहित फील्ड पडताळणी स्नॅपशॉट थेट जोडलेला नाही.',
   },
   reasonCodes: {
     FIELD_EVIDENCE_REVIEW_REQUIRED: 'फील्ड पुराव्यासाठी मानवी पुनरावलोकन आवश्यक',
@@ -514,6 +624,11 @@ const MR: FieldVerificationCopy = {
     EVIDENCE_UPDATED_REVERIFICATION_REQUIRED: 'पुरावे बदलले — पुन्हा पडताळणी आवश्यक',
     ADDITIONAL_EVIDENCE_REQUIRED: 'अतिरिक्त किंवा स्पष्ट पुरावे मागवले',
     FIELD_VERIFICATION_REVIEW_REQUIRED: 'संशयित पुराव्याचे मानवी पुनरावलोकन प्रलंबित',
+    FIELD_VERIFICATION_REJECTED: 'पुरावा नाकारला — नवीन पुरावे व पुन्हा पडताळणी आवश्यक',
+    ADDITIONAL_EVIDENCE_REQUESTED_BY_REVIEWER: 'समीक्षकाने अतिरिक्त पुरावे मागितले',
+    FIELD_VERIFICATION_REASSIGNED: 'पुरावा पुनरावलोकन पुन्हा सोपवले — नवीन पुनरावलोकन आवश्यक',
+    DETERMINISTIC_FORENSIC_OVERRIDE: 'निर्धारित फॉरेन्सिक विसंगतीने AI सल्ल्यावर मात केली',
+    PRIOR_REJECTION_STILL_ACTIVE: 'अपरिवर्तित पुरावा जोडीसाठी पूर्वीची नकारणी सक्रिय आहे',
     SENSITIVE_POLICY_RESTRICTION_ACTIVE: 'संवेदनशील धोरण निर्बंध सक्रिय',
     AI_CANNOT_CERTIFY_REPAIR: 'फक्त AI निष्कर्ष दुरुस्ती प्रमाणित करू शकत नाहीत',
     BEFORE_AFTER_IDENTICAL: 'पूर्वी आणि नंतरचे फोटो एकसारखेच आहेत',
@@ -544,7 +659,24 @@ export function formatVerificationReasonCode(code: string, lang: SupportedLangua
   if (copy.reasonCodes[code]) {
     return copy.reasonCodes[code];
   }
-  return code.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (ch) => ch.toUpperCase());
+  const ACRONYMS: Record<string, string> = {
+    ai: 'AI',
+    gps: 'GPS',
+    exif: 'EXIF',
+    sha256: 'SHA-256',
+    ncc: 'NCC',
+    nlp: 'NLP',
+    sla: 'SLA',
+    e04: 'E04',
+    id: 'ID',
+  };
+  return code
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .split(' ')
+    .filter(Boolean)
+    .map((word, idx) => ACRONYMS[word] ?? (idx === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word))
+    .join(' ');
 }
 
 export function formatAiAssessmentStatus(

@@ -60,6 +60,7 @@ class AdditionalEvidenceRequest(BaseModel):
 
     reason: str = Field(min_length=5, max_length=1000)
     requested_items: list[str] = Field(default_factory=list, max_length=10)
+    requested_from: Literal["OFFICER_AFTER", "CITIZEN_BEFORE", "BOTH"] = "OFFICER_AFTER"
 
 
 class EvidenceReviewDecisionRequest(BaseModel):
@@ -67,6 +68,7 @@ class EvidenceReviewDecisionRequest(BaseModel):
 
     decision: Literal["APPROVED", "REASSIGNED", "INFO_REQUESTED", "REJECTED"]
     reason: str = Field(min_length=5, max_length=1500)
+    evidence_target: Literal["OFFICER_AFTER", "CITIZEN_BEFORE", "BOTH"] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -264,6 +266,26 @@ def get_verification_results(
     return items
 
 
+@router.get("/grievances/{id_or_ref}/field-verification/approvals", response_model=list[ReviewApprovalRecord])
+def get_verification_approvals(
+    response: Response,
+    actor: ActorRef = Depends(get_fv_actor),
+    svc: FieldVerificationService = Depends(get_fv_service),
+    case_ctx: GrievanceCaseContext = Depends(resolve_fv_case),
+) -> list[ReviewApprovalRecord]:
+    _apply_private_headers(response)
+    try:
+        svc.list_authorized_evidence(
+            grievance_id=case_ctx.grievance_id,
+            actor=actor,
+            policy=case_ctx.policy,
+            citizen_owner_id=case_ctx.citizen_owner_id,
+        )
+    except EvidenceAccessError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return svc.repository.list_review_approvals_for_grievance(case_ctx.grievance_id)
+
+
 @router.post("/grievances/{id_or_ref}/field-verification/request-evidence")
 def request_more_evidence_endpoint(
     payload: AdditionalEvidenceRequest,
@@ -279,6 +301,7 @@ def request_more_evidence_endpoint(
             public_reference=case_ctx.public_reference,
             reason=payload.reason,
             requested_items=payload.requested_items,
+            requested_from=payload.requested_from,
             actor=actor,
             policy=case_ctx.policy,
         )
@@ -307,6 +330,7 @@ def submit_evidence_review_decision(
             verification_id=verification_id,
             decision=payload.decision,
             reason=payload.reason,
+            evidence_target=payload.evidence_target,
             actor=actor,
             policy=case_ctx.policy,
         )

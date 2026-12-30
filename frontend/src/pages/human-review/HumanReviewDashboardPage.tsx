@@ -28,6 +28,11 @@ import {
 } from '../../components/common/StatusBadges';
 import { FieldVerificationReviewCard } from '../../components/field-verification/FieldVerificationReviewCard';
 import {
+  formatVerificationReasonCode,
+  getFieldVerificationCopy,
+} from '../../i18n/fieldVerificationCopy';
+import type { ResolutionGateEvaluation } from '../../types/fieldVerification';
+import {
   Breadcrumbs,
   ConfirmationModal,
   DateRangeFilter,
@@ -42,7 +47,8 @@ import {
 type DecisionChoice = 'APPROVED' | 'REASSIGNED' | 'INFO_REQUESTED';
 
 export function HumanReviewDashboardPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const fvCopy = getFieldVerificationCopy(language);
   const [tasks, setTasks] = useState<HumanReviewTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,8 +62,11 @@ export function HumanReviewDashboardPage() {
 
   const [notesByReview, setNotesByReview] = useState<Record<string, string>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [errorByReview, setErrorByReview] = useState<Record<string, string | null>>({});
+  const [feedbackByReview, setFeedbackByReview] = useState<Record<string, string | null>>({});
+  const [evidenceGateByReview, setEvidenceGateByReview] = useState<
+    Record<string, ResolutionGateEvaluation | null>
+  >({});
 
   const [pendingDecision, setPendingDecision] = useState<{
     task: HumanReviewTask;
@@ -114,6 +123,32 @@ export function HumanReviewDashboardPage() {
     });
   }, [categoryFilter, fromDate, search, statusFilter, tasks, toDate]);
 
+  const { latestReviewIdByGrievance, reviewCountByGrievance } = useMemo(() => {
+    const latestMap = new Map<string, HumanReviewTask>();
+    const countMap = new Map<string, number>();
+    for (const task of tasks) {
+      countMap.set(task.grievance_id, (countMap.get(task.grievance_id) ?? 0) + 1);
+      const prev = latestMap.get(task.grievance_id);
+      if (!prev) {
+        latestMap.set(task.grievance_id, task);
+        continue;
+      }
+      const prevCreated = Date.parse(prev.created_at) || 0;
+      const currCreated = Date.parse(task.created_at) || 0;
+      const currNewer =
+        currCreated > prevCreated ||
+        (currCreated === prevCreated && task.status === 'PENDING' && prev.status !== 'PENDING') ||
+        (currCreated === prevCreated &&
+          (Date.parse(task.reviewed_at || '') || 0) > (Date.parse(prev.reviewed_at || '') || 0));
+      if (currNewer) {
+        latestMap.set(task.grievance_id, task);
+      }
+    }
+    const idMap = new Map<string, string>();
+    latestMap.forEach((v, k) => idMap.set(k, v.review_id));
+    return { latestReviewIdByGrievance: idMap, reviewCountByGrievance: countMap };
+  }, [tasks]);
+
   const categoryOptions = Array.from(new Set(tasks.map((tItem) => tItem.category_label))).map(
     (c) => ({ value: c, label: c })
   );
@@ -127,8 +162,8 @@ export function HumanReviewDashboardPage() {
     if (!pendingDecision) return;
     const { task, decision } = pendingDecision;
     setSubmittingId(task.review_id);
-    setActionError(null);
-    setFeedback(null);
+    setErrorByReview((prev) => ({ ...prev, [task.review_id]: null }));
+    setFeedbackByReview((prev) => ({ ...prev, [task.review_id]: null }));
     try {
       const role = getEffectiveStaffRole(['HUMAN_REVIEWER', 'SUPERVISOR']);
       const note = notesByReview[task.review_id] ?? '';
@@ -140,12 +175,18 @@ export function HumanReviewDashboardPage() {
             : item
         )
       );
-      setFeedback(`${t.reviewer.decisionRecordedPrefix} ${updated.public_reference} (${updated.status})`);
+      setFeedbackByReview((prev) => ({
+        ...prev,
+        [task.review_id]: `${t.reviewer.decisionRecordedPrefix} ${updated.public_reference} (${updated.status})`,
+      }));
       setPendingDecision(null);
       // Re-fetch to sync linked_case status after review transition
       void loadTasks();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to record review decision.');
+      setErrorByReview((prev) => ({
+        ...prev,
+        [task.review_id]: err instanceof Error ? err.message : 'Unable to record review decision.',
+      }));
       setPendingDecision(null);
     } finally {
       setSubmittingId(null);
@@ -156,8 +197,8 @@ export function HumanReviewDashboardPage() {
     if (!pendingResolve) return;
     const { task, targetStatus } = pendingResolve;
     setSubmittingId(task.review_id);
-    setActionError(null);
-    setFeedback(null);
+    setErrorByReview((prev) => ({ ...prev, [task.review_id]: null }));
+    setFeedbackByReview((prev) => ({ ...prev, [task.review_id]: null }));
     try {
       const role = getEffectiveStaffRole(['HUMAN_REVIEWER', 'SUPERVISOR']);
       const note =
@@ -171,11 +212,17 @@ export function HumanReviewDashboardPage() {
         note,
         role
       );
-      setFeedback(`${updatedCase.public_reference} → ${updatedCase.status}`);
+      setFeedbackByReview((prev) => ({
+        ...prev,
+        [task.review_id]: `${updatedCase.public_reference} → ${updatedCase.status}`,
+      }));
       setPendingResolve(null);
       void loadTasks();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to resolve grievance.');
+      setErrorByReview((prev) => ({
+        ...prev,
+        [task.review_id]: err instanceof Error ? err.message : 'Unable to resolve grievance.',
+      }));
       setPendingResolve(null);
     } finally {
       setSubmittingId(null);
@@ -299,50 +346,71 @@ export function HumanReviewDashboardPage() {
             />
           </div>
 
-          {feedback && (
-            <div
-              role="status"
-              className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950/45 dark:text-emerald-200"
-            >
-              {feedback}
-            </div>
-          )}
-          {actionError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900 dark:border-rose-400/35 dark:bg-rose-950/45 dark:text-rose-200"
-            >
-              {actionError}
-            </div>
-          )}
-
           {filtered.length === 0 ? (
             <EmptyState title={t.ui.noMatches} />
           ) : (
             <div className="space-y-4">
               {filtered.map((task) => {
                 const alreadyDecided = task.status !== 'PENDING';
+                const hasMultipleReviews = (reviewCountByGrievance.get(task.grievance_id) ?? 1) > 1;
+                const isHistoricalReview =
+                  latestReviewIdByGrievance.get(task.grievance_id) !== task.review_id;
                 const linkedStatus = task.linked_case?.status;
+                const hasFieldEvidenceReview = task.policy.reason_codes.includes(
+                  'FIELD_EVIDENCE_REVIEW_REQUIRED'
+                );
+                const evGate = evidenceGateByReview[task.review_id] ?? null;
+                const blockedByEvidenceGate =
+                  hasFieldEvidenceReview && (evGate === null || !evGate.allowed);
                 const canPostApprovalResolve =
+                  !isHistoricalReview &&
                   task.status === 'APPROVED' &&
                   linkedStatus !== 'RESOLVED' &&
                   linkedStatus !== 'CLOSED';
+                const taskError = errorByReview[task.review_id] ?? null;
+                const taskFeedback = feedbackByReview[task.review_id] ?? null;
                 const busy = submittingId === task.review_id;
 
                 return (
-                  <article key={task.review_id} className="midnights-card rounded-2xl p-5 space-y-4">
+                  <article
+                    key={task.review_id}
+                    className={`midnights-card rounded-2xl p-5 space-y-4 ${
+                      isHistoricalReview ? 'opacity-90 ring-1 ring-slate-300/70 dark:ring-slate-700' : ''
+                    }`}
+                  >
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-indigo-200/70 pb-3 dark:border-violet-400/20">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-sm font-bold text-indigo-700 dark:text-violet-300">
                             {task.public_reference}
                           </span>
-                          <ConfidenceBadge confidence={task.confidence} />
+                          {hasMultipleReviews ? (
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                                isHistoricalReview
+                                  ? 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200'
+                              }`}
+                            >
+                              {isHistoricalReview
+                                ? fvCopy.reviewer.historicalReviewBadge
+                                : fvCopy.reviewer.currentReviewBadge}
+                            </span>
+                          ) : null}
+                          <span
+                            title={fvCopy.reviewer.classificationConfidenceNote}
+                            className="inline-flex items-center gap-1"
+                          >
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              {fvCopy.reviewer.classificationConfidenceNote}:
+                            </span>
+                            <ConfidenceBadge confidence={task.confidence} />
+                          </span>
                           {task.policy.auto_close_blocked && (
                             <SensitiveLockBadge label={t.reviewer.autoCloseBlockedBadge} />
                           )}
                           <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 dark:border-violet-400/35 dark:bg-violet-500/20 dark:text-violet-200">
-                            Review: {task.status}
+                            {fvCopy.reviewer.routingApprovedLabel}: {task.status}
                           </span>
                           {linkedStatus && <StatusChip status={linkedStatus} />}
                           {task.linked_case?.sla_prediction && (
@@ -397,9 +465,10 @@ export function HumanReviewDashboardPage() {
                           {task.policy.reason_codes.map((code) => (
                             <span
                               key={code}
-                              className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-800 dark:border-rose-400/35 dark:bg-rose-950/50 dark:text-rose-200"
+                              title={code}
+                              className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-800 dark:border-rose-400/35 dark:bg-rose-950/50 dark:text-rose-200"
                             >
-                              {code}
+                              {formatVerificationReasonCode(code, language)}
                             </span>
                           ))}
                         </div>
@@ -409,15 +478,56 @@ export function HumanReviewDashboardPage() {
                       </div>
                     </div>
 
-                    {task.policy.reason_codes.includes('FIELD_EVIDENCE_REVIEW_REQUIRED') ? (
+                    {hasFieldEvidenceReview ? (
                       <FieldVerificationReviewCard
                         grievanceIdOrRef={task.public_reference || task.grievance_id}
                         authRole={getEffectiveStaffRole(['HUMAN_REVIEWER', 'SUPERVISOR'])}
                         isSensitiveOrProtected={
                           task.policy.sensitive || task.policy.identity_hiding
                         }
-                        onDecisionRecorded={() => void loadTasks()}
+                        reviewId={task.review_id}
+                        isHistorical={isHistoricalReview}
+                        onGateChange={
+                          isHistoricalReview
+                            ? undefined
+                            : (gate) =>
+                                setEvidenceGateByReview((prev) => ({
+                                  ...prev,
+                                  [task.review_id]: gate,
+                                }))
+                        }
+                        onDecisionRecorded={() => {
+                          setErrorByReview((prev) => ({ ...prev, [task.review_id]: null }));
+                          void loadTasks();
+                        }}
                       />
+                    ) : null}
+
+                    {taskFeedback ? (
+                      <div
+                        role="status"
+                        className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950/45 dark:text-emerald-200"
+                      >
+                        {taskFeedback}
+                      </div>
+                    ) : null}
+                    {taskError ? (
+                      <div
+                        role="alert"
+                        className="flex items-start justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 dark:border-rose-400/35 dark:bg-rose-950/45 dark:text-rose-200"
+                      >
+                        <span>{taskError}</span>
+                        <button
+                          type="button"
+                          aria-label="Dismiss error"
+                          onClick={() =>
+                            setErrorByReview((prev) => ({ ...prev, [task.review_id]: null }))
+                          }
+                          className="shrink-0 font-bold opacity-75 hover:opacity-100"
+                        >
+                          ×
+                        </button>
+                      </div>
                     ) : null}
 
                     <div>
@@ -427,7 +537,7 @@ export function HumanReviewDashboardPage() {
                       <textarea
                         rows={2}
                         value={notesByReview[task.review_id] ?? task.decision_notes ?? ''}
-                        disabled={alreadyDecided && !canPostApprovalResolve}
+                        disabled={isHistoricalReview || (alreadyDecided && !canPostApprovalResolve)}
                         onChange={(e) =>
                           setNotesByReview((prev) => ({ ...prev, [task.review_id]: e.target.value }))
                         }
@@ -436,12 +546,14 @@ export function HumanReviewDashboardPage() {
                       />
                     </div>
 
-                    {alreadyDecided ? (
+                    {alreadyDecided || isHistoricalReview ? (
                       <div className="space-y-3">
                         <div className="midnights-subcard flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs">
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-[#D8DCEB]">
                             <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                            {t.humanReviewPortal.duplicateDecisionNote}
+                            {isHistoricalReview
+                              ? fvCopy.reviewer.historicalReadOnlyNote
+                              : t.humanReviewPortal.duplicateDecisionNote}
                           </span>
                           <span className="font-mono text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
                             {task.reviewed_at ? new Date(task.reviewed_at).toLocaleString() : ''}
@@ -449,24 +561,47 @@ export function HumanReviewDashboardPage() {
                         </div>
 
                         {canPostApprovalResolve && (
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300/65 bg-emerald-50/75 p-3 dark:border-emerald-400/30 dark:bg-emerald-950/35">
-                            <span className="text-xs font-medium text-emerald-900 dark:text-emerald-200">
-                              {t.humanReviewPortal.approvedReadyHint}
-                            </span>
+                          <div
+                            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
+                              blockedByEvidenceGate
+                                ? 'border-amber-300/80 bg-amber-50/80 dark:border-amber-400/35 dark:bg-amber-950/35'
+                                : 'border-emerald-300/65 bg-emerald-50/75 dark:border-emerald-400/30 dark:bg-emerald-950/35'
+                            }`}
+                          >
+                            <div className="space-y-0.5 text-xs">
+                              <span
+                                className={`font-medium ${
+                                  blockedByEvidenceGate
+                                    ? 'text-amber-950 dark:text-amber-100'
+                                    : 'text-emerald-900 dark:text-emerald-200'
+                                }`}
+                              >
+                                {blockedByEvidenceGate
+                                  ? fvCopy.reviewer.evidenceBlockedResolveNote
+                                  : t.humanReviewPortal.approvedReadyHint}
+                              </span>
+                              {blockedByEvidenceGate && evGate?.message ? (
+                                <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                                  {evGate.message}
+                                </p>
+                              ) : null}
+                            </div>
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || blockedByEvidenceGate}
+                                title={blockedByEvidenceGate ? evGate?.message : undefined}
                                 onClick={() => setPendingResolve({ task, targetStatus: 'RESOLVED' })}
-                                className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
                               >
                                 {t.humanReviewPortal.resolvePostApprovalBtn}
                               </button>
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || blockedByEvidenceGate}
+                                title={blockedByEvidenceGate ? evGate?.message : undefined}
                                 onClick={() => setPendingResolve({ task, targetStatus: 'CLOSED' })}
-                                className="rounded-xl border border-emerald-400 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 dark:bg-[#0B1026] dark:text-emerald-200"
+                                className="rounded-xl border border-emerald-400 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#0B1026] dark:text-emerald-200"
                               >
                                 {t.humanReviewPortal.closePostApprovalBtn}
                               </button>

@@ -19,6 +19,7 @@ import type {
   AdditionalEvidenceResponse,
   ClientEvidenceValidationResult,
   EvidencePublicOut,
+  EvidenceRequestTarget,
   EvidenceReviewDecision,
   EvidenceRole,
   FieldVerificationResult,
@@ -188,6 +189,20 @@ export const fieldVerificationService = {
     );
   },
 
+  async getReviewApprovals(
+    idOrRef: string,
+    authRole: ActorType
+  ): Promise<ReviewApprovalRecord[]> {
+    return apiRequest<ReviewApprovalRecord[]>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/field-verification/approvals`,
+      {
+        method: 'GET',
+        requiresAuth: true,
+        authRole,
+      }
+    );
+  },
+
   async requestAdditionalEvidence(
     idOrRef: string,
     reason: string,
@@ -210,13 +225,18 @@ export const fieldVerificationService = {
     verificationId: string,
     decision: EvidenceReviewDecision,
     reason: string,
-    authRole: ActorType
+    authRole: ActorType,
+    evidenceTarget?: EvidenceRequestTarget
   ): Promise<ReviewApprovalRecord> {
+    const body: Record<string, string> = { decision, reason };
+    if (evidenceTarget && decision === 'INFO_REQUESTED') {
+      body.evidence_target = evidenceTarget;
+    }
     return apiRequest<ReviewApprovalRecord>(
       `/api/grievances/${encodeURIComponent(idOrRef)}/field-verification/${encodeURIComponent(verificationId)}/review-decision`,
       {
         method: 'POST',
-        body: JSON.stringify({ decision, reason }),
+        body: JSON.stringify(body),
         requiresAuth: true,
         authRole,
       }

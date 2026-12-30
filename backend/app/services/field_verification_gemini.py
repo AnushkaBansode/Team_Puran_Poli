@@ -10,6 +10,7 @@ and never invokes live Gemini APIs in unit tests.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any, Protocol
 
@@ -115,6 +116,27 @@ class MockVisionClient:
             raise self._raise_exc
         if self._result is None:
             raise VisionUnavailableError("No mock vision result configured.")
+        # Never return a contradictory "repair completed" mock claim for byte-identical images.
+        if (
+            before_bytes is not None
+            and hashlib.sha256(before_bytes).hexdigest() == hashlib.sha256(after_bytes).hexdigest()
+        ):
+            return GeminiVisualComparisonResult(
+                same_issue_or_location=True,
+                change_consistent_with_repair=False,
+                relevant_to_complaint=True,
+                image_clarity_sufficient=True,
+                observed_changes=(
+                    "[MOCKED AI] BEFORE and AFTER image payloads are byte-for-byte identical; "
+                    "no visible repair change detected."
+                ),
+                suspicious_observations=[
+                    "[MOCKED AI] Identical image submitted as both BEFORE and AFTER evidence."
+                ],
+                uncertainties=["Mocked vision adapter active — NOT a live Gemini API evaluation."],
+                prompt_injection_detected=False,
+                advisory_confidence=0.0,
+            )
         return self._result
 
 
