@@ -26,4 +26,5 @@ Thumbs.db
 *.db
 data/processed/
 data/chroma/
+data/evidence_store/
 .pytest_cache/
