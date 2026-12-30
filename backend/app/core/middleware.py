@@ -9,6 +9,8 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
+from starlette.concurrency import run_in_threadpool
+
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -152,7 +154,8 @@ def install_reliability_middleware(
         client_ip = _extract_client_ip(request, app_settings=app_settings)
 
         if hasattr(active_limiter, "check_request"):
-            decision: RateLimitDecision = active_limiter.check_request(
+            decision: RateLimitDecision = await run_in_threadpool(
+                active_limiter.check_request,
                 path=path,
                 client_ip=client_ip,
                 method=request.method,

@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 import time
+import weakref
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
@@ -474,12 +476,23 @@ def consume_citizen_password_reset_token(
     return account
 
 
+_STAFF_TABLE_READY_LOCK = threading.Lock()
+_STAFF_TABLE_READY_BINDS: "weakref.WeakKeyDictionary[Any, bool]" = weakref.WeakKeyDictionary()
+
+
 def _staff_accounts_table_ready(db: Session) -> bool:
     try:
         bind = db.get_bind()
         if bind is None:
             return False
-        return bool(sa_inspect(bind).has_table("staff_accounts"))
+        with _STAFF_TABLE_READY_LOCK:
+            if _STAFF_TABLE_READY_BINDS.get(bind):
+                return True
+        ready = bool(sa_inspect(bind).has_table("staff_accounts"))
+        if ready:
+            with _STAFF_TABLE_READY_LOCK:
+                _STAFF_TABLE_READY_BINDS[bind] = True
+        return ready
     except Exception:
         return False
 

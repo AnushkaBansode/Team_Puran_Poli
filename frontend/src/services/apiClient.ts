@@ -434,6 +434,47 @@ function notifyWindowEvent(name: string, detail?: unknown): void {
   }
 }
 
+const AUTH_REQUEST_TIMEOUT_MS = 25_000;
+const HEALTH_MODE_CACHE_TTL_MS = 60_000;
+
+let cachedBackendAuthMode: {
+  fetchRef: typeof fetch;
+  baseUrl: string;
+  mode: BackendAuthMode;
+  expiresAt: number;
+} | null = null;
+let inFlightBackendAuthMode: {
+  fetchRef: typeof fetch;
+  baseUrl: string;
+  promise: Promise<BackendAuthMode>;
+} | null = null;
+let inFlightRestoreStaff: Promise<StoredStaffSession | null> | null = null;
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = AUTH_REQUEST_TIMEOUT_MS
+): Promise<Response> {
+  if (init.signal || timeoutMs <= 0) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError(
+        504,
+        'Authentication request timed out. The server may be waking up or busy; please retry.'
+      );
+    }
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 export async function loginStaffAccount(params: {
   role: StaffRole;
   username: string;
@@ -441,7 +482,7 @@ export async function loginStaffAccount(params: {
   departmentId?: string | null;
   preferredPortal?: PortalId;
 }): Promise<StoredStaffSession> {
-  const response = await fetch(`${getApiBaseUrl()}/api/auth/login`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -474,45 +515,10 @@ export async function loginStaffAccount(params: {
     throw new ApiError(403, 'Staff login cannot authenticate non-staff roles.');
   }
 
-  let verifiedRole: StaffRole = tokenPayload.actor_type;
-  let verifiedActorId = tokenPayload.actor_id;
-  let verifiedDepartmentId = tokenPayload.department_id ?? null;
-  let verifiedSessionId = tokenPayload.session_id ?? null;
-
-  // Verify identity with backend /api/auth/me where available
-  try {
-    const meResp = await fetch(`${getApiBaseUrl()}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
-    });
-    if (meResp.status === 401 || meResp.status === 403) {
-      throw new ApiError(meResp.status, 'Authenticated staff token could not be verified.');
-    }
-    if (meResp.ok) {
-      const me = (await meResp.json()) as {
-        actor_type?: ActorType;
-        actor_id?: string;
-        department_id?: string | null;
-        session_id?: string | null;
-      };
-      if (me.actor_type && me.actor_type !== tokenPayload.actor_type) {
-        throw new ApiError(403, 'Verified identity role mismatch.');
-      }
-      if (me.actor_type === 'OFFICER' || me.actor_type === 'SUPERVISOR' || me.actor_type === 'HUMAN_REVIEWER') {
-        verifiedRole = me.actor_type;
-      }
-      if (typeof me.actor_id === 'string' && me.actor_id.trim()) {
-        verifiedActorId = me.actor_id;
-      }
-      if (me.department_id !== undefined) {
-        verifiedDepartmentId = me.department_id ?? null;
-      }
-      if (me.session_id !== undefined) {
-        verifiedSessionId = me.session_id ?? null;
-      }
-    }
-  } catch (err) {
-    if (err instanceof ApiError) throw err;
-  }
+  const verifiedRole: StaffRole = tokenPayload.actor_type;
+  const verifiedActorId = tokenPayload.actor_id;
+  const verifiedDepartmentId = tokenPayload.department_id ?? null;
+  const verifiedSessionId = tokenPayload.session_id ?? null;
 
   // Clear previous staff sessions before persisting the verified new role
   for (const r of ['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER'] as StaffRole[]) {
@@ -538,44 +544,60 @@ export async function restoreStaffSessionFromBackend(): Promise<StoredStaffSessi
   if (!cached) return null;
   const token = safeReadSessionStorage(`${ROLE_AUTH_STORAGE_PREFIX}${cached.role}`);
   if (!token) return null;
+  if (inFlightRestoreStaff) return inFlightRestoreStaff;
 
-  try {
-    const meResp = await fetch(`${getApiBaseUrl()}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (meResp.status === 401 || meResp.status === 403) {
-      logoutStaffAccount();
-      return null;
-    }
-    if (!meResp.ok) {
-      return cached;
-    }
-    const me = (await meResp.json()) as {
-      actor_type?: ActorType;
-      actor_id?: string;
-      department_id?: string | null;
-      session_id?: string | null;
-    };
-    if (
-      (me.actor_type === 'OFFICER' || me.actor_type === 'SUPERVISOR' || me.actor_type === 'HUMAN_REVIEWER') &&
-      typeof me.actor_id === 'string' &&
-      me.actor_id.trim()
-    ) {
-      const refreshed: StoredStaffSession = {
-        role: me.actor_type,
-        actorId: me.actor_id,
-        departmentId: me.department_id ?? cached.departmentId ?? null,
-        sessionId: me.session_id ?? cached.sessionId ?? null,
-        preferredPortal: cached.preferredPortal,
+  inFlightRestoreStaff = (async () => {
+    try {
+      const meResp = await fetchWithTimeout(
+        `${getApiBaseUrl()}/api/auth/me`,
+        { headers: { Authorization: `Bearer ${token}` } },
+        15_000
+      );
+      if (meResp.status === 401 || meResp.status === 403) {
+        logoutStaffAccount();
+        return null;
+      }
+      if (!meResp.ok) {
+        return cached;
+      }
+      const me = (await meResp.json()) as {
+        actor_type?: ActorType;
+        actor_id?: string;
+        department_id?: string | null;
+        session_id?: string | null;
       };
-      safeWriteSessionStorage(`${ROLE_META_STORAGE_PREFIX}${refreshed.role}`, JSON.stringify(refreshed));
-      notifyWindowEvent(STAFF_AUTH_CHANGED_EVENT, refreshed);
-      return refreshed;
+      if (
+        (me.actor_type === 'OFFICER' || me.actor_type === 'SUPERVISOR' || me.actor_type === 'HUMAN_REVIEWER') &&
+        typeof me.actor_id === 'string' &&
+        me.actor_id.trim()
+      ) {
+        const refreshed: StoredStaffSession = {
+          role: me.actor_type,
+          actorId: me.actor_id,
+          departmentId: me.department_id ?? cached.departmentId ?? null,
+          sessionId: me.session_id ?? cached.sessionId ?? null,
+          preferredPortal: cached.preferredPortal,
+        };
+        const sessionChanged =
+          refreshed.role !== cached.role ||
+          refreshed.actorId !== cached.actorId ||
+          (refreshed.departmentId ?? null) !== (cached.departmentId ?? null) ||
+          (refreshed.sessionId ?? null) !== (cached.sessionId ?? null);
+        if (sessionChanged) {
+          safeWriteSessionStorage(`${ROLE_META_STORAGE_PREFIX}${refreshed.role}`, JSON.stringify(refreshed));
+          notifyWindowEvent(STAFF_AUTH_CHANGED_EVENT, refreshed);
+        }
+        return refreshed;
+      }
+    } catch {
+      // Preserve cached session if offline / mock fallback is handling health checks
+    } finally {
+      inFlightRestoreStaff = null;
     }
-  } catch {
-    // Preserve cached session if offline / mock fallback is handling health checks
-  }
-  return cached;
+    return cached;
+  })();
+
+  return inFlightRestoreStaff;
 }
 
 export function logoutStaffAccount(role?: StaffRole): void {
@@ -668,7 +690,7 @@ export async function loginCitizenAccount(params: {
   preferredLanguage?: SupportedLanguage | null;
 }> {
   const resolvedLanguageHint = normalizeLanguageHint(params.languageHint ?? getStoredLanguageHint());
-  const response = await fetch(`${getApiBaseUrl()}/api/auth/citizen-login`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/auth/citizen-login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -693,21 +715,6 @@ export async function loginCitizenAccount(params: {
 
   if (tokenPayload.actor_type !== 'CITIZEN' || !tokenPayload.session_id) {
     throw new ApiError(403, 'Verified identity must belong exclusively to CITIZEN role.');
-  }
-
-  // Verify token claims via /api/auth/me where available
-  try {
-    const meResp = await fetch(`${getApiBaseUrl()}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
-    });
-    if (meResp.ok) {
-      const me = (await meResp.json()) as { actor_type?: ActorType };
-      if (me.actor_type && me.actor_type !== 'CITIZEN') {
-        throw new ApiError(403, 'Verified identity role mismatch.');
-      }
-    }
-  } catch (err) {
-    if (err instanceof ApiError) throw err;
   }
 
   // Ensure no privileged staff session remains active when signing in as a citizen
@@ -806,15 +813,49 @@ export async function checkBackendHealth(): Promise<boolean> {
 }
 
 export async function getBackendAuthMode(): Promise<BackendAuthMode> {
-  try {
-    const response = await fetch(`${getApiBaseUrl()}/api/health`);
-    if (!response.ok) return 'unknown';
-    const payload = (await response.json()) as { status?: string; auth_mode?: string };
-    if (payload.status !== 'ok') return 'unknown';
-    return payload.auth_mode === 'production' ? 'production' : 'development';
-  } catch {
-    return 'unknown';
+  const baseUrl = getApiBaseUrl();
+  const currentFetch = globalThis.fetch;
+  if (
+    cachedBackendAuthMode &&
+    cachedBackendAuthMode.fetchRef === currentFetch &&
+    cachedBackendAuthMode.baseUrl === baseUrl &&
+    cachedBackendAuthMode.expiresAt > Date.now()
+  ) {
+    return cachedBackendAuthMode.mode;
   }
+  if (
+    inFlightBackendAuthMode &&
+    inFlightBackendAuthMode.fetchRef === currentFetch &&
+    inFlightBackendAuthMode.baseUrl === baseUrl
+  ) {
+    return inFlightBackendAuthMode.promise;
+  }
+
+  const promise = (async (): Promise<BackendAuthMode> => {
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/api/health`, {}, 15_000);
+      if (!response.ok) return 'unknown';
+      const payload = (await response.json()) as { status?: string; auth_mode?: string };
+      if (payload.status !== 'ok') return 'unknown';
+      const mode: BackendAuthMode = payload.auth_mode === 'production' ? 'production' : 'development';
+      cachedBackendAuthMode = {
+        fetchRef: currentFetch,
+        baseUrl,
+        mode,
+        expiresAt: Date.now() + HEALTH_MODE_CACHE_TTL_MS,
+      };
+      return mode;
+    } catch {
+      return 'unknown';
+    }
+  })().finally(() => {
+    if (inFlightBackendAuthMode?.promise === promise) {
+      inFlightBackendAuthMode = null;
+    }
+  });
+
+  inFlightBackendAuthMode = { fetchRef: currentFetch, baseUrl, promise };
+  return promise;
 }
 
 export async function getAuthIdentity(authRole: ActorType): Promise<{

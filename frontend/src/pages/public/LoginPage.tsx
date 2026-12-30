@@ -46,12 +46,16 @@ export function LoginPage() {
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
 
   useEffect(() => {
+    if (role !== 'DEPARTMENT_OFFICER' && role !== 'DEPARTMENT_SUPERVISOR') {
+      return;
+    }
+    if (departments.length > 0) return;
     let active = true;
     void grievanceService.listDepartments().then((rows) => {
       if (active) setDepartments(rows);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, []);
+  }, [role, departments.length]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
