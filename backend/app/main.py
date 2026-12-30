@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.department_task_routes import router as department_task_router
 from app.api.intake_routes import router as intake_router
 from app.api.recurrence_routes import router as recurrence_router
 from app.api.routes import router as api_router
@@ -121,6 +122,7 @@ def create_application(
     application.include_router(api_router)
     application.include_router(intake_router)
     application.include_router(recurrence_router)
+    application.include_router(department_task_router)
     return application
 
 

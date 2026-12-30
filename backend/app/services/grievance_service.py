@@ -511,6 +511,39 @@ def update_grievance_status(
                 db.refresh(grievance)
                 return grievance
 
+            # Extension 03: block parent grievance resolution/closure while required tasks remain incomplete.
+            if new_status in SENSITIVE_BLOCKED_STATUSES:
+                from app.services.department_task_service import check_grievance_tasks_complete
+
+                closure_check = check_grievance_tasks_complete(db, grievance.grievance_id)
+                if not closure_check.can_close:
+                    write_audit_event(
+                        db,
+                        actor_type=actor.actor_type,
+                        actor_id=actor.actor_id,
+                        agent_name=agent_name,
+                        model_version=model_version,
+                        action="ATTEMPT_CLOSE_WITH_INCOMPLETE_TASKS",
+                        entity_type="grievance",
+                        entity_id=grievance.grievance_id,
+                        confidence=confidence,
+                        reasoning_summary=closure_check.reason,
+                        policy_rule="EXT03_REQUIRED_TASKS_COMPLETE_BEFORE_CLOSE",
+                        input_ref=old_status,
+                        output_ref=new_status,
+                        result="BLOCKED",
+                    )
+                    db.commit()
+                    incomplete_ids = [t.task_id for t in closure_check.incomplete_required_tasks]
+                    ids_preview = ", ".join(incomplete_ids[:5])
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"INCOMPLETE_REQUIRED_TASKS: {closure_check.reason} "
+                            f"Blocking task IDs: {ids_preview}"
+                        ),
+                    )
+
             now = datetime.now(timezone.utc)
             grievance.status = new_status
             grievance.version = int(grievance.version) + 1
