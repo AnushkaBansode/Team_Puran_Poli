@@ -596,3 +596,89 @@ class PolicyLocalRule(Base):
     )
     sla_days: Mapped[int] = mapped_column(Integer, nullable=False)
     require_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+
+class CivicPromise(Base):
+    """Individually trackable, officer-confirmed commitments extracted from grievance responses."""
+
+    __tablename__ = "civic_promises"
+    __table_args__ = (
+        Index("ix_civic_promises_grievance_status", "grievance_id", "status"),
+        Index("ix_civic_promises_dept_status_due", "department_id", "status", "due_at"),
+        Index("ix_civic_promises_status_due", "status", "due_at"),
+    )
+
+    promise_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    department_id: Mapped[str | None] = mapped_column(
+        String(16), ForeignKey("departments.department_id"), nullable=True, index=True
+    )
+    source_status_history_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("status_history.id"), nullable=True
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    extraction_batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    action_text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_quote: Mapped[str] = mapped_column(Text, nullable=False)
+    deadline_phrase: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    responsible_authority: Mapped[str] = mapped_column(String(160), nullable=False)
+    assigned_staff_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("staff_accounts.staff_id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", server_default="PENDING", index=True
+    )
+    original_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revision_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    source_method: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="MANUAL", server_default="MANUAL"
+    )
+    reference_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    fulfilled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fulfilled_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    completion_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    first_overdue_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_alert_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_alert_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    policy_version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class CivicPromiseEvent(Base):
+    """Append-only accountability event history for confirmed civic promises."""
+
+    __tablename__ = "civic_promise_events"
+    __table_args__ = (
+        Index("ix_civic_promise_events_promise_created", "promise_id", "created_at"),
+        Index("ix_civic_promise_events_grievance_created", "grievance_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    promise_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("civic_promises.promise_id"), nullable=False, index=True
+    )
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    new_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    previous_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    new_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    dedup_key: Mapped[str | None] = mapped_column(String(160), unique=True, nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
