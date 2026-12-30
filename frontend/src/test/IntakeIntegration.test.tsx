@@ -66,13 +66,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
       if (url.endsWith('/api/categories')) {
         return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 });
       }
-      if (url.endsWith('/api/auth/token')) {
+      if (url.endsWith('/api/auth/citizen-login')) {
         return new Response(
           JSON.stringify({
             access_token: 'mock-citizen-jwt-token',
             token_type: 'bearer',
             actor_type: 'CITIZEN',
             actor_id: 'cit-test',
+            session_id: 'sess-cit-test',
           }),
           { status: 200 }
         );
@@ -286,7 +287,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt('/');
-    fireEvent.click(screen.getByRole('button', { name: /^continue as citizen$/i }));
+    expect(screen.queryByRole('button', { name: /^continue as citizen$/i })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+      target: { value: 'citizen@nanded.example.in' },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: 'CitizenPass#2026' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(
       () => {
         expect(screen.getByRole('link', { name: /register grievance/i })).toBeInTheDocument();
@@ -344,13 +352,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
       if (url.endsWith('/api/categories')) {
         return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 });
       }
-      if (url.endsWith('/api/auth/token')) {
+      if (url.endsWith('/api/auth/citizen-login')) {
         return new Response(
           JSON.stringify({
             access_token: 'mock-citizen-jwt-token',
             token_type: 'bearer',
             actor_type: 'CITIZEN',
             actor_id: 'cit-test',
+            session_id: 'sess-cit-test',
           }),
           { status: 200 }
         );
@@ -1192,6 +1201,165 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /run sla sweep/i }));
     await waitFor(() => {
       expect(screen.getByText(/SLA Sweep complete: scanned 3/i)).toBeInTheDocument();
+    });
+  });
+
+  it('guards against duplicate confirm submissions and opens Track Grievance with the persisted reference', async () => {
+    let confirmCalls = 0;
+    const confirmedCase = {
+      grievance_id: 'grv-e2e-confirm-1',
+      public_reference: 'GRV-2026-00999',
+      language: 'en',
+      original_text: 'Broken water supply pipe near Vazirabad Chowk.',
+      normalised_text: 'Broken water supply pipe near Vazirabad Chowk.',
+      description: 'Broken water supply pipe near Vazirabad Chowk.',
+      category_id: 'C003',
+      category_label: 'Water Supply & Sanitation — Pipeline leakage',
+      department_id: 'D002',
+      department_name: 'Water Supply Department',
+      assignee_id: 'officer_water_01',
+      broad_location_taluka: 'Nanded',
+      broad_location_locality: 'Vazirabad Chowk',
+      urgency: 'high',
+      status: 'ASSIGNED',
+      created_at: '2026-12-30T00:00:00Z',
+      due_at: '2027-01-01T00:00:00Z',
+      sensitive: false,
+      identity_hiding: false,
+      complainant_display: 'Citizen Session',
+      root_incident_id: null,
+      ai_summary: 'Water pipeline leakage near Vazirabad Chowk.',
+      confidence: 0.94,
+      policy: {
+        decision: 'AUTO_ELIGIBLE',
+        reason_codes: ['ROUTINE_CONFIRMED'],
+        sensitive: false,
+        identity_hiding: false,
+        auto_close_blocked: false,
+        human_review_required: false,
+        explanation: 'Validated and assigned.',
+      },
+      explainability: {
+        category_reason: 'Matched water supply leakage.',
+        department_reason: 'Routed to Water Supply Department.',
+        sensitivity_reason: 'None.',
+        duplicate_reason: 'None.',
+        priority_sla_reason: 'High urgency.',
+        confidence: 0.94,
+        supporting_evidence: ['Explicit citizen confirmation recorded'],
+      },
+      precedents: [],
+      duplicate_candidates: [],
+      workflow_trace: [],
+      status_history: [
+        {
+          status: 'SUBMITTED',
+          timestamp: '2026-12-30T00:00:00Z',
+          actor_type: 'CITIZEN',
+          note: 'Citizen explicitly confirmed structured grievance draft.',
+        },
+      ],
+      notifications: [],
+      audit_events: [],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/categories')) {
+        return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 });
+      }
+      if (url.endsWith('/api/intake/text')) {
+        return new Response(
+          JSON.stringify({
+            request_id: 'req-double-click-001',
+            status: 'AWAITING_CONFIRMATION',
+            language: 'en',
+            is_code_mixed: false,
+            detected_languages: ['en'],
+            original_text: 'Broken water supply pipe near Vazirabad Chowk.',
+            normalised_text: 'Broken water supply pipe near Vazirabad Chowk.',
+            transcript: null,
+            draft: {
+              category_id: 'C001',
+              category_label: 'Roads and Infrastructure — Potholes / damaged roads',
+              description: 'Broken water supply pipe near Vazirabad Chowk.',
+              broad_location_taluka: 'Nanded',
+              broad_location_locality: 'Vazirabad Chowk',
+              urgency: 'high',
+              contact_preference: 'portal',
+              missing_fields: [],
+              follow_up_questions: [],
+            },
+            confidence: 0.94,
+            requires_confirmation: true,
+            clarification_required: false,
+            clarification_complete: true,
+            clarification_turn_count: 0,
+            clarification_questions: [],
+            policy: {
+              decision: 'AUTO_ELIGIBLE',
+              reason_codes: ['POLICY_PASSED'],
+              sensitive: false,
+              identity_hiding: false,
+              auto_close_blocked: false,
+              human_review_required: false,
+              ai_resolution_allowed: true,
+              explanation: 'Ready for confirmation.',
+            },
+            classification: {
+              category_id: 'C001',
+              category_name: 'Roads and Infrastructure',
+              classification_confidence: 0.94,
+              classification_uncertain: false,
+              alternative_categories: [],
+              classification_reason: 'Matched draft.',
+            },
+            workflow_trace: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/intake/req-double-click-001/confirm')) {
+        confirmCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return new Response(JSON.stringify(confirmedCase), { status: 200 });
+      }
+      if (url.endsWith('/api/grievances/GRV-2026-00999')) {
+        return new Response(JSON.stringify(confirmedCase), { status: 200 });
+      }
+      return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
+    });
+
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    window.sessionStorage.setItem(
+      'mastermind_citizen_auth',
+      JSON.stringify({ actorId: 'cit-dc1', sessionId: 'sess-dc1', accessToken: 'cit-dc-jwt' })
+    );
+
+    renderAt('/citizen/register-grievance');
+    fireEvent.change(screen.getByLabelText(/describe your grievance/i), {
+      target: { value: 'Broken water supply pipe near Vazirabad Chowk.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /analyze & build structured draft/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/review & edit structured complaint draft/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /i have reviewed the structured complaint details/i }));
+    const confirmForm = screen.getByRole('button', { name: /confirm & submit grievance/i }).closest('form')!;
+    fireEvent.submit(confirmForm);
+    fireEvent.submit(confirmForm);
+
+    await waitFor(() => {
+      expect(screen.getByText('GRV-2026-00999')).toBeInTheDocument();
+    });
+    expect(confirmCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole('link', { name: /open full tracking timeline/i }));
+    await waitFor(() => {
+      expect(screen.getByText('GRV-2026-00999')).toBeInTheDocument();
+      expect(screen.getByText('Water Supply Department')).toBeInTheDocument();
     });
   });
 });

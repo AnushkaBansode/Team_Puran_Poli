@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+import { Lock, ShieldAlert } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   ApiError,
@@ -10,7 +10,12 @@ import {
 } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
 import type { GrievanceCase } from '../../types/grievance';
-import { RiskBadge, SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
+import {
+  RiskBadge,
+  SensitiveLockBadge,
+  SlaStateBadge,
+  StatusChip,
+} from '../../components/common/StatusBadges';
 import {
   Breadcrumbs,
   DataTable,
@@ -30,8 +35,10 @@ export function SensitiveCasesPage() {
   const [isAuthError, setIsAuthError] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [riskFilter, setRiskFilter] = useState('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setIsAuthError(false);
@@ -40,7 +47,11 @@ export function SensitiveCasesPage() {
       const rows = await grievanceService.listGrievances({ limit: 100 }, role);
       setCases(
         rows.filter(
-          (c) => c.sensitive || c.identity_hiding || c.policy.auto_close_blocked || c.status === 'HUMAN_REVIEW'
+          (c) =>
+            c.sensitive ||
+            c.identity_hiding ||
+            c.policy.auto_close_blocked ||
+            c.status === 'HUMAN_REVIEW'
         )
       );
     } catch (err) {
@@ -53,20 +64,21 @@ export function SensitiveCasesPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [t.ui.endpointUnavailable]);
 
   useEffect(() => {
     void load();
     const onAuthChanged = () => void load();
     window.addEventListener(STAFF_AUTH_CHANGED_EVENT, onAuthChanged);
     return () => window.removeEventListener(STAFF_AUTH_CHANGED_EVENT, onAuthChanged);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return cases.filter((c) => {
       if (statusFilter && c.status !== statusFilter) return false;
+      if (departmentFilter && c.department_name !== departmentFilter) return false;
+      if (riskFilter && c.sla_prediction.risk_band !== riskFilter) return false;
       if (!q) return true;
       return (
         c.public_reference.toLowerCase().includes(q) ||
@@ -75,12 +87,19 @@ export function SensitiveCasesPage() {
         c.original_text.toLowerCase().includes(q)
       );
     });
-  }, [cases, search, statusFilter]);
+  }, [cases, departmentFilter, riskFilter, search, statusFilter]);
 
   const statusOptions = Array.from(new Set(cases.map((c) => c.status))).map((s) => ({
     value: s,
     label: s,
   }));
+  const departmentOptions = Array.from(new Set(cases.map((c) => c.department_name)))
+    .filter(Boolean)
+    .sort()
+    .map((d) => ({ value: d, label: d }));
+
+  const identityMaskedCount = cases.filter((c) => c.identity_hiding).length;
+  const activeReviewCount = cases.filter((c) => c.status === 'HUMAN_REVIEW').length;
 
   const columns: DataTableColumn<GrievanceCase>[] = [
     {
@@ -88,7 +107,7 @@ export function SensitiveCasesPage() {
       header: 'Reference',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-indigo-700 dark:text-violet-300">
+        <span className="font-mono text-xs font-bold text-[#0F766E] dark:text-teal-300">
           {r.public_reference}
         </span>
       ),
@@ -99,12 +118,18 @@ export function SensitiveCasesPage() {
       sortValue: (r) => r.category_label,
       render: (r) => (
         <div className="max-w-sm">
-          <p className="font-semibold text-[#0B1026] dark:text-[#F5F3FF]">{r.category_label}</p>
-          <p className="text-xs text-slate-600 dark:text-[#D8DCEB]/80 line-clamp-1">
+          <p className="font-semibold text-[#0F172A] dark:text-white">{r.category_label}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">
             {r.original_text}
           </p>
         </div>
       ),
+    },
+    {
+      key: 'dept',
+      header: 'Department',
+      sortValue: (r) => r.department_name,
+      render: (r) => <span className="text-xs font-medium">{r.department_name}</span>,
     },
     {
       key: 'safeguards',
@@ -123,9 +148,17 @@ export function SensitiveCasesPage() {
     },
     {
       key: 'sla',
-      header: 'SLA Risk',
+      header: 'SLA Status',
       sortValue: (r) => r.sla_prediction.predicted_risk,
-      render: (r) => <RiskBadge band={r.sla_prediction.risk_band} />,
+      render: (r) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <RiskBadge band={r.sla_prediction.risk_band} />
+          <SlaStateBadge
+            remainingHours={r.sla_prediction.remaining_hours}
+            riskBand={r.sla_prediction.risk_band}
+          />
+        </div>
+      ),
     },
   ];
 
@@ -138,18 +171,19 @@ export function SensitiveCasesPage() {
         ]}
       />
 
-      <header className="midnights-hero rounded-2xl p-5 space-y-4">
+      <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div>
-          <h1 className="text-xl font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-            {t.humanReviewPortal.sensitiveCasesTitle}
+          <h1 className="inline-flex items-center gap-2 text-xl font-bold text-[#0F172A] dark:text-white">
+            <ShieldAlert className="h-5 w-5 text-[#B45309]" />
+            <span>{t.humanReviewPortal.sensitiveCasesTitle}</span>
           </h1>
-          <p className="mt-1 text-xs text-slate-600 dark:text-[#D8DCEB]/80">
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
             {t.humanReviewPortal.sensitiveCasesSubtitle}
           </p>
         </div>
 
-        <div className="midnights-subcard flex items-center gap-2 rounded-xl border border-indigo-200/80 px-3.5 py-2 text-xs text-indigo-900 dark:border-violet-400/25 dark:text-violet-200">
-          <Lock className="h-3.5 w-3.5 shrink-0" />
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-[#F8F7F4] px-3.5 py-2 text-xs text-[#0F172A] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
           <span>{t.humanReviewPortal.unmaskedBanner}</span>
         </div>
 
@@ -162,8 +196,42 @@ export function SensitiveCasesPage() {
             onChange={setStatusFilter}
             allLabel={t.ui.allStatuses}
           />
+          <FilterDropdown
+            label="Department"
+            value={departmentFilter}
+            options={departmentOptions}
+            onChange={setDepartmentFilter}
+            allLabel={t.ui.allDepartments}
+          />
+          <FilterDropdown
+            label="Risk Level"
+            value={riskFilter}
+            options={[
+              { value: 'CRITICAL', label: t.riskBands.CRITICAL },
+              { value: 'HIGH', label: t.riskBands.HIGH },
+              { value: 'MEDIUM', label: t.riskBands.MEDIUM },
+              { value: 'LOW', label: t.riskBands.LOW },
+            ]}
+            onChange={setRiskFilter}
+            allLabel="All SLA Risks"
+          />
         </div>
       </header>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F172A] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+          <p className="text-[11px] font-semibold text-slate-500">Protected Register Total</p>
+          <p className="mt-1 text-2xl font-bold text-[#0F172A] dark:text-white">{cases.length}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+          <p className="text-[11px] font-semibold text-slate-500">Identity-Hiding Active</p>
+          <p className="mt-1 text-2xl font-bold text-[#B45309]">{identityMaskedCount}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+          <p className="text-[11px] font-semibold text-slate-500">In HUMAN_REVIEW Gate</p>
+          <p className="mt-1 text-2xl font-bold text-[#0F766E]">{activeReviewCount}</p>
+        </div>
+      </div>
 
       {error ? (
         <ErrorState
@@ -177,15 +245,17 @@ export function SensitiveCasesPage() {
           }
         />
       ) : (
-        <DataTable
-          data={filtered}
-          columns={columns}
-          rowKey={(r) => r.grievance_id}
-          loading={loading}
-          onRowClick={(r) =>
-            navigate(`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`)
-          }
-        />
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+          <DataTable
+            data={filtered}
+            columns={columns}
+            rowKey={(r) => r.grievance_id}
+            loading={loading}
+            onRowClick={(r) =>
+              navigate(`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`)
+            }
+          />
+        </div>
       )}
     </div>
   );

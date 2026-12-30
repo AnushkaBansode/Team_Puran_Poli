@@ -451,3 +451,80 @@ html:where(:lang(mr), :lang(hi)) :is(
 ) {
   letter-spacing: 0.02em;
 }
+
+/* ============================================================================
+ * Citizen Portal Civic Public-Service Surface System (Light-First Warm Off-White)
+ * Scoped strictly to .civic-portal so staff dashboards retain existing themes.
+ * ============================================================================ */
+.civic-portal {
+  background-color: #F8F7F4;
+  color: #0F172A;
+}
+
+.dark .civic-portal {
+  background-color: #0B1324;
+  color: #F1F5F9;
+}
+
+.civic-portal .midnights-card,
+.civic-portal .midnights-hero {
+  background: #FFFFFF;
+  background-image: none;
+  backdrop-filter: none;
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px -4px rgba(15, 23, 42, 0.04);
+}
+
+.dark .civic-portal .midnights-card,
+.dark .civic-portal .midnights-hero {
+  background: #111C33;
+  background-image: none;
+  backdrop-filter: none;
+  border: 1px solid #1E293B;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.civic-portal .midnights-subcard {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+
+.dark .civic-portal .midnights-subcard {
+  background: #0F172A;
+  border: 1px solid #1E293B;
+}
+
+/* Extension 06 Civic Intelligence micro-interactions (respects reduced motion) */
+@keyframes ext6-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ext6-animate-in {
+  animation: ext6-fade-rise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ext6-card-hover {
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.ext6-card-hover:hover {
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ext6-animate-in {
+    animation: none;
+  }
+  .ext6-card-hover,
+  .ext6-card-hover:hover {
+    transition: none;
+    transform: none;
+  }
+}

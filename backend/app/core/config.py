@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+import os
 import secrets
 from pathlib import Path
 from typing import Any, Literal
@@ -11,8 +12,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RAW_DIR = PROJECT_ROOT / "data" / "raw"
+DEFAULT_MODELS_DIR = PROJECT_ROOT / "data" / "models"
+DEFAULT_CHROMA_DIR = PROJECT_ROOT / "data" / "chroma"
+DEFAULT_SLA_MODEL_PATH = DEFAULT_MODELS_DIR / "sla_breach_model_v1.joblib"
 DEFAULT_PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 DEFAULT_SQLITE_PATH = DEFAULT_PROCESSED_DIR / "mastermind_dev.db"
+_CONTAINER_SLA_MODEL_PATH = "/app/data/models/sla_breach_model_v1.joblib"
+_CONTAINER_CHROMA_DIR = "/app/data/chroma"
 
 _EPHEMERAL_DEV_SECRET = secrets.token_urlsafe(32)
 
@@ -70,8 +76,14 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_evidence_bucket: str = ""
+    evidence_storage_backend: Literal["local", "supabase"] = "local"
+    evidence_require_durable_storage: bool = False
+    evidence_storage_dir: str | None = None
     chroma_persist_directory: str = "./data/chroma"
     sla_model_path: str = "./data/models/sla_breach_model_v1.joblib"
+    auto_build_local_artifacts: bool | None = None
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
@@ -135,6 +147,10 @@ class Settings(BaseSettings):
     sla_scheduler_lease_renew_interval_seconds: float = Field(default=25.0, ge=0.02, le=600.0)
     sla_warning_hours: float = Field(default=24.0, ge=1.0, le=720.0)
     sla_escalation_hours: float = Field(default=12.0, ge=0.5, le=720.0)
+    supervisor_escalation_sla_hours: float = Field(default=48.0, ge=0.1, le=720.0)
+    senior_officer_escalation_sla_hours: float = Field(default=24.0, ge=0.1, le=720.0)
+    reopen_eligibility_days: int = Field(default=30, ge=1, le=365)
+    max_reopen_count: int = Field(default=3, ge=1, le=20)
     intake_lease_ttl_seconds: float = Field(default=60.0, ge=0.1, le=3600.0)
     intake_lease_renew_interval_seconds: float = Field(default=15.0, ge=0.05, le=600.0)
     cors_origins: list[str] = [
@@ -298,6 +314,21 @@ class Settings(BaseSettings):
             "CHECKPOINT_ENCRYPTION_KEY must be a valid 32-byte key (urlsafe-base64 or 64-char hex)."
         )
 
+    @field_validator("auto_build_local_artifacts", mode="before")
+    @classmethod
+    def _parse_optional_auto_build(cls, value: Any) -> bool | None:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def should_auto_build_local_artifacts(self) -> bool:
+        """Enable safe CSV RAG auto-build in production unless explicitly disabled via env."""
+        if self.auto_build_local_artifacts is not None:
+            return bool(self.auto_build_local_artifacts)
+        return self.is_production()
+
     def resolved_langsmith_api_key(self) -> str:
         """Return configured LangSmith/LangChain API key without exposing it."""
         return (self.langchain_api_key or self.langsmith_api_key).strip()
@@ -322,7 +353,16 @@ class Settings(BaseSettings):
     def resolve_sla_model_path(self, override_path: Path | str | None = None) -> Path:
         """Resolve configured SLA model path cleanly across any working directory."""
         raw_value = override_path if override_path is not None else self.sla_model_path
-        candidate = Path(str(raw_value).strip())
+        raw_text = str(raw_value or "").strip()
+        if not raw_text:
+            return DEFAULT_SLA_MODEL_PATH
+        candidate = Path(raw_text)
+        if raw_text.replace("\\", "/") == _CONTAINER_SLA_MODEL_PATH:
+            if candidate.is_file():
+                return candidate
+            if DEFAULT_SLA_MODEL_PATH.is_file():
+                return DEFAULT_SLA_MODEL_PATH
+            return candidate
         if candidate.is_absolute():
             return candidate
         if candidate.exists():
@@ -332,7 +372,17 @@ class Settings(BaseSettings):
     def resolve_chroma_persist_directory(self, override_path: Path | str | None = None) -> Path:
         """Resolve configured ChromaDB directory cleanly across any working directory."""
         raw_value = override_path if override_path is not None else self.chroma_persist_directory
-        candidate = Path(str(raw_value).strip())
+        raw_text = str(raw_value or "").strip()
+        if not raw_text:
+            return DEFAULT_CHROMA_DIR
+        candidate = Path(raw_text)
+        normalized_posix = raw_text.rstrip("/\\").replace("\\", "/")
+        if normalized_posix == _CONTAINER_CHROMA_DIR:
+            if candidate.is_dir():
+                return candidate
+            if candidate.parent.is_dir() and os.access(candidate.parent, os.W_OK):
+                return candidate
+            return DEFAULT_CHROMA_DIR
         if candidate.is_absolute():
             return candidate
         if candidate.exists():

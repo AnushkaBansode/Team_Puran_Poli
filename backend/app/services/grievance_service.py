@@ -3,12 +3,14 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from typing import Any
+
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, settings
 from app.core.security import ActorContext
 from app.db.models import (
     CaseLink,
@@ -35,7 +37,8 @@ from app.services.notification_service import (
     emit_department_assignment_notification,
     send_mock_notification,
 )
-from app.services.policy_service import evaluate_category_policy, redact_sensitive_text
+from app.services.live_policy_service import evaluate_effective_category_policy, sanitize_untrusted_answers
+from app.services.policy_service import redact_sensitive_text
 
 ALLOWED_STATUS_TRANSITIONS: dict[str, set[str]] = {
     "DRAFT": {"SUBMITTED"},
@@ -58,10 +61,10 @@ def enforce_officer_department_scope(
     *,
     active_settings: Settings | None = None,
 ) -> None:
-    """Enforce department-level authorization for OFFICER actors."""
-    if actor.actor_type != "OFFICER":
+    """Enforce department-level authorization for OFFICER and department-scoped SUPERVISOR actors."""
+    if actor.actor_type not in {"OFFICER", "SUPERVISOR"}:
         return
-    if active_settings is not None and active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" and active_settings is not None and active_settings.is_production() and not actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -69,7 +72,7 @@ def enforce_officer_department_scope(
     if actor.department_id and grievance.department_id != actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only access grievances assigned to their department.",
+            detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only access grievances assigned to their department.",
         )
 
 
@@ -102,6 +105,8 @@ def create_confirmed_grievance(
     ai_summary: str | None = None,
     agent_name: str | None = None,
     model_version: str | None = None,
+    answers: dict[str, Any] | None = None,
+    app_settings: Settings = settings,
 ) -> Grievance:
     """Create a grievance after explicit citizen confirmation and deterministic policy evaluation."""
     if not citizen_confirmed:
@@ -115,7 +120,24 @@ def create_confirmed_grievance(
         if existing is not None:
             return existing
 
-    policy = evaluate_category_policy(db, category_id=category_id, confidence=confidence)
+    sanitized_answers, _ans_sec = sanitize_untrusted_answers(answers, source="CONFIRMATION_DRAFT")
+    policy, missing_items = evaluate_effective_category_policy(
+        db,
+        category_id=category_id,
+        taluka=broad_location_taluka,
+        confidence=confidence,
+        answers=sanitized_answers,
+        app_settings=app_settings,
+    )
+    if sanitized_answers is not None and missing_items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "POLICY_REQUIRED_FIELDS_INVALID: Additional required policy fields are missing or invalid "
+                f"({', '.join(str(m.get('field_id') or '') for m in missing_items)})."
+            ),
+        )
+    clean_answers = {str(k).strip(): v for k, v in (sanitized_answers or {}).items() if v is not None}
     now = datetime.now(timezone.utc)
     due_at = now + timedelta(days=policy.sla_days) if policy.sla_days else None
     initial_status = "HUMAN_REVIEW" if policy.human_review_required else "ASSIGNED"
@@ -141,9 +163,19 @@ def create_confirmed_grievance(
         identity_hiding=policy.identity_hiding,
         policy_decision=policy.decision,
         policy_reason_codes_json=json.dumps(policy.reason_codes),
+        policy_version_number=policy.policy_version_number,
+        policy_history_json="[]",
+        answers_json=json.dumps(clean_answers),
+        missing_required_fields_json=json.dumps(missing_items),
+        evidence_mode=policy.evidence_mode,
+        escalation_hours=policy.escalation_hours,
         citizen_confirmed_at=now,
         created_at=now,
         due_at=due_at,
+        original_due_at=due_at,
+        escalation_level="DUTY_OFFICER",
+        reopened_count=0,
+        human_intervention_required=False,
     )
     try:
         db.add(grievance)
@@ -281,10 +313,10 @@ def assign_grievance_department(
     active_settings: Settings | None = None,
     expected_version: int | None = None,
 ) -> Grievance:
-    if actor.actor_type == "OFFICER" and actor.department_id and department_id != actor.department_id:
+    if actor.actor_type in {"OFFICER", "SUPERVISOR"} and actor.department_id and department_id != actor.department_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="CROSS_DEPARTMENT_REASSIGN_FORBIDDEN: Officers cannot reassign grievances outside their department.",
+            detail="CROSS_DEPARTMENT_REASSIGN_FORBIDDEN: Department staff cannot reassign grievances outside their department.",
         )
     dept = db.get(Department, department_id)
     if dept is None:
@@ -624,8 +656,11 @@ def update_grievance_status(
             now = datetime.now(timezone.utc)
             grievance.status = new_status
             grievance.version = int(grievance.version) + 1
-            if new_status in SENSITIVE_BLOCKED_STATUSES and grievance.resolved_at is None:
-                grievance.resolved_at = now
+            if new_status in SENSITIVE_BLOCKED_STATUSES:
+                if grievance.resolved_at is None:
+                    grievance.resolved_at = now
+                grievance.resolution_note = reason.strip()
+                grievance.human_intervention_required = False
 
             db.add(
                 StatusHistory(
@@ -649,6 +684,25 @@ def update_grievance_status(
                 message=f"Grievance {safe_ref} status changed to {new_status}.",
             )
             if new_status == "HUMAN_REVIEW":
+                if pending_review is None:
+                    try:
+                        base_codes = json.loads(grievance.policy_reason_codes_json or "[]")
+                        if not isinstance(base_codes, list):
+                            base_codes = []
+                    except Exception:
+                        base_codes = []
+                    review_codes = [str(c) for c in base_codes if c != "POLICY_CHECKS_PASSED"]
+                    escalation_code = f"ESCALATED_BY_{actor.actor_type}"
+                    if escalation_code not in review_codes:
+                        review_codes.append(escalation_code)
+                    db.add(
+                        HumanReview(
+                            grievance_id=grievance.grievance_id,
+                            reason_codes_json=json.dumps(review_codes),
+                            decision="PENDING",
+                            created_at=now,
+                        )
+                    )
                 send_mock_notification(
                     db,
                     grievance=grievance,
@@ -975,3 +1029,172 @@ def record_human_review_decision(
         expected_version=expected_version,
     )
     return review
+
+
+def reopen_grievance_from_dispute_tx(
+    db: Session,
+    *,
+    grievance: Grievance,
+    actor: ActorContext,
+    target_level: str,
+    new_assignee_id: str | None,
+    new_deadline: datetime | None,
+    status_note: str,
+    now: datetime,
+    human_review_reason_codes: list[str] | None = None,
+) -> tuple[str, str]:
+    """Canonically transition a RESOLVED/CLOSED grievance back to active handling after dispute approval.
+
+    Must be called while holding the canonical Grievance lock. Preserves original grievance_id,
+    public_reference, created_at, original_due_at, and all prior StatusHistory entries.
+    Returns `(prev_status, next_status)`.
+    """
+    prev_status = grievance.status
+    if prev_status not in SENSITIVE_BLOCKED_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot reopen grievance from non-terminal status '{prev_status}'.",
+        )
+
+    category = db.get(CategoryMaster, grievance.category_id) if grievance.category_id else None
+    is_restricted = bool(
+        grievance.sensitive
+        or (category is not None and (category.sensitive or not category.auto_resolution_allowed))
+        or grievance.policy_decision == "HUMAN_REVIEW"
+    )
+    needs_human_review_gate = is_restricted or target_level == "HUMAN_INTERVENTION"
+
+    reviews_stmt = (
+        select(HumanReview)
+        .where(HumanReview.grievance_id == grievance.grievance_id)
+        .order_by(HumanReview.review_id.asc())
+    )
+    if is_postgresql_session(db):
+        reviews_stmt = reviews_stmt.with_for_update()
+    locked_reviews = list(db.scalars(reviews_stmt).all())
+    pending_review = next((r for r in locked_reviews if r.decision == "PENDING"), None)
+
+    if needs_human_review_gate:
+        next_status = "HUMAN_REVIEW"
+        if pending_review is None:
+            codes = list(human_review_reason_codes or ["DISPUTE_REOPENED"])
+            if is_restricted and "SENSITIVE_OR_RESTRICTED_REOPEN" not in codes:
+                codes.append("SENSITIVE_OR_RESTRICTED_REOPEN")
+            db.add(
+                HumanReview(
+                    grievance_id=grievance.grievance_id,
+                    reason_codes_json=json.dumps(codes),
+                    decision="PENDING",
+                    created_at=now,
+                )
+            )
+    else:
+        next_status = "ASSIGNED"
+
+    if grievance.original_due_at is None and grievance.due_at is not None:
+        grievance.original_due_at = grievance.due_at
+
+    grievance.status = next_status
+    grievance.escalation_level = target_level
+    grievance.reopened_count = int(grievance.reopened_count or 0) + 1
+    grievance.resolved_at = None
+    grievance.due_at = new_deadline
+    grievance.human_intervention_required = target_level == "HUMAN_INTERVENTION"
+    if next_status != "HUMAN_REVIEW":
+        grievance.assignee_id = new_assignee_id
+    grievance.version = int(grievance.version) + 1
+
+    db.add(
+        StatusHistory(
+            grievance_id=grievance.grievance_id,
+            from_status=prev_status,
+            to_status=next_status,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            note=status_note.strip(),
+            created_at=now,
+        )
+    )
+    return prev_status, next_status
+
+
+def apply_escalation_progression_tx(
+    db: Session,
+    *,
+    grievance: Grievance,
+    next_level: str,
+    new_assignee_id: str | None,
+    new_deadline: datetime | None,
+    status_note: str,
+    now: datetime,
+    actor_type: str = "AI_SYSTEM",
+    actor_id: str = "sla_escalation_monitor",
+) -> tuple[str, str]:
+    """Advance escalation level cleanly while protecting HUMAN_REVIEW and WAITING_FOR_CITIZEN states.
+
+    Invariant:
+    - Never forces a grievance into ASSIGNED when current status is HUMAN_REVIEW,
+      WAITING_FOR_CITIZEN, RESOLVED, or CLOSED.
+    - Preserves mandatory HumanReview gates when entering HUMAN_INTERVENTION.
+    """
+    prev_status = grievance.status
+    if prev_status in SENSITIVE_BLOCKED_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot escalate grievance in terminal status '{prev_status}'.",
+        )
+
+    preserved_states = {"HUMAN_REVIEW", "WAITING_FOR_CITIZEN"}
+    if prev_status in preserved_states:
+        next_status = prev_status
+    elif next_level == "HUMAN_INTERVENTION":
+        next_status = "HUMAN_REVIEW"
+    elif prev_status == "IN_PROGRESS":
+        next_status = "IN_PROGRESS"
+    else:
+        next_status = "ASSIGNED"
+
+    if next_level == "HUMAN_INTERVENTION" or next_status == "HUMAN_REVIEW":
+        reviews_stmt = (
+            select(HumanReview)
+            .where(HumanReview.grievance_id == grievance.grievance_id)
+            .order_by(HumanReview.review_id.asc())
+        )
+        if is_postgresql_session(db):
+            reviews_stmt = reviews_stmt.with_for_update()
+        locked_reviews = list(db.scalars(reviews_stmt).all())
+        pending_review = next((r for r in locked_reviews if r.decision == "PENDING"), None)
+        if pending_review is None and next_level == "HUMAN_INTERVENTION":
+            db.add(
+                HumanReview(
+                    grievance_id=grievance.grievance_id,
+                    reason_codes_json=json.dumps(["SENIOR_OFFICER_SLA_MISSED", "HUMAN_INTERVENTION_REQUIRED"]),
+                    decision="PENDING",
+                    created_at=now,
+                )
+            )
+
+    if grievance.original_due_at is None and grievance.due_at is not None:
+        grievance.original_due_at = grievance.due_at
+
+    grievance.escalation_level = next_level
+    grievance.status = next_status
+    grievance.due_at = new_deadline
+    if next_level == "HUMAN_INTERVENTION":
+        grievance.human_intervention_required = True
+    elif prev_status not in preserved_states and new_assignee_id is not None:
+        grievance.assignee_id = new_assignee_id
+    grievance.version = int(grievance.version) + 1
+
+    db.add(
+        StatusHistory(
+            grievance_id=grievance.grievance_id,
+            from_status=prev_status,
+            to_status=next_status,
+            actor_type=actor_type,
+            actor_id=actor_id,
+            note=status_note.strip(),
+            created_at=now,
+        )
+    )
+    return prev_status, next_status

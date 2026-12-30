@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -10,13 +10,19 @@ import {
   Lock,
   MapPin,
   Mic,
-  Sparkles,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NANDED_TALUKAS } from '../constants/nandedMedia';
-import { ApiError, getActiveIntakeRequestId, setActiveIntakeRequestId } from '../services/apiClient';
+import {
+  ApiError,
+  getActiveIntakeRequestId,
+  getAuthIdentity,
+  getCitizenPortalAuthRole,
+  setActiveIntakeRequestId,
+} from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
 import type {
+  ActivePolicySchema,
   CategoryMasterRecord,
   GrievanceCase,
   IntakeDraftFields,
@@ -24,28 +30,27 @@ import type {
   UrgencyLevel,
 } from '../types/grievance';
 import {
+  DynamicPolicyFieldsSection,
+  validateDynamicAnswersMap,
+} from '../components/policy/DynamicPolicyFieldsSection';
+import {
   AiRecommendationTag,
   ConfidenceBadge,
   SensitiveLockBadge,
   StatusChip,
 } from '../components/common/StatusBadges';
-import { MastermindLogo } from '../components/common/BrandLogo';
 import { VoiceCapturePanel } from '../components/intake/VoiceCapturePanel';
 import {
   DuplicateClusterCard,
   PrecedentEvidenceList,
 } from '../components/explainability/ExplainabilityWidgets';
 import {
-  HeadingStarAccent,
-  HeroConstellationCorner,
-  SectionSparkleDivider,
-} from '../components/common/CelestialDecor';
-import {
   fieldVerificationService,
   generateIdempotencyKey,
 } from '../services/fieldVerificationService';
 import type { EvidencePublicOut } from '../types/fieldVerification';
 import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
+import { SecurityWarningPanel } from '../components/security/SecurityWarningPanel';
 import { Breadcrumbs } from '../components/ui';
 
 type IntakeMode = 'text' | 'voice';
@@ -61,12 +66,15 @@ export function CitizenIntakePage() {
   const [capturedAudio, setCapturedAudio] = useState<Blob | null>(null);
 
   const [categories, setCategories] = useState<CategoryMasterRecord[]>([]);
+  const [policySchema, setPolicySchema] = useState<ActivePolicySchema | null>(null);
+  const [dynamicAnswers, setDynamicAnswers] = useState<Record<string, unknown>>({});
   const [draftResponse, setDraftResponse] = useState<IntakeDraftResponse | null>(null);
   const [editableDraft, setEditableDraft] = useState<IntakeDraftFields | null>(null);
   const [explicitlyConfirmed, setExplicitlyConfirmed] = useState(false);
   const [createdCase, setCreatedCase] = useState<GrievanceCase | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
+  const confirmInFlightRef = useRef(false);
   const [isClarifying, setIsClarifying] = useState(false);
   const [clarificationReply, setClarificationReply] = useState('');
   const [landmarkNote, setLandmarkNote] = useState('');
@@ -74,6 +82,34 @@ export function CitizenIntakePage() {
   const [gpsCoords, setGpsCoords] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [verifiedRole, setVerifiedRole] = useState<string | null>(null);
+
+  const shouldFetchVerifiedRole = Boolean(
+    draftResponse?.adversarial_detected ||
+      (draftResponse?.security_warnings && draftResponse.security_warnings.length > 0) ||
+      createdCase?.adversarial_detected ||
+      (createdCase?.security_warnings && createdCase.security_warnings.length > 0)
+  );
+
+  useEffect(() => {
+    if (!shouldFetchVerifiedRole) {
+      setVerifiedRole(null);
+      return;
+    }
+    let active = true;
+    getAuthIdentity(getCitizenPortalAuthRole())
+      .then((identity) => {
+        if (active && identity?.actor_type) {
+          setVerifiedRole(identity.actor_type);
+        }
+      })
+      .catch(() => {
+        if (active) setVerifiedRole(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldFetchVerifiedRole]);
 
   const [selectedEvidenceFile, setSelectedEvidenceFile] = useState<File | null>(null);
   const [evidenceIdemKey, setEvidenceIdemKey] = useState<string | null>(null);
@@ -111,6 +147,10 @@ export function CitizenIntakePage() {
       .listCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
+    grievanceService
+      .getActivePolicySchema()
+      .then((schemaRes) => setPolicySchema(schemaRes))
+      .catch(() => setPolicySchema(null));
 
     const activeRequestId = getActiveIntakeRequestId();
     if (activeRequestId) {
@@ -211,6 +251,7 @@ export function CitizenIntakePage() {
   const handleCategoryChange = (categoryId: string) => {
     if (!editableDraft) return;
     const found = categories.find((c) => c.category_id === categoryId);
+    setDynamicAnswers({});
     setEditableDraft({
       ...editableDraft,
       category_id: categoryId || null,
@@ -218,9 +259,14 @@ export function CitizenIntakePage() {
     });
   };
 
+  const activeCategorySchema = policySchema?.categories.find(
+    (c) => c.category_id === (editableDraft?.category_id ?? '')
+  );
+  const activeRequiredFieldIds = activeCategorySchema?.required_fields ?? [];
+
   const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draftResponse || !editableDraft) return;
+    if (!draftResponse || !editableDraft || confirmInFlightRef.current || isLoading) return;
     setErrorMessage(null);
 
     if (!editableDraft.description.trim()) {
@@ -236,15 +282,32 @@ export function CitizenIntakePage() {
       return;
     }
 
+    let cleanedAnswers: Record<string, unknown> | undefined = undefined;
+    if (activeRequiredFieldIds.length > 0 && policySchema) {
+      const check = validateDynamicAnswersMap(
+        activeRequiredFieldIds,
+        policySchema.fields,
+        dynamicAnswers,
+        language
+      );
+      if (!check.valid) {
+        setErrorMessage(check.error ?? 'Please fill all required policy fields.');
+        return;
+      }
+      cleanedAnswers = check.cleaned;
+    }
+
+    confirmInFlightRef.current = true;
     setIsLoading(true);
     try {
       const cleanedLandmark = landmarkNote.trim();
+      const baseDraft = cleanedAnswers ? { ...editableDraft, answers: cleanedAnswers } : editableDraft;
       const draftToSubmit = cleanedLandmark
         ? {
-            ...editableDraft,
-            description: `${editableDraft.description.trim()} [Landmark: ${cleanedLandmark}]`,
+            ...baseDraft,
+            description: `${baseDraft.description.trim()} [Landmark: ${cleanedLandmark}]`,
           }
-        : editableDraft;
+        : baseDraft;
       const submitted = await grievanceService.confirmAndSubmitDraft(
         draftResponse.request_id,
         draftToSubmit,
@@ -268,6 +331,7 @@ export function CitizenIntakePage() {
         setErrorMessage(err instanceof Error ? err.message : 'Submission failed.');
       }
     } finally {
+      confirmInFlightRef.current = false;
       setIsLoading(false);
     }
   };
@@ -287,6 +351,7 @@ export function CitizenIntakePage() {
     setSessionNotice(null);
     setExplicitlyConfirmed(false);
     setCreatedCase(null);
+    setDynamicAnswers({});
     setErrorMessage(null);
     setSelectedEvidenceFile(null);
     setEvidenceIdemKey(null);
@@ -297,6 +362,9 @@ export function CitizenIntakePage() {
 
   const stepIndex = stage === 'input' ? 1 : stage === 'review' ? 2 : 3;
 
+  const fieldClass =
+    'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white';
+
   return (
     <div className="space-y-6">
       <Breadcrumbs
@@ -305,30 +373,23 @@ export function CitizenIntakePage() {
           { label: t.portals.citizen.nav.register },
         ]}
       />
-      {/* Midnights Strategic Hero Card */}
-      <section className="midnights-hero chess-grid-subtle group relative overflow-hidden rounded-2xl p-6 sm:p-7">
-        <HeroConstellationCorner />
-        <div className="relative z-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-          <div className="max-w-3xl">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#A78BFA]/40 bg-[#A78BFA]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-[#4C1D95] dark:text-[#A78BFA]">
-              <Sparkles className="h-3 w-3" aria-hidden="true" />
-              <span>{t.brand.subtitle}</span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-[#0B1026] sm:text-3xl dark:text-[#F5F3FF]">
-                {t.intake.heroTitle}
-              </h1>
-              <HeadingStarAccent className="shrink-0" />
-            </div>
-            <p className="mt-2 text-sm leading-relaxed text-[#171B3D]/80 dark:text-[#D8DCEB]">
-              {t.intake.heroSubtitle}
-            </p>
-          </div>
-          <MastermindLogo className="hidden h-14 w-14 shrink-0 opacity-95 transition-transform duration-200 group-hover:scale-105 sm:block" />
+
+      {/* Civic Guided Application Header & 3-Stage Progress */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="max-w-3xl">
+          <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-3 py-0.5 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200">
+            {t.portalHeroes.districtBadge}
+          </span>
+          <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
+            {t.intake.heroTitle}
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            {t.intake.heroSubtitle}
+          </p>
         </div>
 
-        {/* 3-Step Tactical Progress Indicator */}
-        <ol className="mt-6 grid gap-2.5 sm:grid-cols-3" aria-label="Intake progress">
+        {/* 3-Step Guided Progress Indicator */}
+        <ol className="mt-6 grid gap-3 sm:grid-cols-3" aria-label="Intake progress">
           {[
             { idx: 1, label: t.intake.step1Label },
             { idx: 2, label: t.intake.step2Label },
@@ -339,15 +400,26 @@ export function CitizenIntakePage() {
             return (
               <li
                 key={item.idx}
-                className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all duration-150 ${
+                className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
                   active
-                    ? 'border-[#A78BFA]/65 bg-[#171B3D] text-[#F5F3FF] shadow-xs dark:border-[#A78BFA]/70 dark:bg-[#23295C] dark:text-[#F5F3FF]'
+                    ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-teal-600 dark:bg-teal-700'
                     : done
-                      ? 'border-emerald-400/60 bg-emerald-50 text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/50 dark:text-emerald-200'
-                      : 'border-[#818CF8]/25 bg-white/70 text-[#171B3D]/65 dark:border-[#A78BFA]/15 dark:bg-[#0B1026]/70 dark:text-[#D8DCEB]/70'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/45 dark:text-emerald-200'
+                      : 'border-slate-200 bg-[#F8F7F4] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
                 }`}
               >
-                {item.label}
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                    active
+                      ? 'bg-white text-[#0F172A] dark:text-teal-900'
+                      : done
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {done ? '✓' : item.idx}
+                </span>
+                <span className="truncate">{item.label}</span>
               </li>
             );
           })}
@@ -357,7 +429,7 @@ export function CitizenIntakePage() {
       {sessionNotice ? (
         <div
           role="status"
-          className="rounded-xl border border-[#A78BFA]/45 bg-[#A78BFA]/10 px-4 py-2.5 text-xs font-medium text-[#171B3D] dark:border-[#A78BFA]/40 dark:bg-[#231C4D]/60 dark:text-[#F5F3FF]"
+          className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-medium text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
         >
           {sessionNotice}
         </div>
@@ -366,28 +438,29 @@ export function CitizenIntakePage() {
       {errorMessage ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-rose-400/70 bg-rose-50 px-4 py-3 text-sm text-rose-900 dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200"
+          className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/45 dark:text-rose-200"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{errorMessage}</span>
         </div>
       ) : null}
 
-      <SectionSparkleDivider />
-
       {/* STAGE 1: TEXT OR VOICE INPUT */}
       {stage === 'input' ? (
-        <form onSubmit={handleAnalyze} className="midnights-card rounded-2xl p-6">
-          <div className="mb-5 flex flex-wrap gap-2" role="tablist" aria-label="Input method">
+        <form
+          onSubmit={handleAnalyze}
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]"
+        >
+          <div className="mb-5 inline-flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-[#F8F7F4] p-1.5 dark:border-slate-800 dark:bg-slate-900" role="tablist" aria-label="Input method">
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'text'}
               onClick={() => setMode('text')}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-all duration-150 ${
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
                 mode === 'text'
-                  ? 'border-[#A78BFA]/60 bg-[#171B3D] text-[#F5F3FF] dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026]'
-                  : 'border-[#818CF8]/30 bg-white/80 text-[#171B3D] hover:border-[#A78BFA] dark:border-[#A78BFA]/25 dark:bg-[#0B1026]/80 dark:text-[#D8DCEB]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700'
+                  : 'text-slate-700 hover:bg-white hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <FileText className="h-4 w-4" aria-hidden="true" />
@@ -399,10 +472,10 @@ export function CitizenIntakePage() {
               role="tab"
               aria-selected={mode === 'voice'}
               onClick={() => setMode('voice')}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-all duration-150 ${
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
                 mode === 'voice'
-                  ? 'border-[#A78BFA]/60 bg-[#171B3D] text-[#F5F3FF] dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026]'
-                  : 'border-[#818CF8]/30 bg-white/80 text-[#171B3D] hover:border-[#A78BFA] dark:border-[#A78BFA]/25 dark:bg-[#0B1026]/80 dark:text-[#D8DCEB]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700'
+                  : 'text-slate-700 hover:bg-white hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <Mic className="h-4 w-4" aria-hidden="true" />
@@ -414,19 +487,19 @@ export function CitizenIntakePage() {
             <div>
               <label
                 htmlFor="citizen-complaint-text"
-                className="mb-1.5 block text-sm font-semibold text-[#0B1026] dark:text-[#F5F3FF]"
+                className="mb-2 block text-sm font-semibold text-[#0F172A] dark:text-white"
               >
                 {t.intake.complaintLabel}
               </label>
               <textarea
                 id="citizen-complaint-text"
-                rows={5}
+                rows={6}
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder={t.intake.complaintPlaceholder}
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-4 py-3 text-sm text-[#0B1026] placeholder:text-[#171B3D]/45 transition-colors focus:border-[#A78BFA] focus:ring-2 focus:ring-[#A78BFA]/20 focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF] dark:placeholder:text-[#D8DCEB]/45"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-4 py-3 text-sm leading-relaxed text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-600/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <p className="mt-2 text-xs text-[#171B3D]/70 dark:text-[#D8DCEB]/75">
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                 {t.intake.sampleHint}
               </p>
             </div>
@@ -435,10 +508,11 @@ export function CitizenIntakePage() {
               transcript={voiceTranscript}
               onTranscriptChange={setVoiceTranscript}
               onAudioCaptured={(blob) => setCapturedAudio(blob)}
+              onTranscribeAudio={(blob) => grievanceService.transcribeVoiceAudio(blob, language)}
             />
           )}
 
-          <div className="mt-4">
+          <div className="mt-5">
             <CitizenEvidenceUpload
               mode="deferred"
               selectedFile={selectedEvidenceFile}
@@ -451,14 +525,14 @@ export function CitizenIntakePage() {
             />
           </div>
 
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex justify-end border-t border-slate-100 pt-5 dark:border-slate-800">
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#A78BFA]/50 bg-[#171B3D] px-5 py-2.5 text-sm font-semibold text-[#F5F3FF] shadow-sm transition-all duration-150 hover:bg-[#23295C] disabled:opacity-60 dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026] dark:hover:brightness-110"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
             >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>{isLoading ? t.intake.analyzingButton : t.intake.analyzeButton}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </form>
@@ -466,24 +540,27 @@ export function CitizenIntakePage() {
 
       {/* STAGE 2: CLARIFY, EDIT & EXPLICIT CITIZEN CONFIRMATION */}
       {stage === 'review' && draftResponse && editableDraft ? (
-        <form onSubmit={handleConfirmSubmit} className="midnights-card space-y-5 rounded-2xl p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#818CF8]/20 pb-4 dark:border-[#A78BFA]/20">
+        <form
+          onSubmit={handleConfirmSubmit}
+          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
             <div>
-              <h2 className="text-lg font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+              <h2 className="text-lg font-bold text-[#0F172A] dark:text-white">
                 {t.intake.draftTitle}
               </h2>
-              <p className="mt-0.5 text-xs text-[#171B3D]/75 dark:text-[#D8DCEB]/80">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                 {t.intake.draftNote}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <ConfidenceBadge confidence={draftResponse.confidence} />
               {draftResponse.clarification_required ? (
-                <span className="rounded-full border border-amber-400/60 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-500/45 dark:bg-amber-950/50 dark:text-amber-200">
+                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/50 dark:text-amber-200">
                   {t.intake.clarificationPendingBadge}
                 </span>
               ) : draftResponse.clarification_complete ? (
-                <span className="rounded-full border border-emerald-400/50 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200">
+                <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 dark:border-emerald-600/40 dark:bg-emerald-950/50 dark:text-emerald-200">
                   {t.intake.clarificationCompleteBadge}
                 </span>
               ) : null}
@@ -491,10 +568,19 @@ export function CitizenIntakePage() {
             </div>
           </div>
 
+          {draftResponse.adversarial_detected ||
+          (draftResponse.security_warnings && draftResponse.security_warnings.length > 0) ? (
+            <SecurityWarningPanel
+              warnings={draftResponse.security_warnings}
+              adversarialDetected={draftResponse.adversarial_detected}
+              verifiedRole={verifiedRole}
+            />
+          ) : null}
+
           {draftResponse.policy?.human_review_required ? (
             <div
               role="status"
-              className="rounded-xl border border-rose-400/55 bg-rose-50/90 p-3.5 text-xs dark:border-rose-500/45 dark:bg-rose-950/45"
+              className="rounded-xl border border-rose-300 bg-rose-50/90 p-3.5 text-xs dark:border-rose-500/45 dark:bg-rose-950/45"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-rose-900 dark:text-rose-200">
@@ -513,37 +599,37 @@ export function CitizenIntakePage() {
           {draftResponse.simulated_notification ? (
             <div
               role="status"
-              className="rounded-xl border border-[#A78BFA]/45 bg-[#A78BFA]/10 px-4 py-2.5 text-xs font-medium text-[#171B3D] dark:border-[#A78BFA]/40 dark:bg-[#231C4D]/60 dark:text-[#F5F3FF]"
+              className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-medium text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
             >
               {draftResponse.simulated_notification}
             </div>
           ) : null}
 
-          <div className="midnights-subcard grid gap-3 rounded-xl p-4 text-xs sm:grid-cols-2">
+          <div className="grid gap-3 rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 text-xs sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900">
             <div>
-              <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.intake.originalTextLabel}</span>
-              <p className="mt-0.5 font-medium text-[#0B1026] dark:text-[#F5F3FF]">
+              <span className="text-slate-500 dark:text-slate-400">{t.intake.originalTextLabel}</span>
+              <p className="mt-0.5 font-medium text-[#0F172A] dark:text-white">
                 {draftResponse.original_text}
               </p>
             </div>
             <div>
-              <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.intake.normalisedTextLabel}</span>
-              <p className="mt-0.5 font-medium text-[#0B1026] dark:text-[#F5F3FF]">
+              <span className="text-slate-500 dark:text-slate-400">{t.intake.normalisedTextLabel}</span>
+              <p className="mt-0.5 font-medium text-[#0F172A] dark:text-white">
                 {draftResponse.normalised_text || '—'}
               </p>
             </div>
             <div>
-              <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.intake.fieldLanguage}</span>
-              <p className="mt-0.5 font-semibold uppercase text-[#0B1026] dark:text-[#F5F3FF]">
+              <span className="text-slate-500 dark:text-slate-400">{t.intake.fieldLanguage}</span>
+              <p className="mt-0.5 font-semibold uppercase text-[#0F172A] dark:text-white">
                 {draftResponse.language}
                 {draftResponse.is_code_mixed ? ` · ${t.intake.codeMixedTag}` : ''}
               </p>
             </div>
             <div>
-              <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">
+              <span className="text-slate-500 dark:text-slate-400">
                 {t.intake.classificationConfidenceLabel}
               </span>
-              <p className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+              <p className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
                 {Math.round(
                   (draftResponse.classification?.classification_confidence ?? draftResponse.confidence) * 100
                 )}
@@ -560,7 +646,7 @@ export function CitizenIntakePage() {
           {editableDraft.follow_up_questions.length > 0 ? (
             <div
               role="status"
-              className="rounded-xl border border-amber-400/60 bg-amber-50 p-4 dark:border-amber-500/45 dark:bg-amber-950/45"
+              className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-600/45 dark:bg-amber-950/45"
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
                 <HelpCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -582,13 +668,13 @@ export function CitizenIntakePage() {
                     value={clarificationReply}
                     onChange={(e) => setClarificationReply(e.target.value)}
                     placeholder={t.intake.clarifyPlaceholder}
-                    className="flex-1 rounded-lg border border-amber-400/60 bg-white px-3 py-2 text-xs text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-amber-500/40 dark:bg-[#0B1026]/85 dark:text-[#F5F3FF]"
+                    className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-teal-600 focus:outline-none dark:border-amber-600/40 dark:bg-slate-900 dark:text-white"
                   />
                   <button
                     type="button"
                     disabled={isClarifying || isLoading}
                     onClick={handleClarifySubmit}
-                    className="rounded-lg border border-amber-500/60 bg-[#171B3D] px-3.5 py-2 text-xs font-semibold text-[#F5F3FF] transition-colors hover:bg-[#23295C] disabled:opacity-60 dark:bg-[#A78BFA] dark:text-[#0B1026]"
+                    className="rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-60 dark:bg-teal-700"
                   >
                     {isClarifying ? t.intake.clarifyingButton : t.intake.clarifySubmitButton}
                   </button>
@@ -601,7 +687,7 @@ export function CitizenIntakePage() {
             <div>
               <label
                 htmlFor="draft-category"
-                className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+                className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
               >
                 {t.intake.fieldCategory}
               </label>
@@ -609,7 +695,7 @@ export function CitizenIntakePage() {
                 id="draft-category"
                 value={editableDraft.category_id ?? ''}
                 onChange={(e) => handleCategoryChange(e.target.value)}
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                className={fieldClass}
               >
                 <option value="">{t.intake.unresolvedCategoryOption}</option>
                 {categories.map((cat) => (
@@ -623,7 +709,7 @@ export function CitizenIntakePage() {
             <div>
               <label
                 htmlFor="draft-urgency"
-                className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+                className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
               >
                 {t.intake.fieldUrgency}
               </label>
@@ -636,7 +722,7 @@ export function CitizenIntakePage() {
                     urgency: e.target.value as UrgencyLevel,
                   })
                 }
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                className={fieldClass}
               >
                 <option value="low">{t.urgency.low}</option>
                 <option value="medium">{t.urgency.medium}</option>
@@ -647,7 +733,7 @@ export function CitizenIntakePage() {
             <div>
               <label
                 htmlFor="draft-taluka"
-                className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+                className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
               >
                 {t.intake.fieldTaluka}
               </label>
@@ -659,7 +745,7 @@ export function CitizenIntakePage() {
                 onChange={(e) =>
                   setEditableDraft({ ...editableDraft, broad_location_taluka: e.target.value })
                 }
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                className={fieldClass}
               />
               <datalist id="nanded-talukas-list">
                 {NANDED_TALUKAS.map((taluka) => (
@@ -671,7 +757,7 @@ export function CitizenIntakePage() {
             <div>
               <label
                 htmlFor="draft-locality"
-                className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+                className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
               >
                 {t.intake.fieldLocality} *
               </label>
@@ -682,14 +768,14 @@ export function CitizenIntakePage() {
                 onChange={(e) =>
                   setEditableDraft({ ...editableDraft, broad_location_locality: e.target.value })
                 }
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                className={fieldClass}
               />
             </div>
 
             <div>
               <label
                 htmlFor="draft-landmark"
-                className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+                className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
               >
                 {t.portalHeroes.landmarkLabel}
               </label>
@@ -699,18 +785,18 @@ export function CitizenIntakePage() {
                 value={landmarkNote}
                 onChange={(e) => setLandmarkNote(e.target.value)}
                 placeholder={t.portalHeroes.landmarkPlaceholder}
-                className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+                className={fieldClass}
               />
             </div>
 
-            <div className="midnights-subcard rounded-xl p-3 text-xs space-y-2">
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-[#F8F7F4] p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
-                  <MapPin className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] dark:text-white">
+                  <MapPin className="h-3.5 w-3.5 text-[#0F766E]" />
                   {t.portalHeroes.districtBadge}
                 </span>
               </div>
-              <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-600 dark:text-[#D8DCEB]/80">
+              <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                 <input
                   type="checkbox"
                   checked={shareGpsConsent}
@@ -733,22 +819,35 @@ export function CitizenIntakePage() {
                       setGpsCoords(t.portalHeroes.gpsDeniedNote);
                     }
                   }}
-                  className="mt-0.5 h-3.5 w-3.5 rounded accent-emerald-500"
+                  className="mt-0.5 h-3.5 w-3.5 rounded accent-teal-700"
                 />
                 <span>{t.portalHeroes.gpsConsentLabel}</span>
               </label>
               {gpsCoords && (
-                <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                <p className="font-mono text-[10px] text-[#0F766E] dark:text-teal-300">
                   {gpsCoords}
                 </p>
               )}
             </div>
           </div>
 
+          {activeRequiredFieldIds.length > 0 && policySchema ? (
+            <DynamicPolicyFieldsSection
+              requiredFieldIds={activeRequiredFieldIds}
+              fieldDefs={policySchema.fields}
+              answers={dynamicAnswers}
+              onChange={setDynamicAnswers}
+              language={language}
+              policyVersionLabel={policySchema.version_label}
+              evidenceMode={activeCategorySchema?.evidence_mode}
+              escalationHours={activeCategorySchema?.escalation_hours}
+            />
+          ) : null}
+
           <div>
             <label
               htmlFor="draft-description"
-              className="mb-1.5 block text-xs font-semibold text-[#171B3D] dark:text-[#D8DCEB]"
+              className="mb-1.5 block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
             >
               {t.intake.fieldDescription} *
             </label>
@@ -759,27 +858,27 @@ export function CitizenIntakePage() {
               onChange={(e) =>
                 setEditableDraft({ ...editableDraft, description: e.target.value })
               }
-              className="w-full rounded-xl border border-[#818CF8]/35 bg-white px-3.5 py-2.5 text-sm text-[#0B1026] focus:border-[#A78BFA] focus:outline-none dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/90 dark:text-[#F5F3FF]"
+              className={fieldClass}
             />
           </div>
 
-          <div className="rounded-xl border border-[#A78BFA]/45 bg-[#A78BFA]/10 p-4 dark:border-[#A78BFA]/40 dark:bg-[#231C4D]/65">
-            <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#0B1026] dark:text-[#F5F3FF]">
+          <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4 dark:border-teal-800 dark:bg-teal-950/35">
+            <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#0F172A] dark:text-white">
               <input
                 type="checkbox"
                 checked={explicitlyConfirmed}
                 onChange={(e) => setExplicitlyConfirmed(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-[#818CF8] accent-[#818CF8]"
+                className="mt-1 h-4 w-4 rounded accent-teal-700"
               />
               <span>{t.intake.explicitConfirmCheckbox}</span>
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setStage('input')}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#818CF8]/35 bg-white px-4 py-2 text-sm font-semibold text-[#171B3D] transition-colors hover:border-[#A78BFA] hover:bg-[#F5F3FF] dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/85 dark:text-[#D8DCEB]"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>{t.intake.backToEdit}</span>
@@ -788,7 +887,7 @@ export function CitizenIntakePage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#A78BFA]/50 bg-[#171B3D] px-5 py-2.5 text-sm font-semibold text-[#F5F3FF] shadow-sm transition-all duration-150 hover:bg-[#23295C] disabled:opacity-60 dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026] dark:hover:brightness-110"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>{isLoading ? t.intake.submittingButton : t.intake.confirmSubmitButton}</span>
@@ -797,23 +896,23 @@ export function CitizenIntakePage() {
         </form>
       ) : null}
 
-      {/* STAGE 3: RECEIPT & MULTI-AGENT TRACE */}
+      {/* STAGE 3: RECEIPT & TRACKING DETAILS */}
       {stage === 'receipt' && createdCase ? (
         <div className="space-y-5">
-          <section className="midnights-card rounded-2xl border-emerald-400/50 p-6 dark:border-emerald-500/40">
+          <section className="rounded-2xl border border-emerald-300 bg-white p-6 shadow-xs sm:p-7 dark:border-emerald-700/60 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                <div className="flex items-center gap-2 text-[#0F766E] dark:text-teal-300">
                   <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
                   <h2 className="text-lg font-bold">{t.intake.receiptTitle}</h2>
                 </div>
-                <p className="mt-2 text-xs text-[#171B3D]/70 dark:text-[#D8DCEB]/75">
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                   {t.intake.receiptReferenceLabel}
                 </p>
-                <p className="mt-0.5 font-mono text-2xl font-bold text-[#0B1026] dark:text-[#A78BFA]">
+                <p className="mt-0.5 font-mono text-2xl font-bold text-[#0F172A] dark:text-teal-300">
                   {createdCase.public_reference}
                 </p>
-                <p className="mt-1 font-mono text-[11px] text-[#171B3D]/65 dark:text-[#D8DCEB]/70">
+                <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                   ID: {createdCase.grievance_id}
                 </p>
               </div>
@@ -826,22 +925,22 @@ export function CitizenIntakePage() {
               </div>
             </div>
 
-            <div className="midnights-subcard mt-4 grid gap-3 rounded-xl p-4 text-xs sm:grid-cols-3">
+            <div className="mt-5 grid gap-3 rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 text-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
               <div>
-                <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.tracking.summaryDepartment}</span>
-                <p className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                <span className="text-slate-500 dark:text-slate-400">{t.tracking.summaryDepartment}</span>
+                <p className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
                   {createdCase.department_name}
                 </p>
               </div>
               <div>
-                <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.tracking.summarySubmitted}</span>
-                <p className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                <span className="text-slate-500 dark:text-slate-400">{t.tracking.summarySubmitted}</span>
+                <p className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
                   {new Date(createdCase.created_at).toLocaleString()}
                 </p>
               </div>
               <div>
-                <span className="text-[#171B3D]/65 dark:text-[#D8DCEB]/70">{t.tracking.summaryDeadline}</span>
-                <p className="mt-0.5 font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
+                <span className="text-slate-500 dark:text-slate-400">{t.tracking.summaryDeadline}</span>
+                <p className="mt-0.5 font-semibold text-[#0F172A] dark:text-white">
                   {createdCase.due_at ? new Date(createdCase.due_at).toLocaleString() : '—'}
                 </p>
               </div>
@@ -850,7 +949,7 @@ export function CitizenIntakePage() {
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
                 to={`/citizen/track-grievance/${createdCase.public_reference}`}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#A78BFA]/50 bg-[#171B3D] px-4 py-2.5 text-sm font-semibold text-[#F5F3FF] transition-all duration-150 hover:bg-[#23295C] dark:bg-gradient-to-r dark:from-[#818CF8] dark:to-[#A78BFA] dark:text-[#0B1026] dark:hover:brightness-110"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0D5F59]"
               >
                 <span>{t.intake.receiptTrackCta}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -858,14 +957,22 @@ export function CitizenIntakePage() {
               <button
                 type="button"
                 onClick={resetAll}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#818CF8]/35 bg-white px-4 py-2.5 text-sm font-semibold text-[#171B3D] hover:border-[#A78BFA] hover:bg-[#F5F3FF] dark:border-[#A78BFA]/30 dark:bg-[#0B1026]/85 dark:text-[#D8DCEB]"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
                 {t.intake.receiptNewCta}
               </button>
             </div>
           </section>
 
-          <SectionSparkleDivider />
+          {createdCase.adversarial_detected ||
+          (createdCase.security_warnings && createdCase.security_warnings.length > 0) ? (
+            <SecurityWarningPanel
+              warnings={createdCase.security_warnings}
+              adversarialDetected={createdCase.adversarial_detected}
+              verifiedRole={verifiedRole}
+              stage="receipt"
+            />
+          ) : null}
 
           <CitizenEvidenceUpload
             mode="track"
@@ -884,10 +991,11 @@ export function CitizenIntakePage() {
             }
           />
 
-          <div className="midnights-subcard flex items-start gap-2.5 rounded-2xl border border-emerald-400/35 p-4 text-xs text-slate-700 dark:text-[#D8DCEB]">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+          <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs text-teal-950 dark:border-teal-800/50 dark:bg-teal-950/30 dark:text-teal-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300" />
             <span>{t.portalHeroes.citizenPrivacyNote}</span>
           </div>
+
           {createdCase.precedents.length > 0 ? (
             <PrecedentEvidenceList precedents={createdCase.precedents} />
           ) : null}

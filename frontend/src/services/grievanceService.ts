@@ -1,9 +1,12 @@
 import {
   ApiError,
   apiRequest,
+  getCitizenPortalAuthRole,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   getSavedCitizenReferences,
   isDemoPreviewEnabled,
+  isDistrictAdminSession,
   saveCitizenReference,
   setActiveIntakeRequestId,
   setLastPublicReference,
@@ -22,14 +25,26 @@ import type {
   CategoryMasterRecord,
   DepartmentRecord,
   DuplicateCandidate,
+  EscalationEvent,
+  EscalationOverview,
   GrievanceCase,
+  GrievanceDispute,
   GrievanceStatus,
   HistoricalGrievanceRecord,
   HumanReviewTask,
   IncidentDetail,
   IntakeDraftFields,
   IntakeDraftResponse,
+  MissingRequiredFieldItem,
   NotificationRecord,
+  PolicyActivationResult,
+  PolicyCaseCheckResponse,
+  PolicyFieldDefinition,
+  PolicyHistorySnapshot,
+  PolicyLocalRule,
+  PolicyVersionRecord,
+  ActivePolicySchema,
+  AvailablePolicyDatasets,
   PolicyDecisionCode,
   RagPrecedent,
   RiskBand,
@@ -40,6 +55,7 @@ import type {
   SupportedLanguage,
   SystemReadinessResponse,
   UrgencyLevel,
+  VoiceTranscriptionResponse,
   WorkflowStepTrace,
 } from '../types/grievance';
 
@@ -169,6 +185,15 @@ function normalizeGrievanceCase(
   if (hasFullNested) {
     return {
       ...(raw as GrievanceCase),
+      original_due_at: raw.original_due_at ?? null,
+      resolution_note: raw.resolution_note ?? null,
+      escalation_level: raw.escalation_level ?? 'DUTY_OFFICER',
+      reopened_count: Number(raw.reopened_count ?? 0),
+      human_intervention_required: Boolean(raw.human_intervention_required),
+      disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
+      escalation_events: Array.isArray(raw.escalation_events)
+        ? (raw.escalation_events as EscalationEvent[])
+        : [],
       resolved_at: raw.resolved_at ?? null,
       status_history: statusHistory,
       notifications,
@@ -293,6 +318,28 @@ function normalizeGrievanceCase(
     status,
     created_at: String(raw.created_at ?? new Date().toISOString()),
     due_at: raw.due_at ?? null,
+    original_due_at: raw.original_due_at ?? null,
+    resolution_note: raw.resolution_note ?? null,
+    escalation_level: String(raw.escalation_level ?? 'DUTY_OFFICER'),
+    reopened_count: Number(raw.reopened_count ?? 0),
+    human_intervention_required: Boolean(raw.human_intervention_required),
+    policy_version_number: raw.policy_version_number !== undefined ? Number(raw.policy_version_number) : 1,
+    policy_history: Array.isArray(raw.policy_history)
+      ? (raw.policy_history as PolicyHistorySnapshot[])
+      : [],
+    answers:
+      raw.answers && typeof raw.answers === 'object'
+        ? (raw.answers as Record<string, unknown>)
+        : {},
+    missing_required_fields: Array.isArray(raw.missing_required_fields)
+      ? (raw.missing_required_fields as MissingRequiredFieldItem[])
+      : [],
+    evidence_mode: typeof raw.evidence_mode === 'string' ? raw.evidence_mode : null,
+    escalation_hours: typeof raw.escalation_hours === 'string' ? raw.escalation_hours : null,
+    disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
+    escalation_events: Array.isArray(raw.escalation_events)
+      ? (raw.escalation_events as EscalationEvent[])
+      : [],
     resolved_at: raw.resolved_at ?? null,
     sensitive,
     identity_hiding: identityHiding,
@@ -454,7 +501,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/sessions', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -472,7 +519,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/text', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -482,6 +529,49 @@ export const grievanceService = {
         return buildPreviewDraft(text, languageHint, null);
       }
       throw error;
+    }
+  },
+
+  async transcribeVoiceAudio(
+    audioBlobOrFile: Blob,
+    languageHint: SupportedLanguage
+  ): Promise<VoiceTranscriptionResponse> {
+    if (audioBlobOrFile.size <= 0) {
+      throw new ApiError(400, 'Audio recording is empty. Please record or upload valid audio.');
+    }
+
+    const formData = new FormData();
+    formData.append('language_hint', languageHint);
+    const filename =
+      audioBlobOrFile instanceof File && audioBlobOrFile.name
+        ? audioBlobOrFile.name
+        : audioBlobOrFile.type.includes('ogg')
+          ? 'recorded-voice.ogg'
+          : audioBlobOrFile.type.includes('mp4')
+            ? 'recorded-voice.mp4'
+            : 'recorded-voice.webm';
+    formData.append('audio_file', audioBlobOrFile, filename);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 40_000);
+    try {
+      return await apiRequest<VoiceTranscriptionResponse>('/api/intake/voice/transcribe', {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: getCitizenPortalAuthRole(),
+        body: formData,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new ApiError(
+          504,
+          'Speech transcription timed out. Please try a shorter recording or enter your complaint transcript manually.'
+        );
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   },
 
@@ -510,16 +600,22 @@ export const grievanceService = {
       if (cleanedTranscript) {
         formData.append('transcript_override', cleanedTranscript);
       }
-      if (audioBlobOrFile) {
+      if (audioBlobOrFile && !cleanedTranscript) {
         const filename =
-          audioBlobOrFile instanceof File ? audioBlobOrFile.name : 'recorded-voice.webm';
+          audioBlobOrFile instanceof File && audioBlobOrFile.name
+            ? audioBlobOrFile.name
+            : audioBlobOrFile.type.includes('ogg')
+              ? 'recorded-voice.ogg'
+              : audioBlobOrFile.type.includes('mp4')
+                ? 'recorded-voice.mp4'
+                : 'recorded-voice.webm';
         formData.append('audio_file', audioBlobOrFile, filename);
       }
 
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/voice', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: formData,
       });
       setActiveIntakeRequestId(response.request_id);
@@ -528,7 +624,8 @@ export const grievanceService = {
         transcript: response.transcript ?? (cleanedTranscript || response.original_text),
       };
     } catch (error) {
-      if (shouldFallbackToPreview(error)) {
+      // Never silently substitute simulated speech transcription for real captured audio.
+      if (!audioBlobOrFile && shouldFallbackToPreview(error)) {
         const fallbackText =
           cleanedTranscript ||
           (languageHint === 'mr'
@@ -546,6 +643,7 @@ export const grievanceService = {
     return apiRequest<IntakeDraftResponse>(`/api/intake/sessions/${encodeURIComponent(requestId)}`, {
       method: 'GET',
       requiresAuth: true,
+      authRole: getCitizenPortalAuthRole(),
     });
   },
 
@@ -556,6 +654,7 @@ export const grievanceService = {
         {
           method: 'POST',
           requiresAuth: true,
+          authRole: getCitizenPortalAuthRole(),
           body: JSON.stringify({ response_text: responseText }),
         }
       );
@@ -583,7 +682,7 @@ export const grievanceService = {
       const raw = await apiRequest<RawBackendRecord>(`/api/intake/${encodeURIComponent(requestId)}/confirm`, {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         idempotencyKey: requestId,
         body: JSON.stringify({
           confirmed: true,
@@ -739,19 +838,20 @@ export const grievanceService = {
 
   async getGrievanceByReference(
     referenceOrId: string,
-    authRole: ActorType = 'CITIZEN'
+    authRole?: ActorType
   ): Promise<GrievanceCase | null> {
+    const effectiveAuthRole = authRole ?? getCitizenPortalAuthRole();
     try {
       const raw = await apiRequest<RawBackendRecord>(`/api/grievances/${encodeURIComponent(referenceOrId)}`, {
         requiresAuth: true,
-        authRole,
+        authRole: effectiveAuthRole,
       });
       const audits =
-        authRole === 'CITIZEN'
+        effectiveAuthRole === 'CITIZEN'
           ? []
           : await apiRequest<AuditEvent[]>(
               `/api/audit-logs?entity_id=${encodeURIComponent(raw.grievance_id)}`,
-              { requiresAuth: true, authRole }
+              { requiresAuth: true, authRole: effectiveAuthRole }
             ).catch(() => [] as AuditEvent[]);
       return normalizeGrievanceCase(raw, audits);
     } catch (error) {
@@ -771,6 +871,10 @@ export const grievanceService = {
   },
 
   async listCitizenScopedGrievances(): Promise<GrievanceCase[]> {
+    const explicitStaff = getExplicitStaffSession();
+    if (isDistrictAdminSession(explicitStaff)) {
+      return this.listGrievances({ limit: 50 }, 'SUPERVISOR');
+    }
     const refs = new Set<string>(getSavedCitizenReferences());
     try {
       const notifRows = await apiRequest<RawBackendRecord[]>('/api/notifications?limit=50', {
@@ -1224,5 +1328,278 @@ export const grievanceService = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async verifyCitizenAccount(accountId: string): Promise<{
+    account_id: string;
+    actor_id: string;
+    is_verified: boolean;
+    verification_status: string;
+  }> {
+    return apiRequest(`/api/auth/citizens/${encodeURIComponent(accountId.trim())}/verify`, {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async disputeGrievanceResolution(
+    idOrRef: string,
+    payload: { dispute_reason: string; explanation: string; evidence_reference?: string },
+    idempotencyKey?: string
+  ): Promise<GrievanceCase> {
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/dispute`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        idempotencyKey: idempotencyKey || `disp-${idOrRef}-${Date.now()}`,
+        body: JSON.stringify(payload),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async approveGrievanceDispute(
+    idOrRef: string,
+    disputeId: string,
+    payload: { reason: string; allow_policy_exception?: boolean },
+    roleOverride?: ActorType
+  ): Promise<GrievanceCase> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/disputes/${encodeURIComponent(disputeId)}/approve`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: role,
+        body: JSON.stringify({
+          reason: payload.reason,
+          allow_policy_exception: Boolean(payload.allow_policy_exception),
+        }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async rejectGrievanceDispute(
+    idOrRef: string,
+    disputeId: string,
+    payload: { reason: string },
+    roleOverride?: ActorType
+  ): Promise<GrievanceCase> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/disputes/${encodeURIComponent(disputeId)}/reject`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: role,
+        body: JSON.stringify({ reason: payload.reason }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async listDisputes(
+    params: { status?: string; department_id?: string; limit?: number } = {},
+    roleOverride?: ActorType
+  ): Promise<GrievanceDispute[]> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.department_id) qs.set('department_id', params.department_id);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    try {
+      return await apiRequest<GrievanceDispute[]>(`/api/disputes${suffix}`, {
+        requiresAuth: true,
+        authRole: role,
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) return [];
+      throw error;
+    }
+  },
+
+  async getGrievanceEscalations(
+    idOrRef: string,
+    roleOverride?: ActorType
+  ): Promise<EscalationEvent[]> {
+    return apiRequest<EscalationEvent[]>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/escalations`,
+      {
+        requiresAuth: true,
+        authRole: roleOverride ?? 'CITIZEN',
+      }
+    );
+  },
+
+  async getAdminEscalationOverview(): Promise<EscalationOverview> {
+    try {
+      return await apiRequest<EscalationOverview>('/api/admin/escalations/overview', {
+        requiresAuth: true,
+        authRole: 'SUPERVISOR',
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) {
+        return {
+          reopened_count: 0,
+          active_escalations_count: 0,
+          duty_officer_pending: 0,
+          supervisor_pending: 0,
+          senior_officer_pending: 0,
+          human_intervention_required_count: 0,
+          overdue_count: 0,
+          pending_disputes_count: 0,
+          recent_escalation_events: [],
+        };
+      }
+      throw error;
+    }
+  },
+
+  async getDepartmentEscalationOverview(
+    departmentId?: string,
+    roleOverride?: ActorType
+  ): Promise<EscalationOverview> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
+    const suffix = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : '';
+    try {
+      return await apiRequest<EscalationOverview>(`/api/department/escalations/overview${suffix}`, {
+        requiresAuth: true,
+        authRole: role,
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) {
+        return {
+          reopened_count: 0,
+          active_escalations_count: 0,
+          duty_officer_pending: 0,
+          supervisor_pending: 0,
+          senior_officer_pending: 0,
+          human_intervention_required_count: 0,
+          overdue_count: 0,
+          pending_disputes_count: 0,
+          recent_escalation_events: [],
+        };
+      }
+      throw error;
+    }
+  },
+
+  async getActivePolicySchema(): Promise<ActivePolicySchema> {
+    return apiRequest<ActivePolicySchema>('/api/policies/active-schema');
+  },
+
+  async listPolicyVersions(): Promise<PolicyVersionRecord[]> {
+    return apiRequest<PolicyVersionRecord[]>('/api/policies/versions', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async listAvailablePolicyDatasets(): Promise<AvailablePolicyDatasets> {
+    return apiRequest<AvailablePolicyDatasets>('/api/policies/datasets', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async activatePolicyDataset(
+    payload: { version_name: 'V2' | 'V3' | 'V4'; invalid_scenario?: string | null; description?: string | null },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/activate-dataset', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey: idempotencyKey || `policy-ds-${payload.version_name}-${payload.invalid_scenario || 'valid'}`,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async importPolicyCsvBundle(
+    payload: {
+      version_label: string;
+      description: string;
+      department_directory_csv: string;
+      category_master_csv: string;
+      fields_csv: string;
+      local_rules_csv: string;
+    },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/import-files', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async applyManualPolicyUpdate(
+    payload: {
+      version_label?: string;
+      description: string;
+      expected_base_version?: number;
+      category_updates: Array<{
+        category_id: string;
+        category?: string;
+        subcategory?: string;
+        responsible_department_id: string;
+        sla_days: number;
+        sensitive?: boolean;
+        identity_hiding?: boolean;
+        default_priority?: string;
+        auto_resolution_allowed?: boolean;
+        policy_note?: string;
+        required_fields: string[];
+        evidence_mode?: 'before_after' | 'officer_note' | 'standard' | null;
+        escalation_hours?: string | null;
+      }>;
+      field_updates: PolicyFieldDefinition[];
+      local_rule_updates?: PolicyLocalRule[] | null;
+    },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/manual-update', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async evaluatePolicyCases(payload: {
+    version_name: 'V2' | 'V3' | 'V4';
+    limit?: number;
+    reference_date?: string;
+  }): Promise<PolicyCaseCheckResponse> {
+    return apiRequest<PolicyCaseCheckResponse>('/api/policies/evaluate-cases', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async supplementGrievanceMissingInfo(
+    idOrRef: string,
+    answers: Record<string, unknown>
+  ): Promise<GrievanceCase> {
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/supplement`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        body: JSON.stringify({ answers }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
   },
 };

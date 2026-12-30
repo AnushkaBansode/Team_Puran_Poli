@@ -18,7 +18,9 @@ from app.db.session import build_engine  # noqa: E402
 from app.services.rag_service import (  # noqa: E402
     RagIndexSummary,
     check_rag_store_readiness,
+    ensure_rag_index_ready_from_csv,
     index_historical_grievances,
+    index_historical_grievances_from_csv,
     resolve_chroma_persist_directory,
 )
 
@@ -46,10 +48,17 @@ def index_historical_grievances_from_db(
 def ensure_rag_index_ready(
     *,
     database_url: str | None = None,
+    csv_path: str | Path | None = None,
     persist_directory: str | Path | None = None,
     batch_size: int = 200,
 ) -> tuple[bool, dict[str, object]]:
     """Ensure local ChromaDB RAG store is ready, indexing only when missing, empty, or invalid."""
+    if csv_path is not None:
+        return ensure_rag_index_ready_from_csv(
+            csv_path=csv_path,
+            persist_directory=persist_directory,
+            batch_size=batch_size,
+        )
     target_dir = resolve_chroma_persist_directory(persist_directory)
     current = check_rag_store_readiness(target_dir)
     if current.get("status") == "ready" and int(current.get("indexed_vectors") or 0) > 0:
@@ -76,6 +85,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Index synthetic historical grievances into local ChromaDB.")
     parser.add_argument("--database-url", default=None, help="Optional database URI override.")
     parser.add_argument(
+        "--csv-path",
+        default=None,
+        help="Optional historical CSV path (indexes directly without database access).",
+    )
+    parser.add_argument(
         "--persist-dir",
         default=None,
         help="ChromaDB persistence directory (defaults to resolved CHROMA_PERSIST_DIRECTORY).",
@@ -92,6 +106,7 @@ def main() -> None:
         if args.ensure_ready:
             rebuilt, diag = ensure_rag_index_ready(
                 database_url=args.database_url,
+                csv_path=args.csv_path,
                 persist_directory=args.persist_dir,
                 batch_size=args.batch_size,
             )
@@ -102,11 +117,18 @@ def main() -> None:
             )
             return
 
-        summary = index_historical_grievances_from_db(
-            database_url=args.database_url,
-            persist_directory=args.persist_dir,
-            batch_size=args.batch_size,
-        )
+        if args.csv_path is not None:
+            summary = index_historical_grievances_from_csv(
+                csv_path=args.csv_path,
+                persist_directory=args.persist_dir,
+                batch_size=args.batch_size,
+            )
+        else:
+            summary = index_historical_grievances_from_db(
+                database_url=args.database_url,
+                persist_directory=args.persist_dir,
+                batch_size=args.batch_size,
+            )
         if summary.collection_count <= 0:
             raise RuntimeError("Indexed 0 vectors into ChromaDB.")
         post = check_rag_store_readiness(summary.persist_directory)

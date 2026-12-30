@@ -1581,6 +1581,16 @@ def run_periodic_sla_sweep(
                         prediction=result,
                         commit_audit=False,
                     )
+                    esc_transition = None
+                    if remaining is not None and remaining < 0:
+                        from app.services.escalation_service import escalate_grievance_on_missed_deadline
+
+                        esc_transition = escalate_grievance_on_missed_deadline(
+                            db,
+                            grievance_id=grievance.grievance_id,
+                            now=current_time,
+                        )
+
                     if lease_fence is not None:
                         assert_scheduler_lease_valid(db, fence=lease_fence)
 
@@ -1590,6 +1600,9 @@ def run_periodic_sla_sweep(
                             new_escalations_created += 1
                     elif remaining is not None and remaining <= warn_window:
                         warning_count += 1
+
+                    if esc_transition is not None and existing_esc_locked is not None:
+                        new_escalations_created += 1
 
                     db.commit()
             except SchedulerLeaseLostError:

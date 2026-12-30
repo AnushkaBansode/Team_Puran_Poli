@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Briefcase,
   Building2,
+  CheckCircle2,
   ClipboardList,
+  Clock,
   FilePlus2,
   History,
   LayoutDashboard,
@@ -15,13 +18,16 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
   Scale,
   SearchCheck,
   Shield,
   ShieldAlert,
+  Sliders,
   Sparkles,
   Sun,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -56,6 +62,7 @@ interface NavEntry {
 
 interface DashboardLayoutProps {
   portal: PortalId;
+  devPreview?: boolean;
   children?: ReactNode;
 }
 
@@ -70,14 +77,22 @@ const PORTAL_HOME: Record<PortalId, string> = {
 const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
   citizen: 'CITIZEN',
   officer: 'OFFICER',
-  department: 'OFFICER',
+  department: 'SUPERVISOR',
   'human-review': 'HUMAN_REVIEWER',
   admin: 'SUPERVISOR',
 };
 
-export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
+export function DashboardLayout({ portal, devPreview = false, children }: DashboardLayoutProps) {
+  const isDevPreview = devPreview && import.meta.env.DEV && !import.meta.env.PROD;
+  const usesCivicShell =
+    portal === 'citizen' ||
+    portal === 'officer' ||
+    portal === 'department' ||
+    portal === 'human-review' ||
+    portal === 'admin';
+  const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -96,15 +111,60 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
   }, [location.pathname]);
 
   useEffect(() => {
+    if (!usesCivicShell) return;
+    const prefKey =
+      portal === 'citizen'
+        ? 'mastermind_citizen_theme_pref'
+        : portal === 'officer'
+          ? 'mastermind_officer_theme_pref'
+          : portal === 'department'
+            ? 'mastermind_department_theme_pref'
+            : portal === 'human-review'
+              ? 'mastermind_human_review_theme_pref'
+              : 'mastermind_admin_theme_pref';
+    try {
+      const pref = window.localStorage.getItem(prefKey);
+      if (pref !== 'dark') {
+        setTheme('light');
+      }
+    } catch {
+      setTheme('light');
+    }
+  }, [portal, usesCivicShell, setTheme]);
+
+  const handlePortalThemeToggle = () => {
+    if (usesCivicShell) {
+      const prefKey =
+        portal === 'citizen'
+          ? 'mastermind_citizen_theme_pref'
+          : portal === 'officer'
+            ? 'mastermind_officer_theme_pref'
+            : portal === 'department'
+              ? 'mastermind_department_theme_pref'
+              : portal === 'human-review'
+                ? 'mastermind_human_review_theme_pref'
+                : 'mastermind_admin_theme_pref';
+      const nextTheme = theme === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem(prefKey, nextTheme);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    toggleTheme();
+  };
+
+  useEffect(() => {
     let active = true;
     void getBackendAuthMode().then((mode) => {
       if (active) setAuthMode(mode);
     });
-    if (portal !== 'citizen' && getExplicitStaffSession()) {
+    if (!isDevPreview && portal !== 'citizen' && getExplicitStaffSession()) {
       void restoreStaffSessionFromBackend();
     }
 
     const onAuthRequired = (event: Event) => {
+      if (isDevPreview) return;
       const detail = (event as CustomEvent<{ role?: StaffRole }>).detail;
       if (detail?.role) setLoginRole(detail.role);
       setLoginOpen(true);
@@ -148,23 +208,23 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'citizen':
         return [
           {
-            to: '/citizen/dashboard',
+            to: `${routePrefix}/citizen/dashboard`,
             label: t.portals.citizen.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/citizen/register-grievance',
+            to: `${routePrefix}/citizen/register-grievance`,
             label: t.portals.citizen.nav.register,
             icon: <FilePlus2 className="h-4 w-4" />,
           },
           {
-            to: '/citizen/track-grievance',
+            to: `${routePrefix}/citizen/track-grievance`,
             label: t.portals.citizen.nav.track,
             icon: <SearchCheck className="h-4 w-4" />,
           },
           {
-            to: '/citizen/grievance-history',
+            to: `${routePrefix}/citizen/grievance-history`,
             label: t.portals.citizen.nav.history,
             icon: <History className="h-4 w-4" />,
           },
@@ -172,95 +232,206 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'officer':
         return [
           {
-            to: '/officer/dashboard',
+            to: `${routePrefix}/officer/dashboard`,
             label: t.portals.officer.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/officer/assigned-grievances',
+            to: `${routePrefix}/officer/assigned-grievances`,
             label: t.portals.officer.nav.assigned,
             icon: <ClipboardList className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/officer/assigned-grievances?view=pending`,
+            label: t.portals.officer.nav.pending,
+            icon: <Clock className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/officer/assigned-grievances?view=in_progress`,
+            label: t.portals.officer.nav.inProgress,
+            icon: <Briefcase className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/officer/assigned-grievances?view=resolved`,
+            label: t.portals.officer.nav.resolved,
+            icon: <CheckCircle2 className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/officer/assigned-grievances?view=escalations`,
+            label: t.portals.officer.nav.escalations,
+            icon: <AlertTriangle className="h-4 w-4" />,
           },
         ];
       case 'department':
         return [
           {
-            to: '/department/dashboard',
+            to: `${routePrefix}/department/dashboard`,
             label: t.portals.department.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/department/department-analytics',
+            to: `${routePrefix}/department/dashboard?view=grievances`,
+            label: t.portals.department.nav.grievances,
+            icon: <ClipboardList className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/officer-performance`,
+            label: t.portals.department.nav.performance,
+            icon: <Users className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=assign`,
+            label: t.portals.department.nav.assign,
+            icon: <UserCheck className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=sla`,
+            label: t.portals.department.nav.sla,
+            icon: <Clock className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=escalations`,
+            label: t.portals.department.nav.escalations,
+            icon: <AlertTriangle className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/department-analytics`,
             label: t.portals.department.nav.analytics,
             icon: <BarChart3 className="h-4 w-4" />,
           },
           {
-            to: '/department/officer-performance',
-            label: t.portals.department.nav.performance,
-            icon: <Users className="h-4 w-4" />,
+            to: `${routePrefix}/department/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/department/dashboard?view=audit`,
+            label: t.portals.department.nav.audit,
+            icon: <Scale className="h-4 w-4" />,
           },
         ];
       case 'human-review':
         return [
           {
-            to: '/human-review/dashboard',
+            to: `${routePrefix}/human-review/dashboard`,
             label: t.portals.humanReview.nav.dashboard,
             icon: <UserCheck className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/human-review/sensitive-cases',
+            to: `${routePrefix}/human-review/dashboard?view=pending`,
+            label: t.portals.humanReview.nav.pending,
+            icon: <Clock className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/human-review/dashboard?view=history`,
+            label: t.portals.humanReview.nav.history,
+            icon: <Scale className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/human-review/sensitive-cases`,
             label: t.portals.humanReview.nav.sensitive,
             icon: <ShieldAlert className="h-4 w-4" />,
+            end: true,
           },
         ];
       case 'admin':
         return [
           {
-            to: '/admin/dashboard',
+            to: `${routePrefix}/admin/dashboard`,
             label: t.portals.admin.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/admin/departments',
+            to: `${routePrefix}/admin/dashboard?view=grievances`,
+            label: t.portals.admin.nav.grievances,
+            icon: <ClipboardList className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/departments`,
             label: t.portals.admin.nav.departments,
             icon: <Building2 className="h-4 w-4" />,
+            end: true,
           },
           {
-            to: '/admin/analytics',
+            to: `${routePrefix}/admin/staff`,
+            label: t.portals.admin.nav.staff,
+            icon: <UserCog className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/policies`,
+            label: language === 'mr' ? 'थेट धोरण व फॉर्म' : language === 'hi' ? 'लाइव नीति एवं फ़ॉर्म' : 'Live Policy & Schema',
+            icon: <Sliders className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/dashboard?view=assign`,
+            label: t.portals.admin.nav.assign,
+            icon: <UserCheck className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/escalations`,
+            label: t.portals.admin.nav.sla,
+            icon: <Clock className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/escalations?view=alerts`,
+            label: t.portals.admin.nav.escalations,
+            icon: <AlertTriangle className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/analytics`,
             label: t.portals.admin.nav.analytics,
             icon: <BarChart3 className="h-4 w-4" />,
+            end: true,
           },
           {
-            to: '/admin/escalations',
-            label: t.portals.admin.nav.escalations,
+            to: `${routePrefix}/admin/analytics?view=reports`,
+            label: t.portals.admin.nav.reports,
             icon: <Activity className="h-4 w-4" />,
           },
           {
-            to: '/admin/audit-logs',
+            to: `${routePrefix}/admin/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/staff?view=users`,
+            label: t.portals.admin.nav.users,
+            icon: <Users className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/audit-logs`,
             label: t.portals.admin.nav.auditLogs,
             icon: <Scale className="h-4 w-4" />,
+            end: true,
           },
         ];
     }
-  }, [portal, t]);
+  }, [language, portal, routePrefix, t]);
 
   const allSwitchItems: Array<{ id: PortalId; label: string; to: string; icon: ReactNode }> = [
-    { id: 'citizen', label: t.portals.citizen.shortName, to: PORTAL_HOME.citizen, icon: <Sparkles className="h-3.5 w-3.5" /> },
-    { id: 'officer', label: t.portals.officer.shortName, to: PORTAL_HOME.officer, icon: <Briefcase className="h-3.5 w-3.5" /> },
-    { id: 'department', label: t.portals.department.shortName, to: PORTAL_HOME.department, icon: <Building2 className="h-3.5 w-3.5" /> },
-    { id: 'human-review', label: t.portals.humanReview.shortName, to: PORTAL_HOME['human-review'], icon: <UserCheck className="h-3.5 w-3.5" /> },
-    { id: 'admin', label: t.portals.admin.shortName, to: PORTAL_HOME.admin, icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: 'citizen', label: t.portals.citizen.shortName, to: `${routePrefix}${PORTAL_HOME.citizen}`, icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'officer', label: t.portals.officer.shortName, to: `${routePrefix}${PORTAL_HOME.officer}`, icon: <Briefcase className="h-3.5 w-3.5" /> },
+    { id: 'department', label: t.portals.department.shortName, to: `${routePrefix}${PORTAL_HOME.department}`, icon: <Building2 className="h-3.5 w-3.5" /> },
+    { id: 'human-review', label: t.portals.humanReview.shortName, to: `${routePrefix}${PORTAL_HOME['human-review']}`, icon: <UserCheck className="h-3.5 w-3.5" /> },
+    { id: 'admin', label: t.portals.admin.shortName, to: `${routePrefix}${PORTAL_HOME.admin}`, icon: <Shield className="h-3.5 w-3.5" /> },
   ];
-  const portalSwitchItems = allSwitchItems.filter((item) =>
-    canRoleAccessPortal(staffSession, item.id, citizenAuthed)
-  );
+  const portalSwitchItems = isDevPreview
+    ? allSwitchItems.filter((item) => item.id !== 'citizen')
+    : allSwitchItems.filter((item) => canRoleAccessPortal(staffSession, item.id, citizenAuthed));
 
-  const effectiveNotifRole: ActorType =
-    portal === 'citizen' ? 'CITIZEN' : staffSession?.role ?? PORTAL_DEFAULT_ROLE[portal];
+  const effectiveNotifRole: ActorType = isDevPreview
+    ? PORTAL_DEFAULT_ROLE[portal]
+    : staffSession?.role ?? (portal === 'citizen' ? 'CITIZEN' : PORTAL_DEFAULT_ROLE[portal]);
 
   const backendOnline = authMode === 'development' || authMode === 'production';
 
@@ -301,58 +472,98 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
 
         {/* Active portal navigation */}
         <nav aria-label={portalMeta.name} className="space-y-1">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
-                  isActive
-                    ? 'border border-indigo-300 bg-indigo-600 text-white shadow-sm dark:border-violet-300/40 dark:bg-gradient-to-r dark:from-[#818CF8]/30 dark:to-[#A78BFA]/25 dark:text-[#F5F3FF]'
-                    : 'text-slate-700 hover:bg-indigo-50/90 dark:text-[#D8DCEB]/85 dark:hover:bg-violet-500/15 dark:hover:text-[#F5F3FF]'
-                }`
-              }
-            >
-              <span className="shrink-0">{item.icon}</span>
-              {(!collapsed || isDrawer) && <span className="truncate">{item.label}</span>}
-            </NavLink>
-          ))}
-        </nav>
-
-        {/* Portal Switcher */}
-        <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-          {(!collapsed || isDrawer) && (
-            <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
-              {t.shell.portalSwitcher}
-            </p>
-          )}
-          <div className="space-y-1">
-            {portalSwitchItems.map((p) => {
-              const active = p.id === portal;
+          {navItems.map((item) => {
+            if (
+              portal === 'officer' ||
+              portal === 'department' ||
+              portal === 'human-review' ||
+              portal === 'admin'
+            ) {
+              const currentFull = `${location.pathname}${location.search}`;
+              const isExactMatch = item.to.includes('?')
+                ? currentFull === item.to
+                : location.pathname === item.to && !location.search;
               return (
                 <Link
-                  key={p.id}
-                  to={p.to}
-                  title={p.label}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
-                    active
-                      ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
-                      : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
+                  key={item.to}
+                  to={item.to}
+                  aria-current={isExactMatch ? 'page' : undefined}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                    isExactMatch
+                      ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                   }`}
                 >
-                  <span className="shrink-0">{p.icon}</span>
-                  {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
+                  <span className="shrink-0">{item.icon}</span>
+                  {(!collapsed || isDrawer) && <span className="truncate">{item.label}</span>}
                 </Link>
               );
-            })}
+            }
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                    isActive
+                      ? usesCivicShell
+                        ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
+                        : 'border border-indigo-300 bg-indigo-600 text-white shadow-sm dark:border-violet-300/40 dark:bg-gradient-to-r dark:from-[#818CF8]/30 dark:to-[#A78BFA]/25 dark:text-[#F5F3FF]'
+                      : usesCivicShell
+                        ? 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                        : 'text-slate-700 hover:bg-indigo-50/90 dark:text-[#D8DCEB]/85 dark:hover:bg-violet-500/15 dark:hover:text-[#F5F3FF]'
+                  }`
+                }
+              >
+                <span className="shrink-0">{item.icon}</span>
+                {(!collapsed || isDrawer) && <span className="truncate">{item.label}</span>}
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        {/* Portal Switcher: visible only when actor has multiple authorized portals (or dev preview) */}
+        {(isDevPreview || portalSwitchItems.length > 1) && (
+          <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
+            {(!collapsed || isDrawer) && (
+              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
+                {t.shell.portalSwitcher}
+              </p>
+            )}
+            <div className="space-y-1">
+              {portalSwitchItems.map((p) => {
+                const active = p.id === portal;
+                return (
+                  <Link
+                    key={p.id}
+                    to={p.to}
+                    title={p.label}
+                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
+                      active
+                        ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
+                        : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
+                    }`}
+                  >
+                    <span className="shrink-0">{p.icon}</span>
+                    {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
+                  </Link>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Sidebar footer: status + staff session controls */}
-      <div className="space-y-2 border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-        {(!collapsed || isDrawer) && (
+      {/* Sidebar footer: technical status (non-civic staff only) + compact session controls */}
+      <div
+        className={`space-y-2 border-t pt-3 ${
+          usesCivicShell
+            ? 'border-slate-200 dark:border-slate-800'
+            : 'border-indigo-200/70 dark:border-violet-400/20'
+        }`}
+      >
+        {!usesCivicShell && (!collapsed || isDrawer) && (
           <div className="midnights-subcard rounded-xl px-3 py-2 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-[#0B1026] dark:text-[#F5F3FF]">
@@ -381,13 +592,32 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
 
         {(!collapsed || isDrawer) && (
           <div className="space-y-1.5">
-            {staffSession ? (
-              <div className="midnights-subcard flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
+            {isDevPreview ? (
+              <div className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-100">
+                <p className="font-bold uppercase tracking-wider">DEV VISUAL PREVIEW</p>
+                <p className="mt-0.5 text-[10px] opacity-85">
+                  Local-only UI inspection using sample preview data. Production auth remains enforced.
+                </p>
+                <Link
+                  to="/"
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-950/50 dark:text-amber-100"
+                >
+                  Exit Preview
+                </Link>
+              </div>
+            ) : staffSession ? (
+              <div
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] ${
+                  usesCivicShell
+                    ? 'border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
+                    : 'midnights-subcard'
+                }`}
+              >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-emerald-700 dark:text-emerald-300">
+                  <p className="truncate font-semibold text-teal-800 dark:text-teal-300">
                     {t.auth.signedInBadgePrefix} {staffSession.actorId}
                   </p>
-                  <p className="truncate text-[10px] text-slate-600 dark:text-[#D8DCEB]/75">
+                  <p className="truncate text-[10px] text-slate-600 dark:text-slate-300">
                     {t.auth.roleLabels[staffSession.role]}
                     {staffSession.departmentId ? ` · ${staffSession.departmentId}` : ''}
                   </p>
@@ -396,18 +626,28 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
                   type="button"
                   onClick={handleSignOut}
                   aria-label={t.auth.signOutBtn}
-                  className="rounded-lg border border-indigo-200 p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200"
+                  className={`rounded-lg border p-1.5 transition ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      : 'border-indigo-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200'
+                  }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
               </div>
             ) : citizenAuthed ? (
-              <div className="midnights-subcard flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
+              <div
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] ${
+                  usesCivicShell
+                    ? 'border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
+                    : 'midnights-subcard'
+                }`}
+              >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-emerald-700 dark:text-emerald-300">
+                  <p className="truncate font-semibold text-teal-800 dark:text-teal-300">
                     {t.auth.citizenSessionBadge}
                   </p>
-                  <p className="truncate font-mono text-[10px] text-slate-600 dark:text-[#D8DCEB]/75">
+                  <p className="truncate font-mono text-[10px] text-slate-600 dark:text-slate-300">
                     {getCitizenSessionDisplay() ?? 'Citizen'}
                   </p>
                 </div>
@@ -415,7 +655,11 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
                   type="button"
                   onClick={handleSignOut}
                   aria-label={t.auth.signOutBtn}
-                  className="rounded-lg border border-indigo-200 p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200"
+                  className={`rounded-lg border p-1.5 transition ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      : 'border-indigo-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200'
+                  }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -436,15 +680,23 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
   );
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#F5F3FF] text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]">
-      <CelestialSkyOverlay />
+    <div
+      className={`relative min-h-screen overflow-x-clip ${
+        usesCivicShell
+          ? 'civic-portal bg-[#F8F7F4] text-[#0F172A] dark:bg-[#0B1324] dark:text-slate-100'
+          : 'bg-[#F5F3FF] text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]'
+      }`}
+    >
+      {!usesCivicShell && <CelestialSkyOverlay />}
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Persistent Sidebar */}
         <aside
-          className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r border-indigo-200/75 bg-white/80 backdrop-blur-md transition-all duration-200 dark:border-violet-400/20 dark:bg-[#0E132E]/88 ${
-            collapsed ? 'lg:w-20' : 'lg:w-68'
-          }`}
+          className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r transition-all duration-200 ${
+            usesCivicShell
+              ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A]'
+              : 'border-indigo-200/75 bg-white/80 backdrop-blur-md dark:border-violet-400/20 dark:bg-[#0E132E]/88'
+          } ${collapsed ? 'lg:w-20' : 'lg:w-68'}`}
         >
           <div className="sticky top-0 h-screen overflow-y-auto midnights-scroll">
             {sidebarContent(false)}
@@ -455,10 +707,16 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
         {mobileOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
-              className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-950/50"
               onClick={() => setMobileOpen(false)}
             />
-            <aside className="relative z-10 h-full w-72 max-w-[85vw] overflow-y-auto border-r border-indigo-200 bg-white dark:border-violet-400/30 dark:bg-[#0E132E]">
+            <aside
+              className={`relative z-10 h-full w-72 max-w-[85vw] overflow-y-auto border-r ${
+                usesCivicShell
+                  ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A]'
+                  : 'border-indigo-200 bg-white dark:border-violet-400/30 dark:bg-[#0E132E]'
+              }`}
+            >
               {sidebarContent(true)}
             </aside>
           </div>
@@ -467,22 +725,40 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
         {/* Workspace Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Header */}
-          <header className="sticky top-0 z-30 border-b border-indigo-200/75 bg-white/82 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-violet-400/20 dark:bg-[#0B1026]/85">
+          <header
+            className={`sticky top-0 z-30 border-b px-4 py-3 sm:px-6 ${
+              usesCivicShell
+                ? 'border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-[#0F172A]/95'
+                : 'border-indigo-200/75 bg-white/82 backdrop-blur-md dark:border-violet-400/20 dark:bg-[#0B1026]/85'
+            }`}
+          >
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileOpen(true)}
                   aria-label={t.shell.openMenu}
-                  className="rounded-xl border border-indigo-200 bg-white p-2 text-[#0B1026] lg:hidden dark:border-violet-400/25 dark:bg-[#171B3D] dark:text-[#F5F3FF]"
+                  className={`rounded-xl border p-2 lg:hidden ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      : 'border-indigo-200 bg-white text-[#0B1026] dark:border-violet-400/25 dark:bg-[#171B3D] dark:text-[#F5F3FF]'
+                  }`}
                 >
                   <Menu className="h-4 w-4" />
                 </button>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-[#0B1026] dark:text-[#F5F3FF]">
+                  <p
+                    className={`truncate text-sm font-bold ${
+                      usesCivicShell ? 'text-[#0F172A] dark:text-white' : 'text-[#0B1026] dark:text-[#F5F3FF]'
+                    }`}
+                  >
                     {portalMeta.name}
                   </p>
-                  <p className="hidden truncate text-[11px] text-slate-600 sm:block dark:text-[#D8DCEB]/75">
+                  <p
+                    className={`hidden truncate text-[11px] sm:block ${
+                      usesCivicShell ? 'text-slate-500 dark:text-slate-400' : 'text-slate-600 dark:text-[#D8DCEB]/75'
+                    }`}
+                  >
                     {portalMeta.subtitle}
                   </p>
                 </div>
@@ -498,7 +774,11 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
                   aria-label={t.nav.languageLabel}
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-                  className="rounded-xl border border-indigo-200 bg-white/85 px-2.5 py-1.5 text-xs font-semibold text-[#0B1026] focus:border-violet-400 focus:outline-none dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]"
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold focus:outline-none ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-[#0F172A] focus:border-teal-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      : 'border-indigo-200 bg-white/85 text-[#0B1026] focus:border-violet-400 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]'
+                  }`}
                 >
                   <option value="en">EN</option>
                   <option value="mr">मराठी</option>
@@ -508,23 +788,31 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
                 {/* Theme Toggle */}
                 <button
                   type="button"
-                  onClick={toggleTheme}
+                  onClick={handlePortalThemeToggle}
                   aria-label={theme === 'dark' ? t.nav.themeToLight : t.nav.themeToDark}
                   title={theme === 'dark' ? t.nav.themeToLight : t.nav.themeToDark}
-                  className="rounded-xl border border-indigo-200 bg-white/85 p-2 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15"
+                  className={`rounded-xl border p-2 transition ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-[#0F172A] hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+                      : 'border-indigo-200 bg-white/85 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15'
+                  }`}
                 >
-                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
+                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
                 </button>
 
                 {/* Notifications */}
                 <NotificationCenter authRole={effectiveNotifRole} />
 
                 {/* Clean Sign Out button for authenticated sessions */}
-                {(staffSession || citizenAuthed) && (
+                {!isDevPreview && (staffSession || citizenAuthed) && (
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-rose-950/40 dark:hover:text-rose-200"
+                    className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      usesCivicShell
+                        ? 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        : 'border-indigo-200 bg-white/85 text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-rose-950/40 dark:hover:text-rose-200'
+                    }`}
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     {t.auth.signOutBtn}
@@ -540,11 +828,23 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
           </main>
 
           {/* Footer */}
-          <footer className="border-t border-indigo-200/70 px-4 py-4 text-xs text-slate-600 sm:px-6 dark:border-violet-400/15 dark:text-[#D8DCEB]/70">
+          <footer
+            className={`border-t px-4 py-4 text-xs sm:px-6 ${
+              usesCivicShell
+                ? 'border-slate-200 bg-white/60 text-slate-600 dark:border-slate-800 dark:bg-[#0F172A]/60 dark:text-slate-400'
+                : 'border-indigo-200/70 text-slate-600 dark:border-violet-400/15 dark:text-[#D8DCEB]/70'
+            }`}
+          >
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MastermindLogo className="h-5 w-5 shrink-0" />
-                <span className="mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] font-bold">
+                <span
+                  className={
+                    usesCivicShell
+                      ? 'font-bold text-[#0F172A] dark:text-white'
+                      : "mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] font-bold"
+                  }
+                >
                   {t.brand.name}
                 </span>
                 <span>·</span>

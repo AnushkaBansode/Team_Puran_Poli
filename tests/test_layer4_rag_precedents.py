@@ -1019,3 +1019,124 @@ def test_rag_endpoint_uses_active_runtime_settings_and_preserves_rbac_privacy(
     # 3. Original 800-vector store untouched
     clear_rag_cache()
     assert check_rag_store_readiness(real_chroma_dir)["indexed_vectors"] == 800
+
+
+def test_csv_rag_recovery_auto_build_idempotency_dimension_and_corrupt_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify CSV-based RAG indexing, startup auto-build idempotency, dimension consistency, and corrupt/missing safety."""
+    import chromadb
+    from app.core.config import DEFAULT_CHROMA_DIR, Settings as _Settings
+    from app.services.rag_service import (
+        RAG_COLLECTION_NAME,
+        ensure_rag_index_ready_from_csv,
+        index_historical_grievances_from_csv,
+        initialize_rag_store,
+    )
+    from index_historical_grievances import ensure_rag_index_ready
+
+    # 1. Container path /app/data/chroma falls back to DEFAULT_CHROMA_DIR when /app/data is unavailable/unwritable
+    monkeypatch.setattr("app.core.config.os.access", lambda *_args: False)
+    container_cfg = _Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="",
+        chroma_persist_directory="/app/data/chroma",
+    )
+    if not Path("/app/data/chroma").is_dir():
+        assert container_cfg.resolve_chroma_persist_directory().resolve() == DEFAULT_CHROMA_DIR.resolve()
+
+    blank_cfg = _Settings(_env_file=None, database_url="", chroma_persist_directory="   ")
+    assert blank_cfg.resolve_chroma_persist_directory().resolve() == DEFAULT_CHROMA_DIR.resolve()
+
+    # 2. CSV indexing builds 800 x 192-dim vectors with zero DB connection & supports idempotent re-runs
+    csv_chroma = tmp_path / "csv_chroma"
+    summary1 = index_historical_grievances_from_csv(
+        csv_path=DEFAULT_RAW_DIR / "mock_grievance_history.csv",
+        persist_directory=csv_chroma,
+        batch_size=200,
+    )
+    assert summary1.total_records == 800
+    assert summary1.newly_indexed == 800
+    assert summary1.updated_records == 0
+    assert summary1.collection_count == 800
+    assert (csv_chroma / RAG_VECTORIZER_FILENAME).is_file()
+
+    diag1 = check_rag_store_readiness(csv_chroma)
+    assert diag1["status"] == "ready"
+    assert diag1["vectorizer_loaded"] is True
+    assert diag1["collection_exists"] is True
+    assert diag1["indexed_vectors"] == 800
+    assert diag1["embedding_dimension"] == MAX_VECTOR_DIMS
+    assert diag1["collection_queryable"] is True
+
+    # Retrieval matches dimension and returns ranked advisory precedents cleanly without DB session
+    hits = retrieve_historical_precedents(
+        query_text="Water supply pipeline leakage flooding road in Nanded",
+        top_k=3,
+        redact_for_citizen=True,
+        persist_directory=csv_chroma,
+    )
+    assert len(hits) == 3
+    assert all(0.0 <= h.similarity_score <= 1.0 and h.advisory_only for h in hits)
+
+    # Second CSV ensure-ready run skips rebuild and preserves exact count
+    rebuilt_second, diag2 = ensure_rag_index_ready(
+        csv_path=DEFAULT_RAW_DIR / "mock_grievance_history.csv",
+        persist_directory=csv_chroma,
+    )
+    assert rebuilt_second is False
+    assert diag2["indexed_vectors"] == 800
+
+    # 3. Startup auto-build recovers missing store once in production by default and skips duplicate indexing
+    startup_chroma = tmp_path / "auto_startup_chroma"
+    assert _Settings(_env_file=None, app_env="development", database_url="").should_auto_build_local_artifacts() is False
+    assert _Settings(_env_file=None, app_env="production", database_url="").should_auto_build_local_artifacts() is True
+    assert _Settings(_env_file=None, app_env="production", database_url="", auto_build_local_artifacts="").should_auto_build_local_artifacts() is True
+    assert _Settings(_env_file=None, app_env="production", database_url="", auto_build_local_artifacts=False).should_auto_build_local_artifacts() is False
+
+    auto_cfg = _Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="",
+        chroma_persist_directory=str(startup_chroma),
+    )
+    clear_rag_cache()
+    boot1 = initialize_rag_store(auto_cfg)
+    assert boot1["status"] == "ready"
+    assert boot1["vectorizer_loaded"] is True
+    assert boot1["collection_exists"] is True
+    assert boot1["indexed_vectors"] == 800
+    assert boot1["embedding_dimension"] == MAX_VECTOR_DIMS
+    assert boot1["collection_queryable"] is True
+
+    mtime_after_boot1 = (startup_chroma / RAG_VECTORIZER_FILENAME).stat().st_mtime_ns
+    boot2 = initialize_rag_store(auto_cfg)
+    assert boot2["status"] == "ready"
+    assert boot2["indexed_vectors"] == 800
+    assert (startup_chroma / RAG_VECTORIZER_FILENAME).stat().st_mtime_ns == mtime_after_boot1
+
+    # 4. Incompatible dimension collection is recreated safely on recovery, and corrupted sqlite degrades safely
+    wrong_dim_dir = tmp_path / "wrong_dim_recovery"
+    wrong_dim_dir.mkdir(parents=True, exist_ok=True)
+    bad_client = chromadb.PersistentClient(path=str(wrong_dim_dir))
+    bad_col = bad_client.get_or_create_collection(name=RAG_COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+    bad_col.upsert(ids=["BAD-1"], embeddings=[[0.1, 0.2, 0.3, 0.4]], documents=["bad dim"], metadatas=[{"sensitive": False}])
+    rebuilt_dim, diag_dim = ensure_rag_index_ready_from_csv(persist_directory=wrong_dim_dir)
+    assert rebuilt_dim is True
+    assert diag_dim["status"] == "ready"
+    assert diag_dim["embedding_dimension"] == MAX_VECTOR_DIMS
+    assert diag_dim["indexed_vectors"] == 800
+
+    # Corrupt chroma.sqlite3 produces explicit degraded status and empty retrieval without crashing
+    corrupt_sqlite_dir = tmp_path / "corrupt_sqlite_dir"
+    corrupt_sqlite_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_sqlite_dir / RAG_VECTORIZER_FILENAME).write_bytes(
+        (startup_chroma / RAG_VECTORIZER_FILENAME).read_bytes()
+    )
+    (corrupt_sqlite_dir / "chroma.sqlite3").write_bytes(b"corrupted-sqlite-header")
+    clear_rag_cache()
+    corrupt_diag = check_rag_store_readiness(corrupt_sqlite_dir)
+    assert corrupt_diag["status"] == "degraded"
+    assert corrupt_diag["collection_queryable"] is False
+    assert retrieve_historical_precedents(query_text="Water supply", persist_directory=corrupt_sqlite_dir) == []

@@ -121,11 +121,12 @@ def validate_intake_policy(
         else state.get("confidence", 0.0) or 0.0
     )
 
-    # Reuse authoritative Layer 2 deterministic CategoryMaster evaluation
+    # Reuse authoritative Layer 2 deterministic CategoryMaster evaluation (+ active local taluka overrides)
     policy_eval = evaluate_category_policy(
         db,
         category_id=raw_category_id,
         confidence=effective_confidence,
+        taluka=state.get("broad_location_taluka"),
     )
 
     invalid_category_supplied = bool(raw_category_id) and ("CATEGORY_UNRESOLVED" in policy_eval.reason_codes)

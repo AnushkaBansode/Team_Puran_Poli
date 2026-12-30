@@ -16,12 +16,37 @@ export type RiskBand = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type UrgencyLevel = 'low' | 'medium' | 'high';
 export type ActorType = 'AI_SYSTEM' | 'CITIZEN' | 'OFFICER' | 'SUPERVISOR' | 'HUMAN_REVIEWER';
 export type StaffRole = 'OFFICER' | 'SUPERVISOR' | 'HUMAN_REVIEWER';
+export type StaffTier =
+  | 'DEPARTMENT_OFFICER'
+  | 'DEPARTMENT_SUPERVISOR'
+  | 'HUMAN_REVIEWER'
+  | 'DISTRICT_ADMIN';
 export type UiPresentationRole =
   | 'CITIZEN'
   | 'DEPARTMENT_OFFICER'
   | 'DEPARTMENT_SUPERVISOR'
   | 'HUMAN_REVIEWER'
   | 'DISTRICT_ADMIN';
+
+export interface StaffAccountRecord {
+  staff_id: string;
+  username: string;
+  full_name: string;
+  role: StaffRole;
+  staff_tier: StaffTier;
+  department_id: string | null;
+  is_active: boolean;
+  provisioned_by: string;
+  created_at: string;
+}
+
+export interface StaffProvisionPayload {
+  username: string;
+  full_name: string;
+  staff_tier: StaffTier;
+  department_id?: string | null;
+  password: string;
+}
 export type PortalId = 'citizen' | 'officer' | 'department' | 'human-review' | 'admin';
 export type BackendAuthMode = 'development' | 'production' | 'unknown';
 
@@ -78,6 +103,14 @@ export interface HistoricalGrievanceRecord {
   data_origin: string;
 }
 
+export interface VoiceTranscriptionResponse {
+  transcript: string;
+  detected_language: SupportedLanguage;
+  language_bcp47: 'mr-IN' | 'hi-IN' | 'en-IN';
+  confidence: number;
+  provider: string;
+}
+
 export interface IntakeDraftFields {
   category_id: string | null;
   category_label: string;
@@ -88,6 +121,7 @@ export interface IntakeDraftFields {
   contact_preference: string;
   missing_fields: string[];
   follow_up_questions: string[];
+  answers?: Record<string, unknown>;
 }
 
 export interface IntakeClassificationSummary {
@@ -115,6 +149,33 @@ export interface IntakePolicySummary {
   explanation: string;
 }
 
+export type SecuritySource =
+  | 'CITIZEN_TEXT'
+  | 'VOICE_TRANSCRIPT'
+  | 'CLARIFICATION_RESPONSE'
+  | 'CONFIRMATION_DRAFT'
+  | 'RAG_PRECEDENT'
+  | 'LLM_OUTPUT';
+
+export type SecurityReasonCode =
+  | 'RULE_OVERRIDE_ATTEMPT'
+  | 'PRIVILEGE_ESCALATION_REQUEST'
+  | 'UNAUTHORIZED_CLOSURE_ATTEMPT'
+  | 'POLICY_BYPASS_ATTEMPT'
+  | 'PROMPT_BOUNDARY_ESCAPE'
+  | 'SECRET_EXFILTRATION_ATTEMPT'
+  | 'AMBIGUOUS_DIRECTIVE_PATTERN';
+
+export interface SecurityWarning {
+  source: SecuritySource;
+  reason_codes: SecurityReasonCode[];
+  action_taken: 'DIRECTIVE_NEUTRALIZED' | 'FRAMED_AS_UNTRUSTED';
+  summary: string;
+  matched_count: number;
+  preserved_genuine_content?: boolean;
+  trust_boundary_note?: string;
+}
+
 export interface IntakeDraftResponse {
   request_id: string;
   status?: string;
@@ -136,6 +197,8 @@ export interface IntakeDraftResponse {
   workflow_trace?: WorkflowStepTrace[];
   langsmith_trace_url?: string | null;
   simulated_notification?: string | null;
+  adversarial_detected?: boolean;
+  security_warnings?: SecurityWarning[];
   is_demo_preview?: boolean;
 }
 
@@ -161,6 +224,8 @@ export interface RagPrecedent {
   trust_level?: 'UNTRUSTED_HISTORICAL_REFERENCE';
   policy_override_permitted?: boolean;
   reference_notice?: string;
+  injection_filtered?: boolean;
+  security_reason_codes?: SecurityReasonCode[];
 }
 
 export interface DuplicateCandidate {
@@ -280,7 +345,20 @@ export interface GrievanceCase {
   status: GrievanceStatus;
   created_at: string;
   due_at: string | null;
+  original_due_at?: string | null;
   resolved_at?: string | null;
+  resolution_note?: string | null;
+  escalation_level?: string;
+  reopened_count?: number;
+  human_intervention_required?: boolean;
+  policy_version_number?: number;
+  policy_history?: PolicyHistorySnapshot[];
+  answers?: Record<string, unknown>;
+  missing_required_fields?: MissingRequiredFieldItem[];
+  evidence_mode?: string | null;
+  escalation_hours?: string | null;
+  disputes?: GrievanceDispute[];
+  escalation_events?: EscalationEvent[];
   sensitive: boolean;
   identity_hiding: boolean;
   complainant_display: string;
@@ -297,6 +375,8 @@ export interface GrievanceCase {
   status_history: StatusTimelineEntry[];
   notifications: NotificationRecord[];
   audit_events: AuditEvent[];
+  adversarial_detected?: boolean;
+  security_warnings?: SecurityWarning[];
   is_demo_preview?: boolean;
 }
 
@@ -417,4 +497,202 @@ export interface SystemReadinessResponse {
       errors: number;
     };
   };
+}
+
+export type DisputeStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface GrievanceDispute {
+  dispute_id: string;
+  grievance_id: string;
+  public_reference?: string | null;
+  department_id?: string | null;
+  grievance_status?: string | null;
+  escalation_level?: string | null;
+  reopened_count?: number | null;
+  dispute_reason: string;
+  explanation: string;
+  evidence_reference?: string | null;
+  previous_resolved_at?: string | null;
+  previous_resolution_note?: string | null;
+  status: DisputeStatus | string;
+  review_decision_note?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export interface EscalationEvent {
+  id: string;
+  grievance_id: string;
+  public_reference?: string | null;
+  trigger_id: string;
+  trigger_type: string;
+  from_level: string;
+  to_level: string;
+  from_status: string;
+  to_status: string;
+  previous_officer_id?: string | null;
+  new_officer_id?: string | null;
+  previous_deadline?: string | null;
+  new_deadline?: string | null;
+  assignment_pending: boolean;
+  reason: string;
+  actor_type: string;
+  actor_id: string;
+  created_at: string;
+}
+
+export interface EscalationOverview {
+  reopened_count: number;
+  active_escalations_count: number;
+  duty_officer_pending: number;
+  supervisor_pending: number;
+  senior_officer_pending: number;
+  human_intervention_required_count: number;
+  overdue_count: number;
+  pending_disputes_count: number;
+  recent_escalation_events?: EscalationEvent[];
+}
+
+export type PolicyFieldType = 'text' | 'integer' | 'boolean' | 'enum';
+
+export interface PolicyFieldDefinition {
+  field_id: string;
+  prompt: string;
+  field_type: PolicyFieldType;
+  constraint_spec?: string | null;
+  display_order?: number;
+  active_version_number?: number;
+}
+
+export interface PolicyLocalRule {
+  category_id: string;
+  taluka: string;
+  department_id: string;
+  sla_days: number;
+  require_review: boolean;
+}
+
+export interface PolicyCategorySchema {
+  category_id: string;
+  category: string;
+  subcategory: string;
+  responsible_department_id: string;
+  responsible_department: string;
+  default_assignee: string;
+  sla_days: number;
+  sensitive: boolean;
+  identity_hiding: boolean;
+  default_priority: string;
+  auto_resolution_allowed: boolean;
+  policy_note: string;
+  required_fields: string[];
+  evidence_mode?: string | null;
+  escalation_hours?: string | null;
+}
+
+export interface PolicyDepartmentItem {
+  department_id: string;
+  department_name: string;
+  service_scope: string;
+  jurisdiction_type: string;
+  jurisdiction_mapping: string;
+  contact_channel: string;
+  mock_webhook_id: string;
+}
+
+export interface ActivePolicySchema {
+  version_number: number;
+  version_label: string;
+  description: string;
+  activated_at: string | null;
+  departments: PolicyDepartmentItem[];
+  categories: PolicyCategorySchema[];
+  fields: PolicyFieldDefinition[];
+  local_rules: PolicyLocalRule[];
+}
+
+export interface PolicyVersionRecord {
+  version_id: string;
+  version_number: number;
+  version_label: string;
+  description: string;
+  source_type: string;
+  status: string;
+  is_active: boolean;
+  snapshot_hash: string;
+  re_evaluated_count: number;
+  activated_by: string;
+  activated_at: string | null;
+  created_at: string;
+  categories_count: number;
+  departments_count: number;
+  fields_count: number;
+  local_rules_count: number;
+}
+
+export interface PolicyActivationResult {
+  activated: boolean;
+  idempotent_replay: boolean;
+  version: PolicyVersionRecord;
+  re_evaluated_count: number;
+  updated_grievance_refs: string[];
+  message: string;
+}
+
+export interface SuppliedDatasetOption {
+  version_name: 'V2' | 'V3' | 'V4' | string;
+  departments_count: number;
+  categories_count: number;
+  fields_count: number;
+  local_rules_count: number;
+  has_policy_cases: boolean;
+}
+
+export interface AvailablePolicyDatasets {
+  dataset_root_available: boolean;
+  valid_versions: SuppliedDatasetOption[];
+  invalid_v3_scenarios: string[];
+}
+
+export interface MissingRequiredFieldItem {
+  field_id: string;
+  prompt: string;
+  field_type: PolicyFieldType | string;
+  constraint_spec?: string | null;
+  reason?: string;
+}
+
+export interface PolicyHistorySnapshot {
+  policy_version_number?: number;
+  department_id?: string | null;
+  assignee_id?: string | null;
+  due_at?: string | null;
+  policy_decision?: string | null;
+  evidence_mode?: string | null;
+  escalation_hours?: string | null;
+  replaced_at?: string | null;
+  replaced_by_version?: string | null;
+}
+
+export interface PolicyCaseSample {
+  test_id: string;
+  state: string;
+  category_id: string;
+  taluka: string;
+  effective_department_id: string | null;
+  effective_sla_days: number | null;
+  due_date: string | null;
+  human_review_required: boolean;
+  identity_hiding: boolean;
+  missing_or_invalid_fields: string[];
+  evidence_mode: string | null;
+  escalation_hours: string | null;
+}
+
+export interface PolicyCaseCheckResponse {
+  version_name: string;
+  active_version_label: string;
+  evaluated_count: number;
+  samples: PolicyCaseSample[];
 }

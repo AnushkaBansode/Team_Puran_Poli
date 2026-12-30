@@ -19,7 +19,7 @@ from app.agents.intake_state import (
 )
 from app.agents.language_agent import detect_protected_complaint_flags
 from app.core.config import Settings, settings
-from app.core.security import ActorContext, require_roles
+from app.core.security import ActorContext, require_citizen_or_district_admin, require_roles
 from app.db.checkpointer import CheckpointManager
 from app.db.models import (
     AuditEvent,
@@ -40,9 +40,16 @@ from app.schemas.intake_models import (
     IntakeDraftResponse,
     IntakePolicySummaryOut,
     IntakeTextRequest,
+    VoiceTranscriptionResponse,
     WorkflowStepTraceOut,
 )
 from app.services.audit_service import write_audit_event
+from app.services.input_security_service import (
+    SecurityWarningOut,
+    inspect_untrusted_input,
+    merge_security_warnings,
+    record_security_audit_event,
+)
 from app.services.intake_session_service import (
     IntakeLeaseHeartbeat,
     IntakeLeaseLostError,
@@ -60,7 +67,9 @@ from app.services.langsmith_service import LangSmithTraceManager
 from app.services.llm_client import (
     GeminiInvocationError,
     GeminiMalformedResponseError,
+    GeminiRateLimitError,
     GeminiStructuredClient,
+    GeminiTimeoutError,
     GeminiUnavailableError,
 )
 from app.services.notification_service import (
@@ -76,18 +85,52 @@ from app.workflows.intake_graph import build_intake_graph
 ALLOWED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
     {
         "audio/webm",
+        "video/webm",
         "audio/wav",
         "audio/x-wav",
         "audio/wave",
         "audio/mpeg",
         "audio/mp3",
+        "audio/x-mpeg",
         "audio/ogg",
         "audio/mp4",
         "audio/m4a",
+        "audio/x-m4a",
+        "audio/mp4a-latm",
         "audio/aac",
         "audio/flac",
     }
 )
+
+_CANONICAL_AUDIO_MIME_MAP: dict[str, str] = {
+    "video/webm": "audio/webm",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mpeg": "audio/mpeg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/mp4a-latm": "audio/mp4",
+}
+
+_AUDIO_EXTENSION_MIME_MAP: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".mpeg": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+}
+
+_LANG_TO_BCP47: dict[SupportedLanguage, str] = {
+    "mr": "mr-IN",
+    "hi": "hi-IN",
+    "en": "en-IN",
+}
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 _INTAKE_GRAPH_CACHE_LOCK = threading.Lock()
@@ -165,6 +208,19 @@ def _sanitize_workflow_trace(
     return items
 
 
+def _coerce_security_warnings(raw_warnings: Any) -> list[SecurityWarningOut]:
+    items: list[SecurityWarningOut] = []
+    for entry in raw_warnings or []:
+        if isinstance(entry, SecurityWarningOut):
+            items.append(entry)
+        elif isinstance(entry, dict):
+            try:
+                items.append(SecurityWarningOut.model_validate(entry))
+            except Exception:
+                continue
+    return items
+
+
 def _serialize_draft_response(
     *,
     session_row: IntakeSession,
@@ -173,6 +229,8 @@ def _serialize_draft_response(
 ) -> IntakeDraftResponse:
     sensitive = bool(state.get("sensitive", session_row.sensitive))
     identity_hiding = bool(state.get("identity_hiding", session_row.identity_hiding))
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     raw_lang = state.get("detected_language") or state.get("language_hint") or session_row.language_hint
     lang: SupportedLanguage = raw_lang if raw_lang in ("en", "mr", "hi") else "en"
 
@@ -194,9 +252,14 @@ def _serialize_draft_response(
     missing = [str(m) for m in (state.get("missing_information") or state.get("missing_fields") or [])]
     description = str(state.get("grievance_description") or state.get("description") or "")
     normalised_text = str(state.get("normalised_text") or "")
+    raw_original_text = str(state.get("original_text") or "")
+    raw_transcript = state.get("transcript")
     if sensitive or identity_hiding:
-        normalised_text = mask_pii_text(normalised_text, sensitive=False, identity_hiding=False)
-        description = mask_pii_text(description, sensitive=False, identity_hiding=False)
+        normalised_text = redact_sensitive_text(True, normalised_text)
+        description = redact_sensitive_text(True, description)
+        raw_original_text = redact_sensitive_text(True, raw_original_text)
+        if raw_transcript is not None:
+            raw_transcript = redact_sensitive_text(True, str(raw_transcript))
 
     conf = float(
         state.get("classification_confidence")
@@ -246,9 +309,9 @@ def _serialize_draft_response(
         language=lang,
         is_code_mixed=bool(state.get("is_code_mixed", False)),
         detected_languages=list(state.get("detected_languages") or [lang]),
-        original_text=str(state.get("original_text") or ""),
+        original_text=raw_original_text,
         normalised_text=normalised_text,
-        transcript=state.get("transcript"),
+        transcript=raw_transcript,
         draft=draft,
         confidence=round(conf, 4),
         requires_confirmation=(session_row.status != "SUBMITTED"),
@@ -263,12 +326,14 @@ def _serialize_draft_response(
             sensitive=sensitive,
             identity_hiding=identity_hiding,
         ),
-        langsmith_trace_url=None if (sensitive or identity_hiding) else trace_url,
+        langsmith_trace_url=None if (sensitive or identity_hiding or adversarial_detected) else trace_url,
         simulated_notification=(
             "[SIMULATED | CLARIFICATION_REQUESTED | TO:CITIZEN] Additional details requested before submission."
             if bool(state.get("clarification_required", False))
             else None
         ),
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
     )
 
 
@@ -323,8 +388,17 @@ def _serialize_confirm_response(
     ).all()
 
     should_mask = grievance.identity_hiding
+    mask_protected_text = grievance.identity_hiding or grievance.sensitive
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     safe_taluka = redact_sensitive_text(should_mask, grievance.broad_location_taluka)
     safe_locality = redact_sensitive_text(should_mask, grievance.broad_location_locality)
+    safe_original_text = redact_sensitive_text(mask_protected_text, grievance.original_text)
+    safe_normalised_text = redact_sensitive_text(mask_protected_text, grievance.normalised_text)
+    safe_description = redact_sensitive_text(
+        mask_protected_text,
+        str(state.get("grievance_description") or grievance.normalised_text),
+    )
     reason_codes = json.loads(grievance.policy_reason_codes_json)
 
     cat_label = (
@@ -351,9 +425,9 @@ def _serialize_confirm_response(
         public_reference=grievance.public_reference,
         request_id=session_row.request_id,
         language=lang_val,
-        original_text=grievance.original_text,
-        normalised_text=grievance.normalised_text,
-        description=str(state.get("grievance_description") or grievance.normalised_text),
+        original_text=safe_original_text,
+        normalised_text=safe_normalised_text,
+        description=safe_description,
         category_id=grievance.category_id,
         category_label=cat_label,
         subcategory_label=category.subcategory if category is not None else "",
@@ -437,13 +511,13 @@ def _serialize_confirm_response(
             sensitive=grievance.sensitive,
             identity_hiding=grievance.identity_hiding,
         ),
-        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding) else trace_url,
+        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding or adversarial_detected) else trace_url,
         status_history=[
             {
                 "status": r.to_status,
                 "timestamp": r.created_at.isoformat(),
                 "actor_type": r.actor_type,
-                "note": r.note,
+                "note": redact_sensitive_text(should_mask, r.note),
             }
             for r in history_rows
         ],
@@ -469,6 +543,20 @@ def _serialize_confirm_response(
             }
             for a in audit_rows
         ],
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
+        policy_version_number=int(grievance.policy_version_number or 1),
+        answers=(
+            {
+                str(k): "Protected (Identity Masked)" if should_mask else v
+                for k, v in json.loads(grievance.answers_json or "{}").items()
+            }
+            if grievance.answers_json
+            else {}
+        ),
+        missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+        evidence_mode=grievance.evidence_mode,
+        escalation_hours=grievance.escalation_hours,
     )
 
 
@@ -491,6 +579,10 @@ def _run_intake_workflow(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Complaint text must contain at least 3 non-whitespace characters.",
         )
+
+    # Pre-screen untrusted citizen/voice text BEFORE creating external LangSmith trace or calling LLM
+    input_sec_source = "VOICE_TRANSCRIPT" if intake_mode == "voice" else "CITIZEN_TEXT"
+    pre_sec = inspect_untrusted_input(cleaned_text, source=input_sec_source)
 
     session_mode: Any = "voice" if intake_mode == "voice" else "text"
     # Scope 1 (short DB write + read): create IntakeSession and preload categories, then release DB connection
@@ -517,6 +609,11 @@ def _run_intake_workflow(
         transcript=transcript,
         external_tracing_enabled=False,
     )
+    if pre_sec.adversarial_detected:
+        initial_state["adversarial_detected"] = True
+        initial_state["security_reason_codes"] = list(pre_sec.reason_codes)
+        initial_state["security_warnings"] = merge_security_warnings([], pre_sec.to_warning_dict())
+        initial_state["sanitized_input_text"] = pre_sec.sanitized_text
 
     # Scope 2 (external LLM / LangSmith network calls): DB session stays closed until policy persistence
     active_tracer = trace_manager or LangSmithTraceManager(app_settings=app_settings)
@@ -555,6 +652,49 @@ def _run_intake_workflow(
 
     # Scope 3 (short DB write + response serialization): persist audit & sync session cleanly
     try:
+        if pre_sec.adversarial_detected:
+            record_security_audit_event(
+                db,
+                assessment=pre_sec,
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                entity_type="intake_session",
+                entity_id=request_id,
+                agent_name="intake_security_guard",
+                output_ref=str(state_values.get("status") or "INITIALIZED"),
+            )
+        # Also audit any unexpected directives sanitized from LLM outputs
+        for w in state_values.get("security_warnings") or []:
+            if isinstance(w, dict) and w.get("source") == "LLM_OUTPUT" and w.get("reason_codes"):
+                w_codes = ",".join(str(c) for c in w.get("reason_codes") or [])
+                llm_ref = f"llm_output:{request_id}:{w_codes}"[:128]
+                exists_llm = db.scalar(
+                    select(AuditEvent).where(
+                        AuditEvent.action == "LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        AuditEvent.entity_id == request_id,
+                        AuditEvent.input_ref == llm_ref,
+                    )
+                )
+                if exists_llm is None:
+                    write_audit_event(
+                        db,
+                        actor_type="AI_SYSTEM",
+                        actor_id="llm_output_guard",
+                        agent_name="llm_output_guard",
+                        model_version="ext02-deterministic-guard-v1",
+                        action="LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        entity_type="intake_session",
+                        entity_id=request_id,
+                        confidence=None,
+                        reasoning_summary=(
+                            f"Sanitized unexpected directive(s) from LLM_OUTPUT (reasons={w_codes}). "
+                            "Backend authorization and Category Master rules remained enforced."
+                        ),
+                        policy_rule="EXT02_LLM_OUTPUT_GUARD",
+                        input_ref=llm_ref,
+                        output_ref="DIRECTIVE_NEUTRALIZED",
+                        result="BLOCKED",
+                    )
         write_audit_event(
             db,
             actor_type=actor.actor_type,
@@ -592,7 +732,7 @@ def _run_intake_workflow(
 @router.post("/text", response_model=IntakeDraftResponse)
 def start_text_intake(
     payload: IntakeTextRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -612,6 +752,106 @@ def start_text_intake(
         app_settings=app_settings,
         trace_manager=trace_manager,
     )
+
+
+async def _validate_and_read_audio_upload(
+    audio_file: UploadFile,
+    *,
+    app_settings: Settings,
+    allow_empty_with_override: bool = False,
+) -> tuple[bytes, str]:
+    raw_mime = audio_file.content_type or ""
+    base_mime = raw_mime.split(";")[0].strip().lower()
+    if (not base_mime or base_mime == "application/octet-stream") and audio_file.filename:
+        lower_name = audio_file.filename.strip().lower()
+        for ext, mapped_mime in _AUDIO_EXTENSION_MIME_MAP.items():
+            if lower_name.endswith(ext):
+                base_mime = mapped_mime
+                break
+
+    if base_mime not in ALLOWED_AUDIO_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported audio media type: {base_mime or 'unknown'}.",
+        )
+
+    canonical_mime = _CANONICAL_AUDIO_MIME_MAP.get(base_mime, base_mime)
+    max_bytes = int(app_settings.voice_max_audio_bytes)
+    raw_bytes = await audio_file.read(max_bytes + 1)
+    if len(raw_bytes) > max_bytes:
+        del raw_bytes
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Audio upload exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+        )
+    if len(raw_bytes) == 0 and not allow_empty_with_override:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded audio file is empty and no transcript override was provided.",
+        )
+    return raw_bytes, canonical_mime
+
+
+def _transcribe_audio_bytes_sync(
+    *,
+    raw_bytes: bytes,
+    base_mime: str,
+    language_hint: SupportedLanguage,
+    sensitive_hint: bool,
+    allow_external_transcription: bool,
+    llm_client: GeminiStructuredClient | None,
+    app_settings: Settings,
+) -> tuple[str, SupportedLanguage, float]:
+    """Run blocking speech-to-text transcription and classify failures cleanly."""
+    if sensitive_hint or not allow_external_transcription:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "External speech transcription is disabled for sensitive or restricted audio. "
+                "Please provide or edit the transcript text manually."
+            ),
+        )
+    active_client = llm_client or GeminiStructuredClient(app_settings=app_settings)
+    try:
+        stt_result = active_client.transcribe_audio(
+            audio_bytes=raw_bytes,
+            mime_type=base_mime,
+            language_hint=language_hint,
+            allow_external=True,
+        )
+        transcript = stt_result.transcript.strip()
+        if not transcript:
+            raise GeminiMalformedResponseError("Transcription text was empty.")
+        effective_lang: SupportedLanguage = (
+            stt_result.detected_language  # type: ignore[assignment]
+            if stt_result.detected_language in ("en", "mr", "hi")
+            else language_hint
+        )
+        return transcript, effective_lang, float(stt_result.confidence)
+    except GeminiRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Speech transcription rate limit reached. Please wait a moment and try again, "
+                "or enter your complaint transcript manually."
+            ),
+        ) from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=(
+                "Speech transcription timed out. Please try again with a shorter audio clip "
+                "or enter your complaint transcript manually."
+            ),
+        ) from exc
+    except (GeminiUnavailableError, GeminiInvocationError, GeminiMalformedResponseError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Automated speech transcription is unavailable right now. "
+                "Please enter or edit your complaint transcript manually."
+            ),
+        ) from exc
 
 
 def _execute_voice_intake_sync(
@@ -634,33 +874,15 @@ def _execute_voice_intake_sync(
     effective_lang: SupportedLanguage = language_hint
     try:
         if not resolved_transcript:
-            if sensitive_hint or not allow_external_transcription:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=(
-                        "External speech transcription is disabled for sensitive or restricted audio. "
-                        "Please provide or edit the transcript text manually."
-                    ),
-                )
-            active_client = llm_client or GeminiStructuredClient(app_settings=app_settings)
-            try:
-                stt_result = active_client.transcribe_audio(
-                    audio_bytes=raw_bytes,
-                    mime_type=base_mime,
-                    language_hint=language_hint,
-                    allow_external=True,
-                )
-                resolved_transcript = stt_result.transcript.strip()
-                if stt_result.detected_language in ("en", "mr", "hi"):
-                    effective_lang = stt_result.detected_language  # type: ignore[assignment]
-            except (GeminiUnavailableError, GeminiInvocationError, GeminiMalformedResponseError, ValueError) as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=(
-                        "Automated speech transcription is unavailable right now. "
-                        "Please enter or edit your complaint transcript manually."
-                    ),
-                ) from exc
+            resolved_transcript, effective_lang, _conf = _transcribe_audio_bytes_sync(
+                raw_bytes=raw_bytes,
+                base_mime=base_mime,
+                language_hint=language_hint,
+                sensitive_hint=sensitive_hint,
+                allow_external_transcription=allow_external_transcription,
+                llm_client=llm_client,
+                app_settings=app_settings,
+            )
     finally:
         raw_bytes = b""
 
@@ -678,6 +900,45 @@ def _execute_voice_intake_sync(
     )
 
 
+@router.post("/voice/transcribe", response_model=VoiceTranscriptionResponse)
+async def transcribe_voice_audio(
+    audio_file: UploadFile = File(...),
+    language_hint: SupportedLanguage = Form(default="en"),
+    sensitive_hint: bool = Form(default=False),
+    allow_external_transcription: bool = Form(default=True),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
+    llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
+    app_settings: Settings = Depends(get_intake_settings),
+) -> VoiceTranscriptionResponse:
+    """Validate uploaded/recorded audio and return an editable multilingual transcript before analysis."""
+    del actor  # Enforced via require_citizen_or_district_admin dependency
+    raw_bytes, base_mime = await _validate_and_read_audio_upload(
+        audio_file,
+        app_settings=app_settings,
+        allow_empty_with_override=False,
+    )
+    try:
+        transcript, detected_lang, confidence = await run_in_threadpool(
+            _transcribe_audio_bytes_sync,
+            raw_bytes=raw_bytes,
+            base_mime=base_mime,
+            language_hint=language_hint,
+            sensitive_hint=sensitive_hint,
+            allow_external_transcription=allow_external_transcription,
+            llm_client=llm_client,
+            app_settings=app_settings,
+        )
+        return VoiceTranscriptionResponse(
+            transcript=transcript,
+            detected_language=detected_lang,
+            language_bcp47=_LANG_TO_BCP47[detected_lang],  # type: ignore[arg-type]
+            confidence=confidence,
+            provider="gemini",
+        )
+    finally:
+        del raw_bytes
+
+
 @router.post("/voice", response_model=IntakeDraftResponse)
 async def start_voice_intake(
     audio_file: UploadFile | None = File(default=None),
@@ -685,7 +946,7 @@ async def start_voice_intake(
     transcript_override: str = Form(default=""),
     sensitive_hint: bool = Form(default=False),
     allow_external_transcription: bool = Form(default=True),
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -698,26 +959,11 @@ async def start_voice_intake(
     base_mime = ""
 
     if audio_file is not None:
-        raw_mime = audio_file.content_type or ""
-        base_mime = raw_mime.split(";")[0].strip().lower()
-        if base_mime not in ALLOWED_AUDIO_MIME_TYPES:
-            raise HTTPException(
-                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                detail=f"Unsupported audio media type: {base_mime or 'unknown'}.",
-            )
-        max_bytes = int(app_settings.voice_max_audio_bytes)
-        raw_bytes = await audio_file.read(max_bytes + 1)
-        if len(raw_bytes) > max_bytes:
-            del raw_bytes
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"Audio upload exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
-            )
-        if len(raw_bytes) == 0 and not cleaned_override:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded audio file is empty and no transcript override was provided.",
-            )
+        raw_bytes, base_mime = await _validate_and_read_audio_upload(
+            audio_file,
+            app_settings=app_settings,
+            allow_empty_with_override=bool(cleaned_override),
+        )
     elif not cleaned_override:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -747,7 +993,7 @@ async def start_voice_intake(
 @router.post("/sessions", response_model=IntakeDraftResponse, status_code=status.HTTP_201_CREATED)
 def create_intake_workflow_session(
     payload: IntakeTextRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -772,7 +1018,7 @@ def create_intake_workflow_session(
 @router.get("/sessions/{request_id}", response_model=IntakeDraftResponse)
 def get_intake_session_state(
     request_id: str,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
 ) -> IntakeDraftResponse:
@@ -791,7 +1037,7 @@ def get_intake_session_state(
 def submit_intake_clarification(
     request_id: str,
     payload: IntakeClarifyRequest,
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -806,6 +1052,9 @@ def submit_intake_clarification(
         if isinstance(current_ckpt_vals, dict)
         else None
     )
+
+    # Pre-screen clarification reply before tracing or invoking LangGraph
+    clarify_sec = inspect_untrusted_input(payload.response_text, source="CLARIFICATION_RESPONSE")
 
     # Scope 1 (short locked DB transaction): verify ownership, reject stale/concurrent turns, and claim fenced lease
     grant = acquire_intake_clarification_lease(
@@ -875,6 +1124,17 @@ def submit_intake_clarification(
 
         # Scope 3 (short locked DB write): verify exact lease_token ownership and commit synced state
         def _write_clarify_audit(audit_db: Session) -> None:
+            if clarify_sec.adversarial_detected:
+                record_security_audit_event(
+                    audit_db,
+                    assessment=clarify_sec,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    entity_type="intake_session",
+                    entity_id=request_id,
+                    agent_name="clarification_security_guard",
+                    output_ref=str(state_values.get("status") or "CLARIFICATION_APPLIED"),
+                )
             write_audit_event(
                 audit_db,
                 actor_type=actor.actor_type,
@@ -927,7 +1187,7 @@ def confirm_intake_submission(
     request_id: str,
     payload: IntakeConfirmRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
     db: Session = Depends(get_db),
     graph: Any = Depends(get_intake_graph),
     llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
@@ -999,6 +1259,7 @@ def confirm_intake_submission(
             lease_token=lease.lease_token,
             lease_ttl_seconds=app_settings.intake_lease_ttl_seconds,
             renew_interval_seconds=app_settings.intake_lease_renew_interval_seconds,
+            allow_submitted_completion=True,
         ) as heartbeat:
             with trace_manager.trace_workflow(
                 request_id=request_id,
@@ -1033,6 +1294,8 @@ def confirm_intake_submission(
                         }
                     },
                 )
+
+                heartbeat.stop()
 
                 if heartbeat.lease_lost_event.is_set():
                     raise IntakeLeaseLostError("Intake confirmation lease was superseded during execution.")

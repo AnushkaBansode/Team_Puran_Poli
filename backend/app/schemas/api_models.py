@@ -4,9 +4,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.security import ActorRole, StaffRole
+from app.core.security import ActorRole, StaffRole, StaffTier
 
 _EMAIL_FORMAT_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_STAFF_USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{3,80}$")
 
 
 def validate_password_strength_rules(password: str) -> str:
@@ -34,6 +35,68 @@ class StaffLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     role: StaffRole
     department_id: str | None = Field(default=None, max_length=16)
+
+
+class StaffProvisionRequest(BaseModel):
+    """Authorized staff account provisioning payload (never exposes public registration)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=3, max_length=80)
+    full_name: str = Field(min_length=2, max_length=120)
+    staff_tier: StaffTier
+    department_id: str | None = Field(default=None, max_length=16)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def _validate_staff_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not _STAFF_USERNAME_RE.match(cleaned):
+            raise ValueError(
+                "Username must be 3-80 characters using letters, digits, '.', '_', '@', or '-'."
+            )
+        return cleaned
+
+    @field_validator("full_name")
+    @classmethod
+    def _validate_staff_full_name(cls, value: str) -> str:
+        cleaned = " ".join(value.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def _validate_staff_password(cls, value: str) -> str:
+        return validate_password_strength_rules(value)
+
+    @model_validator(mode="after")
+    def _validate_department_assignment(self) -> "StaffProvisionRequest":
+        dept = (self.department_id or "").strip() or None
+        self.department_id = dept
+        if self.staff_tier in {"DEPARTMENT_OFFICER", "DEPARTMENT_SUPERVISOR"}:
+            if not dept:
+                raise ValueError(
+                    f"department_id is required when provisioning {self.staff_tier}."
+                )
+        elif dept is not None:
+            raise ValueError(
+                f"department_id must be omitted for {self.staff_tier}."
+            )
+        return self
+
+
+class StaffProvisionResponse(BaseModel):
+    staff_id: str
+    username: str
+    full_name: str
+    role: StaffRole
+    staff_tier: StaffTier
+    department_id: str | None
+    is_active: bool
+    provisioned_by: str
+    created_at: datetime
 
 
 class CitizenSessionRequest(BaseModel):
@@ -237,6 +300,9 @@ class CategoryOut(BaseModel):
     default_priority: str
     auto_resolution_allowed: bool
     policy_note: str
+    required_fields: str | None = None
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 class HistoricalGrievanceOut(BaseModel):
@@ -278,6 +344,7 @@ class CreateGrievanceRequest(BaseModel):
     ai_summary: str | None = None
     agent_name: str | None = None
     model_version: str | None = None
+    answers: dict[str, Any] = Field(default_factory=dict)
 
 
 class AssignGrievanceRequest(BaseModel):
@@ -395,12 +462,97 @@ class GrievanceDetailOut(BaseModel):
     root_incident_id: str | None
     created_at: datetime
     due_at: datetime | None
+    original_due_at: datetime | None = None
     resolved_at: datetime | None
+    resolution_note: str | None = None
+    escalation_level: str = "DUTY_OFFICER"
+    reopened_count: int = 0
+    human_intervention_required: bool = False
+    policy_version_number: int = 1
+    policy_history: list[dict[str, Any]] = Field(default_factory=list)
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
+    disputes: list["GrievanceDisputeOut"] = Field(default_factory=list)
+    escalation_events: list["EscalationEventOut"] = Field(default_factory=list)
     status_history: list[StatusHistoryOut]
     notifications: list[NotificationOut]
     precedents: list[dict[str, Any]] = Field(default_factory=list)
     duplicate_candidates: list[dict[str, Any]] = Field(default_factory=list)
     sla_prediction: dict[str, Any] | None = None
+
+
+class GrievanceDisputeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dispute_reason: str = Field(min_length=3, max_length=64)
+    explanation: str = Field(min_length=5, max_length=2000)
+    evidence_reference: str | None = Field(default=None, max_length=500)
+
+
+class DisputeReviewDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=1000)
+    allow_policy_exception: bool = False
+
+
+class GrievanceDisputeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dispute_id: str
+    grievance_id: str
+    public_reference: str | None = None
+    department_id: str | None = None
+    grievance_status: str | None = None
+    escalation_level: str | None = None
+    reopened_count: int | None = None
+    dispute_reason: str
+    explanation: str
+    evidence_reference: str | None = None
+    previous_resolved_at: datetime | None = None
+    previous_resolution_note: str | None = None
+    status: str
+    review_decision_note: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    created_at: datetime
+
+
+class EscalationEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    grievance_id: str
+    public_reference: str | None = None
+    trigger_id: str
+    trigger_type: str
+    from_level: str
+    to_level: str
+    from_status: str
+    to_status: str
+    previous_officer_id: str | None = None
+    new_officer_id: str | None = None
+    previous_deadline: datetime | None = None
+    new_deadline: datetime | None = None
+    assignment_pending: bool = False
+    reason: str
+    actor_type: str
+    actor_id: str
+    created_at: datetime
+
+
+class EscalationOverviewOut(BaseModel):
+    reopened_count: int
+    active_escalations_count: int
+    duty_officer_pending: int
+    supervisor_pending: int
+    senior_officer_pending: int
+    human_intervention_required_count: int
+    overdue_count: int
+    pending_disputes_count: int = 0
+    recent_escalation_events: list[EscalationEventOut] = Field(default_factory=list)
 
 
 class HumanReviewOut(BaseModel):

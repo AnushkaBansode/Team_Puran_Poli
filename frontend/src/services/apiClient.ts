@@ -2,6 +2,8 @@ import type {
   ActorType,
   BackendAuthMode,
   PortalId,
+  StaffAccountRecord,
+  StaffProvisionPayload,
   StaffRole,
   SupportedLanguage,
   UiPresentationRole,
@@ -38,12 +40,14 @@ export const STAFF_AUTH_REQUIRED_EVENT = 'mastermind:staff-auth-required';
 export const STAFF_AUTH_CHANGED_EVENT = 'mastermind:staff-auth-changed';
 
 export const PORTAL_ALLOWED_ROLES: Record<PortalId, Array<StaffRole | 'CITIZEN'>> = {
-  citizen: ['CITIZEN', 'OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER'],
+  citizen: ['CITIZEN', 'SUPERVISOR'], // SUPERVISOR strictly limited to District Admin (!departmentId)
   officer: ['OFFICER', 'SUPERVISOR'],
-  department: ['OFFICER', 'SUPERVISOR'],
-  'human-review': ['HUMAN_REVIEWER', 'SUPERVISOR'],
-  admin: ['SUPERVISOR'],
+  department: ['SUPERVISOR'], // Department Supervisor & District Admin only (never OFFICER)
+  'human-review': ['HUMAN_REVIEWER', 'SUPERVISOR'], // SUPERVISOR strictly limited to District Admin
+  admin: ['SUPERVISOR'], // District Admin (!departmentId) only
 };
+
+const ALL_PORTALS: PortalId[] = ['citizen', 'officer', 'department', 'human-review', 'admin'];
 
 interface StoredCitizenAuth {
   actorId: string;
@@ -106,7 +110,22 @@ export function getApiBaseUrl(): string {
   return (configured && configured.trim().length > 0 ? configured : DEFAULT_BASE_URL).replace(/\/+$/, '');
 }
 
+let devStaffPreviewActive = false;
+
+export function isDevStaffPreviewActive(): boolean {
+  return import.meta.env.DEV && !import.meta.env.PROD && devStaffPreviewActive;
+}
+
+export function setDevStaffPreviewActive(enabled: boolean): void {
+  if (!import.meta.env.DEV || import.meta.env.PROD) {
+    devStaffPreviewActive = false;
+    return;
+  }
+  devStaffPreviewActive = enabled;
+}
+
 export function isDemoPreviewEnabled(): boolean {
+  if (isDevStaffPreviewActive()) return true;
   const raw = import.meta.env.VITE_DEMO_PREVIEW_MODE as string | undefined;
   if (raw === 'false') return false;
   return true;
@@ -125,6 +144,7 @@ export class ApiError extends Error {
 }
 
 export function shouldFallbackToPreview(error: unknown): boolean {
+  if (isDevStaffPreviewActive()) return true;
   return isDemoPreviewEnabled() && !(error instanceof ApiError);
 }
 
@@ -328,9 +348,26 @@ export function startPreviewCitizenSession(): void {
   notifyWindowEvent(STAFF_AUTH_CHANGED_EVENT, null);
 }
 
+export function isDistrictAdminSession(session: StoredStaffSession | null): boolean {
+  return Boolean(session && session.role === 'SUPERVISOR' && !session.departmentId);
+}
+
+export function isDepartmentSupervisorSession(session: StoredStaffSession | null): boolean {
+  return Boolean(session && session.role === 'SUPERVISOR' && Boolean(session.departmentId));
+}
+
+export function getCitizenPortalAuthRole(): ActorType {
+  const explicit = getExplicitStaffSession();
+  if (isDistrictAdminSession(explicit)) {
+    return 'SUPERVISOR';
+  }
+  return 'CITIZEN';
+}
+
 export function logoutAllSessions(): void {
   clearCitizenAuthToken();
   safeWriteSessionStorage(CITIZEN_AUTH_STORAGE_KEY, null);
+  setActiveIntakeRequestId(null);
   logoutStaffAccount();
 }
 
@@ -340,12 +377,48 @@ export function canRoleAccessPortal(
   citizenAuthenticated = hasActiveCitizenSession()
 ): boolean {
   if (session) {
-    return PORTAL_ALLOWED_ROLES[portal].includes(session.role);
+    if (isDistrictAdminSession(session)) {
+      return true;
+    }
+    if (isDepartmentSupervisorSession(session)) {
+      return portal === 'department' || portal === 'officer';
+    }
+    if (session.role === 'OFFICER') {
+      return portal === 'officer';
+    }
+    if (session.role === 'HUMAN_REVIEWER') {
+      return portal === 'human-review';
+    }
+    return false;
   }
   if (citizenAuthenticated) {
-    return PORTAL_ALLOWED_ROLES[portal].includes('CITIZEN');
+    return portal === 'citizen';
   }
   return false;
+}
+
+export function getAuthorizedPortals(
+  session: StoredStaffSession | null,
+  citizenAuthenticated = hasActiveCitizenSession()
+): PortalId[] {
+  return ALL_PORTALS.filter((portal) => canRoleAccessPortal(session, portal, citizenAuthenticated));
+}
+
+export function getDefaultDashboardRoute(
+  session: StoredStaffSession | null,
+  citizenAuthenticated = hasActiveCitizenSession()
+): string {
+  if (session) {
+    if (session.role === 'OFFICER') return '/officer/dashboard';
+    if (session.role === 'HUMAN_REVIEWER') return '/human-review/dashboard';
+    if (session.role === 'SUPERVISOR') {
+      return session.departmentId ? '/department/dashboard' : '/admin/dashboard';
+    }
+  }
+  if (citizenAuthenticated) {
+    return '/citizen/dashboard';
+  }
+  return '/';
 }
 
 export function isAnySessionAuthenticated(): boolean {
@@ -666,6 +739,9 @@ export async function ensureRoleAuthToken(
   forceRefresh = false
 ): Promise<string> {
   if (actorType === 'CITIZEN') {
+    if (getExplicitStaffSession()) {
+      throw new ApiError(403, 'Staff session cannot initiate an anonymous citizen token.');
+    }
     if (forceRefresh && getCitizenAuthKind() === 'registered') {
       // Never silently downgrade an expired registered citizen account to an anonymous session
       safeWriteSessionStorage(CITIZEN_AUTH_STORAGE_KEY, null);
@@ -673,6 +749,10 @@ export async function ensureRoleAuthToken(
       throw new ApiError(401, 'Your citizen session has expired. Please sign in again.');
     }
     return ensureCitizenAuthToken(forceRefresh);
+  }
+
+  if (isDevStaffPreviewActive()) {
+    return 'dev-preview-token';
   }
 
   const storageKey = `${ROLE_AUTH_STORAGE_PREFIX}${actorType}`;
@@ -754,17 +834,77 @@ export async function getAuthIdentity(authRole: ActorType): Promise<{
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   let detail = `HTTP ${response.status}`;
   try {
-    const payload = (await response.json()) as { detail?: string; message?: string };
-    detail = payload.detail ?? payload.message ?? detail;
+    const payload = (await response.json()) as {
+      detail?: string | Array<{ msg?: string }>;
+      message?: string;
+    };
+    if (typeof payload.detail === 'string' && payload.detail.trim()) {
+      detail = payload.detail;
+    } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
+      const messages = payload.detail
+        .map((item) => item?.msg?.replace(/^Value error,\s*/i, '').trim())
+        .filter((msg): msg is string => Boolean(msg));
+      if (messages.length > 0) {
+        detail = messages.join(' ');
+      }
+    } else if (typeof payload.message === 'string' && payload.message.trim()) {
+      detail = payload.message;
+    }
   } catch {
     // Keep fallback status detail
   }
   return new ApiError(response.status, detail);
 }
 
+export async function listStaffAccounts(): Promise<StaffAccountRecord[]> {
+  try {
+    return await apiRequest<StaffAccountRecord[]>('/api/auth/staff', {
+      method: 'GET',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  } catch (error) {
+    if (isDevStaffPreviewActive()) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+export async function provisionStaffAccount(
+  payload: StaffProvisionPayload
+): Promise<StaffAccountRecord> {
+  if (isDevStaffPreviewActive()) {
+    throw new ApiError(403, 'Staff account provisioning is disabled in local UI preview mode.');
+  }
+  const requiresDepartment =
+    payload.staff_tier === 'DEPARTMENT_OFFICER' ||
+    payload.staff_tier === 'DEPARTMENT_SUPERVISOR';
+  const cleanDepartmentId = requiresDepartment
+    ? (payload.department_id ?? '').trim() || null
+    : null;
+
+  return apiRequest<StaffAccountRecord>('/api/auth/staff/provision', {
+    method: 'POST',
+    requiresAuth: true,
+    authRole: 'SUPERVISOR',
+    body: JSON.stringify({
+      username: payload.username.trim(),
+      full_name: payload.full_name.trim(),
+      staff_tier: payload.staff_tier,
+      department_id: cleanDepartmentId,
+      password: payload.password,
+    }),
+  });
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const url = `${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
   const { idempotencyKey, requiresAuth, authRole = 'CITIZEN', ...fetchOptions } = options;
+
+  if (requiresAuth && authRole !== 'CITIZEN' && isDevStaffPreviewActive()) {
+    throw new Error('Development visual preview mode uses local sample preview data.');
+  }
 
   const buildHeaders = async (forceRefreshToken = false): Promise<Headers> => {
     const headers = new Headers(fetchOptions.headers);

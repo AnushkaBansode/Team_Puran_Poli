@@ -155,7 +155,10 @@ def _validate_session_row_access(
     if allow_system and actor.actor_type == "AI_SYSTEM":
         return session_row
 
-    if actor.actor_type != "CITIZEN":
+    is_allowed_actor = actor.actor_type == "CITIZEN" or (
+        actor.actor_type == "SUPERVISOR" and actor.department_id is None
+    )
+    if not is_allowed_actor:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Role is not permitted to access this citizen intake workflow.",
@@ -186,7 +189,10 @@ def create_intake_session(
 
     Never accepts client-supplied request_id or unverified citizen_session_id values.
     """
-    if actor.actor_type != "CITIZEN":
+    if not (
+        actor.actor_type == "CITIZEN"
+        or (actor.actor_type == "SUPERVISOR" and actor.department_id is None)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only verified citizen sessions may initiate intake workflows.",
@@ -536,6 +542,33 @@ def renew_intake_lease(
             db.close()
 
 
+def is_confirmation_lease_completed_by_owner(
+    session_or_factory: Session | Callable[[], Session],
+    *,
+    request_id: str,
+    lease_token: str,
+) -> bool:
+    """Return True when this exact lease_token already completed submission (status=SUBMITTED)."""
+    if isinstance(session_or_factory, Session):
+        db = session_or_factory
+    else:
+        db = session_or_factory()
+
+    with acquire_intake_session_process_lock(request_id):
+        try:
+            row = db.get(IntakeSession, request_id)
+            if row is None:
+                return False
+            return bool(
+                row.status == "SUBMITTED"
+                and row.grievance_id is not None
+                and row.lease_token is not None
+                and hmac.compare_digest(row.lease_token, lease_token)
+            )
+        finally:
+            db.close()
+
+
 class IntakeLeaseHeartbeat:
     """Background lease renewal helper that extends active leases without holding a DB session."""
 
@@ -547,12 +580,14 @@ class IntakeLeaseHeartbeat:
         lease_token: str | None,
         lease_ttl_seconds: float,
         renew_interval_seconds: float,
+        allow_submitted_completion: bool = False,
     ) -> None:
         self._session_factory = session_factory
         self._request_id = request_id
         self._lease_token = lease_token
         self._lease_ttl_seconds = lease_ttl_seconds
         self._renew_interval_seconds = renew_interval_seconds
+        self._allow_submitted_completion = allow_submitted_completion
         self._stop_event = threading.Event()
         self.lease_lost_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -568,11 +603,25 @@ class IntakeLeaseHeartbeat:
                     lease_ttl_seconds=self._lease_ttl_seconds,
                 )
                 if renewed is None:
+                    if self._allow_submitted_completion and is_confirmation_lease_completed_by_owner(
+                        self._session_factory,
+                        request_id=self._request_id,
+                        lease_token=self._lease_token,
+                    ):
+                        # Same worker already persisted the grievance and transitioned status to SUBMITTED;
+                        # post-confirmation RAG/duplicate/SLA stages remain fenced by lease_token.
+                        return
                     self.lease_lost_event.set()
                     return
             except Exception:
                 # Transient errors must not crash the daemon thread; lease expiry enforces upper bound.
                 pass
+
+    def stop(self) -> None:
+        """Stop the background heartbeat thread cleanly before final lease release."""
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
 
     def __enter__(self) -> "IntakeLeaseHeartbeat":
         if (
@@ -590,9 +639,7 @@ class IntakeLeaseHeartbeat:
         return self
 
     def __exit__(self, *_args: object) -> None:
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        self.stop()
 
 
 def assert_intake_lease_owner(

@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.intake_state import PolicyDecisionType, SupportedLanguage, UrgencyLevel
+from app.services.input_security_service import SecurityWarningOut
 
 
 class IntakeTextRequest(BaseModel):
@@ -38,6 +39,7 @@ class IntakeDraftFieldsOut(BaseModel):
     contact_preference: str = "portal"
     missing_fields: list[str] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
+    answers: dict[str, Any] | None = None
 
 
 class IntakeConfirmRequest(BaseModel):
@@ -102,6 +104,8 @@ class IntakeDraftResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
 
 
 class IntakeConfirmResponse(BaseModel):
@@ -140,6 +144,25 @@ class IntakeConfirmResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
     status_history: list[dict[str, Any]]
     notifications: list[dict[str, Any]]
     audit_events: list[dict[str, Any]]
+    policy_version_number: int = 1
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
+
+
+class VoiceTranscriptionResponse(BaseModel):
+    """Editable speech-to-text response returned prior to grievance analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str
+    detected_language: SupportedLanguage
+    language_bcp47: Literal["mr-IN", "hi-IN", "en-IN"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    provider: str = "gemini"

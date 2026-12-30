@@ -1,28 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   CheckCircle2,
+  ClipboardList,
   Clock,
   FilePlus2,
   FileText,
   Lock,
   SearchCheck,
-  ShieldAlert,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
-import { NANDED_ASSETS } from '../../constants/nandedMedia';
 import { grievanceService } from '../../services/grievanceService';
+import { getExplicitStaffSession } from '../../services/apiClient';
 import type { GrievanceCase } from '../../types/grievance';
-import { RiskBadge, SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
+import { SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
 import {
   Breadcrumbs,
-  DataTable,
+  EmptyState,
   ErrorState,
-  KPIStatCard,
   LoadingSkeleton,
   NotificationCenter,
   UnavailableBanner,
-  type DataTableColumn,
 } from '../../components/ui';
 
 export function CitizenDashboardPage() {
@@ -59,221 +58,305 @@ export function CitizenDashboardPage() {
     navigate(`/citizen/track-grievance/${encodeURIComponent(trimmed)}`);
   };
 
-  const activeCount = cases.filter((c) => !['RESOLVED', 'CLOSED'].includes(c.status)).length;
+  const underReviewCount = cases.filter((c) =>
+    ['DRAFT', 'SUBMITTED', 'TRIAGED', 'HUMAN_REVIEW'].includes(c.status)
+  ).length;
+  const inProgressCount = cases.filter((c) =>
+    ['ASSIGNED', 'IN_PROGRESS', 'WAITING_FOR_CITIZEN'].includes(c.status)
+  ).length;
   const resolvedCount = cases.filter((c) => ['RESOLVED', 'CLOSED'].includes(c.status)).length;
-  const sensitiveCount = cases.filter((c) => c.sensitive || c.identity_hiding).length;
-
-  const columns: DataTableColumn<GrievanceCase>[] = [
-    {
-      key: 'ref',
-      header: 'Reference',
-      sortValue: (row) => row.public_reference,
-      render: (row) => (
-        <span className="font-mono text-xs font-bold text-indigo-700 dark:text-violet-300">
-          {row.public_reference}
-        </span>
-      ),
-    },
-    {
-      key: 'category',
-      header: 'Category & Department',
-      sortValue: (row) => row.category_label,
-      render: (row) => (
-        <div className="max-w-xs">
-          <p className="truncate font-semibold text-[#0B1026] dark:text-[#F5F3FF]">
-            {row.category_label}
-          </p>
-          <p className="truncate text-[11px] text-slate-500 dark:text-[#D8DCEB]/70">
-            {row.department_name}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      sortValue: (row) => row.status,
-      render: (row) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusChip status={row.status} />
-          {row.sensitive && <SensitiveLockBadge />}
-        </div>
-      ),
-    },
-    {
-      key: 'sla',
-      header: 'SLA Risk',
-      sortValue: (row) => row.sla_prediction.predicted_risk,
-      render: (row) => <RiskBadge band={row.sla_prediction.risk_band} />,
-    },
-    {
-      key: 'created',
-      header: 'Filed',
-      sortValue: (row) => row.created_at,
-      render: (row) => (
-        <span className="text-xs text-slate-600 dark:text-[#D8DCEB]/80">
-          {new Date(row.created_at).toLocaleDateString()}
-        </span>
-      ),
-    },
-  ];
+  const recentCases = cases.slice(0, 5);
 
   return (
     <div className="space-y-6">
       <Breadcrumbs items={[{ label: t.portals.citizen.name }, { label: t.portals.citizen.nav.dashboard }]} />
 
-      {/* Welcome Hero + Quick Lookup (Godavari Nanded Identity) */}
-      <section className="relative overflow-hidden rounded-3xl border border-emerald-400/35 bg-[#0B1026] p-6 text-[#F5F3FF] shadow-lg sm:p-8">
-        <img
-          src={NANDED_ASSETS.godavariTrikut.src}
-          alt={NANDED_ASSETS.godavariTrikut.alt}
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-35"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#07131B]/95 via-[#0B1026]/85 to-[#171B3D]/80"
-        />
-        <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+      {/* Compact Civic Welcome & Primary Action Section */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-700/50 dark:bg-teal-950/50 dark:text-teal-200">
                 {t.auth.citizenSessionBadge}
               </span>
-              <span className="inline-flex items-center rounded-full border border-amber-300/35 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-200">
+              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-700/50 dark:bg-amber-950/50 dark:text-amber-200">
                 {t.portalHeroes.districtBadge}
               </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#F5F3FF] sm:text-3xl">
-              {t.portalHeroes.citizenHeading}
+            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
+              {t.citizenPortal.welcomeTitle}
             </h1>
-            <p className="text-sm text-[#D8DCEB]/90">
-              {t.portalHeroes.citizenSubtext}
+            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              {t.citizenPortal.welcomeSubtitle}
             </p>
           </div>
 
-          <form onSubmit={handleQuickLookup} className="flex w-full max-w-md flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
-              value={lookupRef}
-              onChange={(e) => setLookupRef(e.target.value)}
-              placeholder={t.tracking.searchPlaceholder}
-              aria-label={t.tracking.searchPlaceholder}
-              className="flex-1 rounded-xl border border-emerald-300/35 bg-[#0B1026]/90 px-3.5 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#D8DCEB]/55 focus:border-emerald-300 focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-[#061318] hover:bg-emerald-300"
+          <div className="flex flex-col gap-3 sm:flex-row lg:flex-col xl:flex-row">
+            <Link
+              to="/citizen/register-grievance"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
             >
-              <SearchCheck className="h-4 w-4" />
-              {t.tracking.searchButton}
-            </button>
-          </form>
+              <FilePlus2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t.citizenPortal.quickRegisterTitle}</span>
+            </Link>
+            <Link
+              to="/citizen/track-grievance"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
+            >
+              <SearchCheck className="h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-400" aria-hidden="true" />
+              <span>{t.citizenPortal.quickTrackTitle}</span>
+            </Link>
+          </div>
         </div>
 
-        <div className="relative z-10 mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Link
-            to="/citizen/register-grievance"
-            className="group flex items-start gap-3.5 rounded-2xl border border-white/15 bg-[#0B1026]/75 p-4 backdrop-blur-sm transition hover:border-emerald-300/60"
+        {/* Inline Reference Lookup */}
+        <form
+          onSubmit={handleQuickLookup}
+          className="mt-5 flex flex-col gap-2 border-t border-slate-100 pt-5 sm:flex-row sm:items-center dark:border-slate-800"
+        >
+          <label htmlFor="dashboard-quick-track" className="text-xs font-semibold text-slate-600 sm:shrink-0 dark:text-slate-300">
+            {t.tracking.summaryReference}:
+          </label>
+          <input
+            id="dashboard-quick-track"
+            type="text"
+            value={lookupRef}
+            onChange={(e) => setLookupRef(e.target.value)}
+            placeholder={t.tracking.searchPlaceholder}
+            aria-label={t.tracking.searchPlaceholder}
+            className="flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 transition focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-teal-700 dark:hover:bg-teal-600"
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-400 text-[#061318]">
-              <FilePlus2 className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-[#F5F3FF] group-hover:text-emerald-300">
-                {t.citizenPortal.quickRegisterTitle}
-              </h2>
-              <p className="mt-1 text-xs text-[#D8DCEB]/85">
-                {t.citizenPortal.quickRegisterDesc}
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/citizen/track-grievance"
-            className="group flex items-start gap-3.5 rounded-2xl border border-white/15 bg-[#0B1026]/75 p-4 backdrop-blur-sm transition hover:border-violet-300/60"
-          >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/30 text-violet-200">
-              <SearchCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-[#F5F3FF] group-hover:text-violet-300">
-                {t.citizenPortal.quickTrackTitle}
-              </h2>
-              <p className="mt-1 text-xs text-[#D8DCEB]/85">
-                {t.citizenPortal.quickTrackDesc}
-              </p>
-            </div>
-          </Link>
-        </div>
+            <SearchCheck className="h-4 w-4" aria-hidden="true" />
+            <span>{t.tracking.searchButton}</span>
+          </button>
+        </form>
       </section>
 
-      <div className="midnights-subcard flex items-start gap-2.5 rounded-2xl border border-emerald-400/30 px-4 py-3 text-xs text-slate-700 dark:text-[#D8DCEB]/85">
-        <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
-        <span>{t.portalHeroes.citizenPrivacyNote}</span>
-      </div>
-
-      {/* KPI Row */}
+      {/* Authentic Citizen Statistics Row */}
       {loading ? (
         <LoadingSkeleton variant="cards" />
       ) : error ? (
         <ErrorState message={error} onRetry={() => void loadCases()} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <KPIStatCard
-            label={t.citizenPortal.kpiSubmitted}
-            value={cases.length}
-            tone="lavender"
-            icon={<FileText className="h-4 w-4" />}
-          />
-          <KPIStatCard
-            label={t.citizenPortal.kpiActive}
-            value={activeCount}
-            tone="sky"
-            icon={<Clock className="h-4 w-4" />}
-          />
-          <KPIStatCard
-            label={t.citizenPortal.kpiResolved}
-            value={resolvedCount}
-            tone="emerald"
-            icon={<CheckCircle2 className="h-4 w-4" />}
-          />
-          <KPIStatCard
-            label={t.citizenPortal.kpiSensitive}
-            value={sensitiveCount}
-            tone="amber"
-            icon={<ShieldAlert className="h-4 w-4" />}
-          />
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-[#0F172A] bg-white p-4 shadow-xs dark:border-slate-800 dark:border-l-slate-300 dark:bg-[#111C33]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  {t.citizenPortal.kpiSubmitted}
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-[#0F172A] dark:text-white">{cases.length}</p>
+              </div>
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-slate-200">
+                <FileText className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  {t.citizenPortal.kpiUnderReview}
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-amber-800 dark:text-amber-300">
+                  {underReviewCount}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                <ClipboardList className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-sky-700 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  {t.citizenPortal.kpiInProgress}
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-sky-800 dark:text-sky-300">
+                  {inProgressCount}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                <Clock className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  {t.citizenPortal.kpiResolved}
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-[#0F766E] dark:text-teal-300">
+                  {resolvedCount}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-[#0F766E] dark:bg-teal-950/50 dark:text-teal-300">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Session Grievances + Portal Notifications */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[#0B1026] dark:text-[#F5F3FF]">
-              {t.citizenPortal.recentGrievancesTitle}
+      {/* Main Workspace: Recent Grievances + Process Guide + Notifications */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-8">
+          {/* Recent Grievances */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
+                {t.citizenPortal.recentGrievancesTitle}
+              </h2>
+              <Link
+                to="/citizen/grievance-history"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+              >
+                <span>{t.portals.citizen.nav.history}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            {loading ? (
+              <LoadingSkeleton variant="table" />
+            ) : recentCases.length === 0 ? (
+              <EmptyState
+                title={t.common.noData}
+                description={t.citizenPortal.quickRegisterDesc}
+                actionLabel={t.citizenPortal.quickRegisterTitle}
+                onAction={() => navigate('/citizen/register-grievance')}
+              />
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <th className="py-2.5 pr-3">{t.tracking.summaryReference}</th>
+                        <th className="px-3 py-2.5">{t.intake.fieldCategory}</th>
+                        <th className="px-3 py-2.5">{t.tracking.summarySubmitted}</th>
+                        <th className="px-3 py-2.5">{t.tracking.summaryStatus}</th>
+                        <th className="py-2.5 pl-3 text-right">{t.citizenPortal.viewDetailsBtn}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {recentCases.map((row) => (
+                        <tr
+                          key={row.grievance_id}
+                          className="transition hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        >
+                          <td className="py-3 pr-3 font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+                            {row.public_reference}
+                          </td>
+                          <td className="px-3 py-3">
+                            <p className="font-medium text-[#0F172A] dark:text-white line-clamp-1">
+                              {row.category_label}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                              {row.department_name}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-300">
+                            {new Date(row.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusChip status={row.status} />
+                              {row.sensitive && <SensitiveLockBadge />}
+                            </div>
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            <Link
+                              to={`/citizen/track-grievance/${encodeURIComponent(row.public_reference)}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:text-slate-200"
+                            >
+                              {t.citizenPortal.viewDetailsBtn}
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Cards */}
+                <div className="space-y-3 sm:hidden">
+                  {recentCases.map((row) => (
+                    <Link
+                      key={row.grievance_id}
+                      to={`/citizen/track-grievance/${encodeURIComponent(row.public_reference)}`}
+                      className="block rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 transition hover:border-teal-600 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+                          {row.public_reference}
+                        </span>
+                        <StatusChip status={row.status} />
+                      </div>
+                      <p className="mt-1.5 text-sm font-semibold text-[#0F172A] dark:text-white">
+                        {row.category_label}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {new Date(row.created_at).toLocaleDateString()} · {row.department_name}
+                      </p>
+                    </Link>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* How the Grievance Process Works */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+              {t.citizenPortal.processTitle}
             </h2>
-            <Link
-              to="/citizen/grievance-history"
-              className="text-xs font-semibold text-indigo-700 hover:underline dark:text-violet-300"
-            >
-              {t.portals.citizen.nav.history} →
-            </Link>
-          </div>
-          <DataTable
-            data={cases}
-            columns={columns}
-            rowKey={(r) => r.grievance_id}
-            loading={loading}
-            pageSize={5}
-            emptyTitle={t.common.noData}
-            emptyDescription={t.citizenPortal.quickRegisterDesc}
-            onRowClick={(row) => navigate(`/citizen/track-grievance/${encodeURIComponent(row.public_reference)}`)}
-          />
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+              {[
+                {
+                  title: t.citizenPortal.processStep1Title,
+                  desc: t.citizenPortal.processStep1Desc,
+                },
+                {
+                  title: t.citizenPortal.processStep2Title,
+                  desc: t.citizenPortal.processStep2Desc,
+                },
+                {
+                  title: t.citizenPortal.processStep3Title,
+                  desc: t.citizenPortal.processStep3Desc,
+                },
+              ].map((step) => (
+                <div
+                  key={step.title}
+                  className="rounded-xl border border-slate-200/80 bg-[#F8F7F4] p-4 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <p className="text-xs font-bold text-[#0F766E] dark:text-teal-300">{step.title}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    {step.desc}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
 
-        <div className="space-y-4">
-          <NotificationCenter authRole="CITIZEN" inline />
+        {/* Sidebar Column: Notifications, Privacy Assurance & Honest Scope */}
+        <div className="space-y-4 lg:col-span-4">
+          <NotificationCenter authRole={getExplicitStaffSession()?.role ?? 'CITIZEN'} inline />
+
+          <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs leading-relaxed text-teal-950 dark:border-teal-800/50 dark:bg-teal-950/30 dark:text-teal-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+            <span>{t.portalHeroes.citizenPrivacyNote}</span>
+          </div>
+
           <UnavailableBanner
             title={t.citizenPortal.feedbackTitle}
             detail={t.citizenPortal.feedbackUnavailable}

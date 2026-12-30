@@ -34,6 +34,10 @@ NotificationEventType = Literal[
     "CLARIFICATION_REQUESTED",
     "SLA_WARNING",
     "SLA_ESCALATED",
+    "GRIEVANCE_REOPENED",
+    "SUPERVISOR_ESCALATION",
+    "SENIOR_OFFICER_ESCALATION",
+    "HUMAN_INTERVENTION_REQUIRED",
 ]
 
 NotificationRecipientRole = Literal[
@@ -243,7 +247,7 @@ def list_authorized_notifications(
         if not actor.session_id:
             return []
         stmt = stmt.where(Grievance.citizen_session_id == actor.session_id)
-    elif actor.actor_type == "OFFICER" and actor.department_id:
+    elif actor.actor_type in {"OFFICER", "SUPERVISOR"} and actor.department_id:
         stmt = stmt.where(Grievance.department_id == actor.department_id)
 
     if grievance_ref:

@@ -214,14 +214,166 @@ class ExistingHumanReviewBridge:
         return review_id
 
 
+def _map_extension01_evidence_mode(raw_mode: str | None, *, policy_version: str) -> str | None:
+    """Translate Extension 01's `'standard'` evidence_mode cleanly for Extension 04."""
+    cleaned = str(raw_mode or "").strip().lower()
+    if not cleaned:
+        return None
+    if cleaned == "standard":
+        ver = str(policy_version or "V1").strip().upper()
+        return "legacy_optional" if ver in {"V1", "V2"} else "officer_note"
+    return cleaned
+
+
+def _resolve_active_policy_from_session(
+    db: Session,
+    *,
+    grievance: Grievance | None,
+    category_id: str | None,
+    taluka: str,
+) -> tuple[GrievancePolicySnapshot, list[str]]:
+    """Read authoritative Extension 01 active policy + taluka rule without mutating DB."""
+    from sqlalchemy import inspect as sa_inspect
+    from app.db.models import PolicyLocalRule, PolicyVersion
+
+    fallback_taluka = (grievance.broad_location_taluka if grievance is not None else taluka) or taluka
+    fallback_locality = grievance.broad_location_locality if grievance is not None else ""
+    fallback_submitted_at = grievance.created_at if grievance is not None else None
+
+    if not category_id:
+        return build_policy_snapshot_from_mapping(
+            None,
+            fallback_taluka=fallback_taluka,
+            fallback_locality=fallback_locality,
+            fallback_submitted_at=fallback_submitted_at,
+        )
+
+    cat = db.get(CategoryMaster, category_id)
+    if cat is None:
+        return build_policy_snapshot_from_mapping(
+            None,
+            fallback_taluka=fallback_taluka,
+            fallback_locality=fallback_locality,
+            fallback_submitted_at=fallback_submitted_at,
+        )
+
+    bind = db.get_bind()
+    inspector = sa_inspect(bind) if bind is not None else None
+    policy_version_label = "V1"
+    if inspector is not None and inspector.has_table("policy_versions"):
+        active_ver = db.scalar(
+            select(PolicyVersion)
+            .where(PolicyVersion.is_active.is_(True))
+            .order_by(PolicyVersion.version_number.desc())
+            .limit(1)
+        )
+        if active_ver is not None and active_ver.version_label:
+            policy_version_label = str(active_ver.version_label).strip() or "V1"
+
+    eff_department_id = (grievance.department_id if grievance is not None else None) or cat.responsible_department_id
+    local_review = False
+    cleaned_taluka = (fallback_taluka or "").strip()
+    if cleaned_taluka and inspector is not None and inspector.has_table("policy_local_rules"):
+        local_rules = list(
+            db.scalars(
+                select(PolicyLocalRule).where(PolicyLocalRule.category_id == cat.category_id)
+            ).all()
+        )
+        matched_rule = next(
+            (r for r in local_rules if r.taluka.strip().lower() == cleaned_taluka.lower()),
+            None,
+        )
+        if matched_rule is not None:
+            eff_department_id = matched_rule.department_id
+            local_review = bool(matched_rule.require_review)
+
+    raw_evidence_mode = getattr(cat, "evidence_mode", None) or (
+        getattr(grievance, "evidence_mode", None) if grievance is not None else None
+    )
+    mapped_mode = _map_extension01_evidence_mode(raw_evidence_mode, policy_version=policy_version_label)
+
+    raw_map: dict[str, Any] = {
+        "policy_version": policy_version_label,
+        "category_id": category_id,
+        "department_id": eff_department_id,
+        "evidence_mode": mapped_mode,
+        "sensitive": bool((grievance.sensitive if grievance is not None else False) or cat.sensitive),
+        "identity_hiding": bool(
+            (grievance.identity_hiding if grievance is not None else False) or cat.identity_hiding
+        ),
+        "auto_resolution_allowed": bool(cat.auto_resolution_allowed),
+        "require_review": bool(
+            (grievance.policy_decision == "HUMAN_REVIEW" if grievance is not None else False)
+            or local_review
+        ),
+        "broad_location_taluka": fallback_taluka,
+        "broad_location_locality": fallback_locality,
+        "submitted_at": fallback_submitted_at,
+    }
+    return build_policy_snapshot_from_mapping(
+        raw_map,
+        fallback_taluka=fallback_taluka,
+        fallback_locality=fallback_locality,
+        fallback_submitted_at=fallback_submitted_at,
+    )
+
+
+class Extension01EvidencePolicyProvider:
+    """Authoritative Extension 01 dynamic policy provider for Extension 04."""
+
+    def resolve_with_session(
+        self,
+        db: Session,
+        *,
+        grievance: Grievance | None = None,
+        grievance_id: str,
+        category_id: str | None,
+        taluka: str,
+    ) -> tuple[GrievancePolicySnapshot, list[str]]:
+        target_grievance = grievance or db.get(Grievance, grievance_id)
+        effective_category_id = category_id or (target_grievance.category_id if target_grievance is not None else None)
+        return _resolve_active_policy_from_session(
+            db,
+            grievance=target_grievance,
+            category_id=effective_category_id,
+            taluka=taluka,
+        )
+
+    def resolve_evidence_policy(
+        self,
+        *,
+        grievance_id: str,
+        category_id: str | None,
+        taluka: str,
+    ) -> tuple[GrievancePolicySnapshot, list[str]]:
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as db:
+            return self.resolve_with_session(
+                db,
+                grievance_id=grievance_id,
+                category_id=category_id,
+                taluka=taluka,
+            )
+
+
 def resolve_policy_from_db(
     db: Session,
     grievance: Grievance,
     *,
     dynamic_policy_provider: EvidencePolicyProvider | None = None,
 ) -> GrievancePolicySnapshot:
-    """Resolve authoritative policy snapshot (distinguishing verified V1 vs missing/unavailable)."""
+    """Resolve authoritative policy snapshot (Extension 01 live policy + conservative fallback)."""
     if dynamic_policy_provider is not None:
+        if isinstance(dynamic_policy_provider, Extension01EvidencePolicyProvider):
+            snap, _warnings = dynamic_policy_provider.resolve_with_session(
+                db,
+                grievance=grievance,
+                grievance_id=grievance.grievance_id,
+                category_id=grievance.category_id,
+                taluka=grievance.broad_location_taluka,
+            )
+            return snap
         snap, _warnings = dynamic_policy_provider.resolve_evidence_policy(
             grievance_id=grievance.grievance_id,
             category_id=grievance.category_id,
@@ -229,45 +381,11 @@ def resolve_policy_from_db(
         )
         return snap
 
-    if not grievance.category_id:
-        # Missing/unresolved category -> conservative snapshot (never silent bypass!)
-        snap, _ = build_policy_snapshot_from_mapping(
-            None,
-            fallback_taluka=grievance.broad_location_taluka,
-            fallback_locality=grievance.broad_location_locality,
-            fallback_submitted_at=grievance.created_at,
-        )
-        return snap
-
-    cat = db.get(CategoryMaster, grievance.category_id)
-    if cat is None:
-        # Referenced category missing from active CategoryMaster -> conservative fallback!
-        snap, _ = build_policy_snapshot_from_mapping(
-            None,
-            fallback_taluka=grievance.broad_location_taluka,
-            fallback_locality=grievance.broad_location_locality,
-            fallback_submitted_at=grievance.created_at,
-        )
-        return snap
-
-    raw_map: dict[str, Any] = {
-        "policy_version": getattr(cat, "policy_version", "V1") or "V1",
-        "category_id": grievance.category_id,
-        "department_id": grievance.department_id or cat.responsible_department_id,
-        "evidence_mode": getattr(cat, "evidence_mode", None),
-        "sensitive": bool(grievance.sensitive or cat.sensitive),
-        "identity_hiding": bool(grievance.identity_hiding or cat.identity_hiding),
-        "auto_resolution_allowed": bool(cat.auto_resolution_allowed),
-        "require_review": grievance.policy_decision == "HUMAN_REVIEW",
-        "broad_location_taluka": grievance.broad_location_taluka,
-        "broad_location_locality": grievance.broad_location_locality,
-        "submitted_at": grievance.created_at,
-    }
-    snap, _warnings = build_policy_snapshot_from_mapping(
-        raw_map,
-        fallback_taluka=grievance.broad_location_taluka,
-        fallback_locality=grievance.broad_location_locality,
-        fallback_submitted_at=grievance.created_at,
+    snap, _warnings = _resolve_active_policy_from_session(
+        db,
+        grievance=grievance,
+        category_id=grievance.category_id,
+        taluka=grievance.broad_location_taluka,
     )
     return snap
 
@@ -554,31 +672,56 @@ def build_production_fv_service(
     enable_gemini: bool = True,
 ) -> TransactionalFieldVerificationService:
     """Build real SQLAlchemy-backed transactional FieldVerificationService (zero in-memory fallback)."""
-    global _STORAGE_WARNING_EMITTED
-    if app_settings.is_production() and not _STORAGE_WARNING_EMITTED:
-        logger.warning(
-            "Extension 04 is using LocalSafeEvidenceStorage (ephemeral disk). "
-            "Configure a durable private object store (e.g., private Supabase Storage bucket) before multi-replica production."
-        )
-        _STORAGE_WARNING_EMITTED = True
+    import os
 
+    global _STORAGE_WARNING_EMITTED
     repo = SqlAlchemyEvidenceRepository(session=db, use_app_models=True)
     configured_dir = storage_dir or getattr(app_settings, "evidence_storage_dir", None)
     storage: EvidenceStorageBackend
     if configured_dir is not None:
         storage = LocalSafeEvidenceStorage(Path(configured_dir))
     else:
-        import os
-
-        if (os.getenv("EVIDENCE_STORAGE_BACKEND") or "").strip().lower() == "supabase":
-            storage = build_configured_evidence_storage(is_production=app_settings.is_production())
+        backend_choice = (
+            os.getenv("EVIDENCE_STORAGE_BACKEND")
+            or getattr(app_settings, "evidence_storage_backend", "local")
+            or "local"
+        ).strip().lower()
+        require_durable_env = os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE")
+        require_durable = (
+            require_durable_env.strip().lower() in {"1", "true", "yes"}
+            if require_durable_env is not None
+            else bool(getattr(app_settings, "evidence_require_durable_storage", False))
+        )
+        if backend_choice == "supabase":
+            storage = build_configured_evidence_storage(
+                is_production=app_settings.is_production(),
+                backend_choice="supabase",
+                require_durable=require_durable,
+                supabase_url=os.getenv("SUPABASE_URL") or getattr(app_settings, "supabase_url", ""),
+                supabase_bucket=(
+                    os.getenv("SUPABASE_EVIDENCE_BUCKET")
+                    or getattr(app_settings, "supabase_evidence_bucket", "")
+                ),
+                supabase_service_role_key=(
+                    os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+                    or getattr(app_settings, "supabase_service_role_key", "")
+                ),
+            )
+        elif app_settings.is_production() and require_durable:
+            storage = build_configured_evidence_storage(
+                is_production=True,
+                backend_choice=backend_choice,
+                require_durable=True,
+            )
         else:
-            if app_settings.is_production() and (
-                os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE") or ""
-            ).strip().lower() in {"1", "true", "yes"}:
-                storage = build_configured_evidence_storage(is_production=True)
-            else:
-                storage = LocalSafeEvidenceStorage(DEFAULT_EVIDENCE_STORAGE_DIR)
+            storage = LocalSafeEvidenceStorage(DEFAULT_EVIDENCE_STORAGE_DIR)
+
+    if app_settings.is_production() and isinstance(storage, LocalSafeEvidenceStorage) and not _STORAGE_WARNING_EMITTED:
+        logger.warning(
+            "Extension 04 is using LocalSafeEvidenceStorage (ephemeral disk). "
+            "Configure a durable private object store (e.g., private Supabase Storage bucket) before multi-replica production."
+        )
+        _STORAGE_WARNING_EMITTED = True
     vision_client = (
         GeminiVisionAdapter(GeminiStructuredClient(app_settings=app_settings))
         if enable_gemini and app_settings.gemini_api_key.strip()

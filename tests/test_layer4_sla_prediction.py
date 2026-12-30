@@ -735,3 +735,75 @@ def test_complete_real_sla_workflow_isolation_reassignment_and_explainability(tm
 
     wf_app.dependency_overrides.clear()
     engine.dispose()
+
+
+def test_production_container_sla_path_resolves_bundled_artifact_when_container_mount_absent(tmp_path: Path):
+    """Render Native Python with container SLA_MODEL_PATH resolves to bundled repo artifact without breaking missing-path checks."""
+    from train_sla_model import train_sla_model_from_csv
+
+    real_artifact_path = (PROJECT_ROOT / "data" / "models" / "sla_breach_model_v1.joblib").resolve()
+    assert real_artifact_path.is_file()
+
+    # 1. CSV training pipeline produces identical Logistic Regression artifact cleanly
+    csv_out = tmp_path / "csv_sla_model.joblib"
+    csv_report = train_sla_model_from_csv(
+        csv_path=DEFAULT_RAW_DIR / "mock_grievance_history.csv",
+        output_path=csv_out,
+        random_state=42,
+    )
+    assert csv_report["selected_model"] == "logistic_regression"
+    assert csv_report["model_version"] == "sklearn-sla-predictor-v1-logistic_regression"
+    assert csv_report["dataset_summary"]["completed_training_records"] == 496
+
+    # 2. Render Native Python configured with Docker path /app/data/models/... or blank resolves to bundled repo artifact
+    prod_like_settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="",
+        sla_model_path="/app/data/models/sla_breach_model_v1.joblib",
+    )
+    if not Path("/app/data/models/sla_breach_model_v1.joblib").exists():
+        assert prod_like_settings.resolve_sla_model_path().resolve() == real_artifact_path
+        clear_sla_artifact_cache()
+        readiness = check_sla_model_readiness(prod_like_settings.sla_model_path)
+        assert readiness["status"] == "ready"
+        assert readiness["artifact_available"] is True
+        assert readiness["model_loaded"] is True
+        assert readiness["preprocessing_ready"] is True
+        assert readiness["schema_validated"] is True
+        assert readiness["inference_ready"] is True
+        assert readiness["model_version"] == "sklearn-sla-predictor-v1-logistic_regression"
+
+    blank_settings = Settings(_env_file=None, app_env="production", database_url="", sla_model_path="   ")
+    assert blank_settings.resolve_sla_model_path().resolve() == real_artifact_path
+
+    # 3. Custom missing path still resolves directly to missing path and triggers deterministic fallback
+    explicit_missing = tmp_path / "custom_missing_sla.joblib"
+    custom_settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="",
+        sla_model_path=str(explicit_missing),
+    )
+    assert custom_settings.resolve_sla_model_path() == explicit_missing
+    degraded = check_sla_model_readiness(custom_settings.sla_model_path)
+    assert degraded["status"] == "degraded"
+    assert degraded["reason"] == "missing_artifact"
+    prob, ver, src = calculate_breach_probability(
+        {
+            "category_id": "C003",
+            "department_id": "D002",
+            "priority": "HIGH",
+            "broad_location_taluka": "Nanded",
+            "sla_days": 5,
+            "sensitive": 0,
+            "identity_hiding": 0,
+            "complaint_length": 78,
+            "submission_month": 12,
+            "submission_dayofweek": 3,
+        },
+        model_path=custom_settings.sla_model_path,
+    )
+    assert src == "deterministic_fallback"
+    assert ver == SLA_FALLBACK_MODEL_VERSION
+    assert 0.05 <= prob <= 0.98

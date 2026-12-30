@@ -11,15 +11,22 @@ from uuid import uuid4
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, update
+from sqlalchemy import func, inspect as sa_inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, settings
-from app.db.models import CitizenAccount, CitizenPasswordResetToken
+from app.db.models import CitizenAccount, CitizenPasswordResetToken, Department, StaffAccount
 
 ActorRole = Literal["CITIZEN", "OFFICER", "SUPERVISOR", "HUMAN_REVIEWER", "AI_SYSTEM"]
 StaffRole = Literal["OFFICER", "SUPERVISOR", "HUMAN_REVIEWER"]
+StaffTier = Literal["DEPARTMENT_OFFICER", "DEPARTMENT_SUPERVISOR", "HUMAN_REVIEWER", "DISTRICT_ADMIN"]
+STAFF_TIER_TO_ROLE: dict[StaffTier, StaffRole] = {
+    "DEPARTMENT_OFFICER": "OFFICER",
+    "DEPARTMENT_SUPERVISOR": "SUPERVISOR",
+    "HUMAN_REVIEWER": "HUMAN_REVIEWER",
+    "DISTRICT_ADMIN": "SUPERVISOR",
+}
 VALID_ROLES: set[str] = {"CITIZEN", "OFFICER", "SUPERVISOR", "HUMAN_REVIEWER", "AI_SYSTEM"}
 STAFF_ROLES: frozenset[str] = frozenset({"OFFICER", "SUPERVISOR", "HUMAN_REVIEWER"})
 
@@ -183,6 +190,33 @@ def require_roles(*allowed_roles: ActorRole) -> Callable[[ActorContext], ActorCo
     return _dependency
 
 
+def is_district_admin(actor: ActorContext) -> bool:
+    """Return True only for district-wide administrators (SUPERVISOR with no department_id)."""
+    return actor.actor_type == "SUPERVISOR" and actor.department_id is None
+
+
+def require_district_admin(actor: ActorContext = Depends(get_current_actor)) -> ActorContext:
+    """Restrict district-wide governance and provisioning to District Administrators (SUPERVISOR without dept)."""
+    if not is_district_admin(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: Operation requires District Administrator / Collector authorization.",
+        )
+    return actor
+
+
+def require_citizen_or_district_admin(
+    actor: ActorContext = Depends(get_current_actor),
+) -> ActorContext:
+    """Allow verified citizens and district-wide Administrators across Citizen Portal workflows."""
+    if actor.actor_type == "CITIZEN" or is_district_admin(actor):
+        return actor
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Role '{actor.actor_type}' is not authorised for this operation.",
+    )
+
+
 def hash_password(password: str, *, iterations: int = 200_000) -> str:
     """Hash a staff credential using PBKDF2-HMAC-SHA256 with a cryptographic random salt."""
     if not password:
@@ -292,12 +326,11 @@ def register_citizen_account(
     password: str,
     preferred_language: str,
 ) -> CitizenAccount:
-    """Create a registered CitizenAccount with PBKDF2-SHA256 hashing and truthful verification state.
+    """Create a registered CitizenAccount with PBKDF2-SHA256 hashing and immediate portal access.
 
-    Because MASTERmind AI currently has only a simulated notification sink (`notification_service.py`)
-    and no integrated real email/SMS OTP provider, new self-registered accounts are created with
-    `is_verified=False` and `verification_status='PENDING_VERIFICATION'` rather than falsely marking
-    the email/mobile as verified. Milestone 2 login checks (`is_active and is_verified`) remain intact.
+    Self-registered citizen accounts become immediately active (`is_active=True`, `is_verified=True`,
+    `verification_status='VERIFIED'`) so citizens can sign in immediately without external OTP/email
+    waiting periods. `is_verified=True` here reflects onboarding completion rather than external KYC.
     """
     normalized_email = email.strip().lower()
     existing = db.scalar(select(CitizenAccount.account_id).where(CitizenAccount.email == normalized_email))
@@ -319,8 +352,8 @@ def register_citizen_account(
         password_hash=hash_password(password),
         preferred_language=lang,
         is_active=True,
-        is_verified=False,
-        verification_status="PENDING_VERIFICATION",
+        is_verified=True,
+        verification_status="VERIFIED",
         consent_accepted_at=now,
         created_at=now,
         updated_at=now,
@@ -441,6 +474,16 @@ def consume_citizen_password_reset_token(
     return account
 
 
+def _staff_accounts_table_ready(db: Session) -> bool:
+    try:
+        bind = db.get_bind()
+        if bind is None:
+            return False
+        return bool(sa_inspect(bind).has_table("staff_accounts"))
+    except Exception:
+        return False
+
+
 def _parse_staff_credentials_map(app_settings: Settings) -> dict[str, dict[str, Any]]:
     raw = app_settings.staff_auth_credentials_json.strip()
     if not raw:
@@ -452,6 +495,87 @@ def _parse_staff_credentials_map(app_settings: Settings) -> dict[str, dict[str, 
         return {}
 
 
+def provision_staff_account(
+    db: Session,
+    *,
+    username: str,
+    full_name: str,
+    staff_tier: StaffTier,
+    department_id: str | None,
+    password: str,
+    provisioned_by: str = "system",
+) -> StaffAccount:
+    """Create a persistent StaffAccount with unique username, PBKDF2-SHA256 hash, and enforced role/dept."""
+    if staff_tier not in STAFF_TIER_TO_ROLE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported staff_tier: {staff_tier}",
+        )
+
+    clean_username = username.strip()
+    if not clean_username:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username cannot be empty.")
+
+    clean_dept = (department_id or "").strip() or None
+    if staff_tier in {"DEPARTMENT_OFFICER", "DEPARTMENT_SUPERVISOR"}:
+        if not clean_dept:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{staff_tier} requires a valid department_id.",
+            )
+        dept = db.get(Department, clean_dept)
+        if dept is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown department_id: {clean_dept}",
+            )
+    elif clean_dept is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{staff_tier} cannot be scoped to a department_id.",
+        )
+
+    existing = db.scalar(
+        select(StaffAccount.staff_id).where(func.lower(StaffAccount.username) == clean_username.lower())
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Staff username '{clean_username}' is already provisioned.",
+        )
+
+    now = datetime.now(timezone.utc)
+    account = StaffAccount(
+        staff_id=str(uuid4()),
+        username=clean_username,
+        full_name=" ".join(full_name.strip().split()) or clean_username,
+        role=STAFF_TIER_TO_ROLE[staff_tier],
+        staff_tier=staff_tier,
+        department_id=clean_dept,
+        password_hash=hash_password(password),
+        is_active=True,
+        provisioned_by=(provisioned_by or "system").strip() or "system",
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(account)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        err_text = str(exc).lower()
+        if "username" in err_text or "unique" in err_text:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Staff username '{clean_username}' is already provisioned.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to provision staff account due to a database integrity error.",
+        ) from exc
+    return account
+
+
 def authenticate_staff_user(
     app_settings: Settings,
     *,
@@ -459,8 +583,9 @@ def authenticate_staff_user(
     password: str,
     role: ActorRole,
     department_id: str | None = None,
+    db: Session | None = None,
 ) -> ActorContext:
-    """Verify staff login against server-side credential configuration with strict production hardening."""
+    """Verify staff login against persisted StaffAccount rows and server-side credential config."""
     if role not in STAFF_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -475,6 +600,55 @@ def authenticate_staff_user(
             detail="Invalid staff credentials.",
         )
 
+    # 0. Persistent DB-provisioned StaffAccount lookup (preferred)
+    has_staff_table = db is not None and _staff_accounts_table_ready(db)
+    if has_staff_table and db is not None:
+        staff_row = db.scalar(
+            select(StaffAccount).where(func.lower(StaffAccount.username) == clean_user.lower())
+        )
+        if staff_row is not None:
+            password_ok = verify_password(password, staff_row.password_hash)
+            if not password_ok or not staff_row.is_active or staff_row.role != role:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid staff credentials.",
+                )
+
+            pinned_dept = (staff_row.department_id or "").strip() or None
+            if staff_row.staff_tier in {"DEPARTMENT_OFFICER", "DEPARTMENT_SUPERVISOR"} and not pinned_dept:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Provisioned department staff account lacks a valid department_id.",
+                )
+            if staff_row.staff_tier in {"HUMAN_REVIEWER", "DISTRICT_ADMIN"} and pinned_dept is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="District/review staff account has an invalid department_id assignment.",
+                )
+            if pinned_dept is not None:
+                if requested_dept is not None and requested_dept != pinned_dept:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Invalid staff credentials.",
+                    )
+                final_db_dept: str | None = pinned_dept
+            else:
+                if requested_dept is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Invalid staff credentials.",
+                    )
+                final_db_dept = None
+
+            staff_row.last_login_at = datetime.now(timezone.utc)
+            db.flush()
+            return ActorContext(
+                actor_type=role,
+                actor_id=staff_row.username,
+                department_id=final_db_dept,
+                session_id=f"staff-{uuid4().hex[:16]}",
+            )
+
     cred_map = _parse_staff_credentials_map(app_settings)
     role_env_secrets = {
         "OFFICER": app_settings.officer_login_password.strip(),
@@ -483,6 +657,14 @@ def authenticate_staff_user(
     }
     any_configured = bool(cred_map) or any(bool(v) for v in role_env_secrets.values())
     if not any_configured:
+        if has_staff_table and db is not None:
+            has_db_staff = db.scalar(select(StaffAccount.staff_id).limit(1)) is not None
+            if has_db_staff:
+                verify_password(password, _DUMMY_CITIZEN_PBKDF2_HASH)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid staff credentials.",
+                )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Staff authentication credentials are not configured on the server.",
@@ -511,6 +693,11 @@ def authenticate_staff_user(
             )
 
         assigned_dept = str(entry.get("department_id") or "").strip() or None
+        if role == "HUMAN_REVIEWER" and assigned_dept is not None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="HUMAN_REVIEWER credential cannot carry a department_id.",
+            )
         if app_settings.is_production() and role == "OFFICER" and not assigned_dept:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

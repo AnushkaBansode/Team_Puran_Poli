@@ -14,6 +14,11 @@ PolicyDecisionType = Literal["AUTO_ELIGIBLE", "HUMAN_REVIEW", "BLOCKED"]
 _EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_PATTERN = re.compile(r"(?:\+?91[\s-]?)?[6-9]\d{9}\b")
 _AADHAAR_PATTERN = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
+_PAN_PATTERN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_ADDRESS_HINT_PATTERN = re.compile(
+    r"\b(?:house\s*no\.?|flat\s*no\.?|plot\s*no\.?|apartment|bldg|street\s*address)\s*[:#-]?\s*[A-Za-z0-9/-]+",
+    re.IGNORECASE,
+)
 
 
 class WorkflowStepTraceEntry(BaseModel):
@@ -128,6 +133,10 @@ class IntakeState(TypedDict, total=False):
     external_tracing_enabled: bool
     langsmith_run_id: str | None
     error_code: str | None
+    adversarial_detected: bool
+    security_reason_codes: list[str]
+    security_warnings: list[dict[str, Any]]
+    sanitized_input_text: str
 
 
 def mask_pii_text(text: str, *, sensitive: bool = False, identity_hiding: bool = False) -> str:
@@ -145,12 +154,18 @@ def mask_pii_text(text: str, *, sensitive: bool = False, identity_hiding: bool =
     masked = _EMAIL_PATTERN.sub("[REDACTED_EMAIL]", masked)
     masked = _PHONE_PATTERN.sub("[REDACTED_PHONE]", masked)
     masked = _AADHAAR_PATTERN.sub("[REDACTED_ID]", masked)
+    masked = _PAN_PATTERN.sub("[REDACTED_ID]", masked)
+    masked = _ADDRESS_HINT_PATTERN.sub("[REDACTED_ADDRESS]", masked)
     return masked
 
 
 def should_disable_external_tracing(state: IntakeState) -> bool:
-    """Disable external LangSmith payload tracing when sensitive or identity-hiding flags apply."""
-    return bool(state.get("sensitive")) or bool(state.get("identity_hiding"))
+    """Disable external LangSmith payload tracing for sensitive, identity-hiding, or adversarial cases."""
+    return (
+        bool(state.get("sensitive"))
+        or bool(state.get("identity_hiding"))
+        or bool(state.get("adversarial_detected"))
+    )
 
 
 def sanitize_state_for_trace(state: IntakeState) -> dict[str, Any]:
@@ -210,6 +225,8 @@ def sanitize_state_for_trace(state: IntakeState) -> dict[str, Any]:
             state.get("redacted_preview") or state.get("normalised_text") or state.get("original_text") or ""
         )[:240],
         "external_tracing_enabled": bool(state.get("external_tracing_enabled", False)),
+        "adversarial_detected": bool(state.get("adversarial_detected", False)),
+        "security_reason_codes": list(state.get("security_reason_codes") or []),
     }
 
 
@@ -301,4 +318,8 @@ def build_initial_intake_state(
         external_tracing_enabled=external_tracing_enabled,
         langsmith_run_id=None,
         error_code=None,
+        adversarial_detected=False,
+        security_reason_codes=[],
+        security_warnings=[],
+        sanitized_input_text="",
     )

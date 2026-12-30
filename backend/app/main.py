@@ -8,6 +8,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.field_verification_routes import router as field_verification_router
 from app.api.intake_routes import router as intake_router
+from app.api.policy_routes import router as policy_router
+from app.api.recurrence_routes import router as recurrence_router
 from app.api.routes import router as api_router
 from app.services.field_verification_wiring import build_dependency_overrides as build_fv_dependency_overrides
 from app.core.config import Settings, settings
@@ -119,9 +121,14 @@ def create_application(
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
     )
 
+    from app.services.field_verification_wiring import Extension01EvidencePolicyProvider
+
     application.include_router(api_router)
     application.include_router(intake_router)
+    application.include_router(policy_router)
+    application.include_router(recurrence_router)
     application.include_router(field_verification_router)
+    application.state.evidence_policy_provider = Extension01EvidencePolicyProvider()
     application.dependency_overrides.update(build_fv_dependency_overrides(app_settings=app_settings))
     return application
 

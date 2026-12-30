@@ -373,8 +373,13 @@ def build_configured_evidence_storage(
     is_production: bool = False,
     storage_dir: Path | str | None = None,
     max_file_bytes: int = 5 * 1024 * 1024,
+    backend_choice: str | None = None,
+    require_durable: bool | None = None,
+    supabase_url: str | None = None,
+    supabase_bucket: str | None = None,
+    supabase_service_role_key: str | None = None,
 ) -> EvidenceStorageBackend:
-    """Resolve evidence storage from environment safely without silent production fallback.
+    """Resolve evidence storage from settings/environment without silent production fallback.
 
     Environment variables (names only):
     - EVIDENCE_STORAGE_BACKEND: 'local' (default dev/test) | 'supabase' (private bucket)
@@ -387,24 +392,30 @@ def build_configured_evidence_storage(
     if storage_dir is not None:
         return LocalSafeEvidenceStorage(Path(storage_dir), max_file_bytes=max_file_bytes)
 
-    backend_choice = (os.getenv("EVIDENCE_STORAGE_BACKEND") or "local").strip().lower()
-    require_durable = (os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE") or "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
-    if backend_choice == "supabase":
+    resolved_backend = (
+        backend_choice if backend_choice is not None else os.getenv("EVIDENCE_STORAGE_BACKEND") or "local"
+    ).strip().lower()
+    resolved_durable = (
+        bool(require_durable)
+        if require_durable is not None
+        else (os.getenv("EVIDENCE_REQUIRE_DURABLE_STORAGE") or "").strip().lower() in {"1", "true", "yes"}
+    )
+    if resolved_backend == "supabase":
         return SupabasePrivateStorageBackend(
-            supabase_url=os.getenv("SUPABASE_URL", ""),
-            bucket_name=os.getenv("SUPABASE_EVIDENCE_BUCKET", ""),
-            service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
+            supabase_url=supabase_url if supabase_url is not None else os.getenv("SUPABASE_URL", ""),
+            bucket_name=supabase_bucket if supabase_bucket is not None else os.getenv("SUPABASE_EVIDENCE_BUCKET", ""),
+            service_role_key=(
+                supabase_service_role_key
+                if supabase_service_role_key is not None
+                else os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+            ),
             max_file_bytes=max_file_bytes,
         )
-    if backend_choice != "local":
+    if resolved_backend != "local":
         raise StorageError(
-            f"Unsupported EVIDENCE_STORAGE_BACKEND '{backend_choice}'. Expected 'local' or 'supabase'."
+            f"Unsupported EVIDENCE_STORAGE_BACKEND '{resolved_backend}'. Expected 'local' or 'supabase'."
         )
-    if is_production and require_durable:
+    if is_production and resolved_durable:
         raise StorageError(
             "EVIDENCE_DURABLE_STORAGE_REQUIRED: Refusing ephemeral local disk storage in production. "
             "Set EVIDENCE_STORAGE_BACKEND=supabase with SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and "

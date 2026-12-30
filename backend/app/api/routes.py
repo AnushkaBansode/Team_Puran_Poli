@@ -6,7 +6,7 @@ logger = logging.getLogger("mastermind.api")
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, settings
@@ -20,20 +20,26 @@ from app.core.security import (
     create_citizen_session_context,
     get_current_actor,
     get_optional_actor,
+    provision_staff_account,
     register_citizen_account,
+    require_district_admin,
     require_roles,
 )
 from app.db.models import (
     AuditEvent,
     CategoryMaster,
+    CitizenAccount,
     Department,
     Escalation,
+    EscalationEvent,
     Grievance,
+    GrievanceDispute,
     HistoricalGrievance,
     HumanReview,
     Incident,
     Notification,
     SlaPrediction,
+    StaffAccount,
     StatusHistory,
 )
 from app.db.session import get_db
@@ -50,9 +56,14 @@ from app.schemas.api_models import (
     DepartmentOut,
     DepartmentWorkloadOut,
     EscalationAlertOut,
+    EscalationEventOut,
+    EscalationOverviewOut,
+    DisputeReviewDecisionRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     GrievanceDetailOut,
+    GrievanceDisputeCreate,
+    GrievanceDisputeOut,
     HistoricalGrievanceOut,
     HumanReviewDecisionRequest,
     HumanReviewOut,
@@ -64,12 +75,16 @@ from app.schemas.api_models import (
     ResetPasswordResponse,
     SlaSweepSummaryOut,
     StaffLoginRequest,
+    StaffProvisionRequest,
+    StaffProvisionResponse,
     StatusHistoryOut,
     SupervisorDashboardOut,
     TokenRequest,
     TokenResponse,
     UpdateStatusRequest,
 )
+from app.schemas.policy_models import SupplementMissingInfoRequest
+from app.services.live_policy_service import supplement_grievance_missing_fields
 from app.services.audit_service import write_audit_event
 from app.services.cache_service import (
     get_cache_metrics,
@@ -79,6 +94,10 @@ from app.services.cache_service import (
     get_cached_departments,
 )
 from app.services.email_delivery_service import resolve_password_reset_provider
+from app.services.escalation_service import (
+    review_citizen_dispute_decision,
+    submit_citizen_dispute,
+)
 from app.services.duplicate_service import (
     build_duplicate_candidates_payload_batch,
     build_duplicate_candidates_payload_for_grievance,
@@ -91,6 +110,10 @@ from app.services.grievance_service import (
     link_grievances_to_incident,
     record_human_review_decision_tx,
     update_grievance_status,
+)
+from app.services.input_security_service import (
+    inspect_untrusted_input,
+    record_security_audit_event,
 )
 from app.services.llm_client import get_ai_telemetry_snapshot
 from app.services.notification_service import (
@@ -169,6 +192,22 @@ def _serialize_grievances_batch(
     ).all():
         notifs_by_gid[notif_row.grievance_id].append(notif_row)
 
+    disputes_by_gid: dict[str, list[GrievanceDispute]] = {gid: [] for gid in gids}
+    for disp_row in db.scalars(
+        select(GrievanceDispute)
+        .where(GrievanceDispute.grievance_id.in_(gids))
+        .order_by(GrievanceDispute.created_at.asc())
+    ).all():
+        disputes_by_gid[disp_row.grievance_id].append(disp_row)
+
+    esc_events_by_gid: dict[str, list[EscalationEvent]] = {gid: [] for gid in gids}
+    for esc_row in db.scalars(
+        select(EscalationEvent)
+        .where(EscalationEvent.grievance_id.in_(gids))
+        .order_by(EscalationEvent.created_at.asc())
+    ).all():
+        esc_events_by_gid[esc_row.grievance_id].append(esc_row)
+
     precedents_map = build_precedents_payload_batch(db, grievance_ids=gids, actor_type=actor_type)
     duplicates_map = build_duplicate_candidates_payload_batch(db, grievances=grievances, actor_type=actor_type)
     sla_map = build_sla_prediction_payload_batch(
@@ -221,17 +260,51 @@ def _serialize_grievances_batch(
                 policy_decision=grievance.policy_decision,
                 policy_reason_codes=json.loads(grievance.policy_reason_codes_json),
                 auto_close_blocked=grievance.sensitive,
+                policy_version_number=int(grievance.policy_version_number or 1),
+                policy_history=json.loads(grievance.policy_history_json or "[]"),
+                answers=(
+                    {
+                        str(k): redact_sensitive_text(should_mask, str(v)) if should_mask else v
+                        for k, v in json.loads(grievance.answers_json or "{}").items()
+                    }
+                    if grievance.answers_json
+                    else {}
+                ),
+                missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+                evidence_mode=grievance.evidence_mode,
+                escalation_hours=grievance.escalation_hours,
                 root_incident_id=grievance.root_incident_id,
                 created_at=grievance.created_at,
                 due_at=grievance.due_at,
+                original_due_at=grievance.original_due_at,
                 resolved_at=grievance.resolved_at,
+                resolution_note=(
+                    redact_sensitive_text(should_mask, grievance.resolution_note)
+                    if grievance.resolution_note is not None
+                    else None
+                ),
+                escalation_level=grievance.escalation_level or "DUTY_OFFICER",
+                reopened_count=int(grievance.reopened_count or 0),
+                human_intervention_required=bool(grievance.human_intervention_required),
+                disputes=[
+                    _serialize_dispute(d, grievance, should_mask=should_mask)
+                    for d in disputes_by_gid[grievance.grievance_id]
+                ],
+                escalation_events=[
+                    _serialize_escalation_event(ev, grievance, should_mask=should_mask)
+                    for ev in esc_events_by_gid[grievance.grievance_id]
+                ],
                 status_history=[
                     StatusHistoryOut(
                         id=r.id,
                         from_status=r.from_status,
                         to_status=r.to_status,
                         actor_type=r.actor_type,
-                        actor_id=r.actor_id,
+                        actor_id=(
+                            "Identity Masked (Policy Protected)"
+                            if (should_mask and r.actor_type == "CITIZEN")
+                            else r.actor_id
+                        ),
                         note=redact_sensitive_text(should_mask, r.note),
                         created_at=r.created_at,
                     )
@@ -598,7 +671,7 @@ def register_citizen(
     payload: CitizenRegisterRequest,
     db: Session = Depends(get_db),
 ) -> CitizenRegisterResponse:
-    """Create a CITIZEN-only registered account in citizen_accounts with truthful pending verification."""
+    """Create an immediately active CITIZEN-only registered account in citizen_accounts."""
     try:
         account = register_citizen_account(
             db,
@@ -632,10 +705,10 @@ def register_citizen(
         entity_type="citizen_account",
         entity_id=account.account_id,
         reasoning_summary=(
-            f"Citizen account created (language={account.preferred_language}, "
+            f"Citizen account created and activated (language={account.preferred_language}, "
             f"verification_status={account.verification_status})."
         ),
-        policy_rule="CITIZEN_ROLE_ONLY_TRUTHFUL_VERIFICATION",
+        policy_rule="CITIZEN_ROLE_ONLY_IMMEDIATE_ACTIVE",
         result="ALLOWED",
     )
     db.commit()
@@ -650,14 +723,13 @@ def register_citizen(
         ),
         is_active=account.is_active,
         is_verified=account.is_verified,
-        verification_status="PENDING_VERIFICATION",
-        verification_required=True,
+        verification_status="VERIFIED",
+        verification_required=False,
         verification_provider="none",
         consent_accepted_at=account.consent_accepted_at or account.created_at,
         message=(
-            "Citizen account registered in MASTERmind AI. Automated email/OTP verification "
-            "is not configured yet, so account verification remains PENDING_VERIFICATION; "
-            "you can sign in once verified or use Continue as Citizen immediately."
+            "Your citizen account has been created and is active. "
+            "You can sign in immediately with your registered email and password."
         ),
     )
 
@@ -901,6 +973,7 @@ def login_staff_user(
             password=payload.password,
             role=payload.role,
             department_id=payload.department_id,
+            db=db,
         )
         if staff_ctx.department_id is not None:
             dept_count = int(db.scalar(select(func.count()).select_from(Department)) or 0)
@@ -977,6 +1050,128 @@ def get_authenticated_actor_identity(
     )
 
 
+@router.post("/auth/staff/provision", response_model=StaffProvisionResponse, status_code=status.HTTP_201_CREATED)
+def provision_staff_user_endpoint(
+    payload: StaffProvisionRequest,
+    actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> StaffProvisionResponse:
+    """Create an individual staff account with District Administrator / Collector authorization."""
+    try:
+        account = provision_staff_account(
+            db,
+            username=payload.username,
+            full_name=payload.full_name,
+            staff_tier=payload.staff_tier,
+            department_id=payload.department_id,
+            password=payload.password,
+            provisioned_by=actor.actor_id,
+        )
+    except HTTPException as exc:
+        db.rollback()
+        write_audit_event(
+            db,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            action="STAFF_ACCOUNT_PROVISION_REJECTED",
+            entity_type="staff_account",
+            entity_id="redacted",
+            reasoning_summary=(
+                f"Staff provisioning rejected for tier={payload.staff_tier} (status={exc.status_code})."
+            ),
+            policy_rule="DISTRICT_ADMIN_STAFF_PROVISIONING",
+            result="DENIED",
+        )
+        db.commit()
+        raise exc
+
+    write_audit_event(
+        db,
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        action="STAFF_ACCOUNT_PROVISIONED",
+        entity_type="staff_account",
+        entity_id=account.staff_id,
+        reasoning_summary=(
+            f"Provisioned staff account '{account.username}' with tier={account.staff_tier} "
+            f"(role={account.role}"
+            + (f", department={account.department_id})." if account.department_id else ", district-wide).")
+        ),
+        policy_rule="DISTRICT_ADMIN_STAFF_PROVISIONING",
+        result="ALLOWED",
+    )
+    db.commit()
+    db.refresh(account)
+
+    return StaffProvisionResponse(
+        staff_id=account.staff_id,
+        username=account.username,
+        full_name=account.full_name,
+        role=account.role,  # type: ignore[arg-type]
+        staff_tier=account.staff_tier,  # type: ignore[arg-type]
+        department_id=account.department_id,
+        is_active=account.is_active,
+        provisioned_by=account.provisioned_by,
+        created_at=account.created_at,
+    )
+
+
+@router.get("/auth/staff", response_model=list[StaffProvisionResponse])
+def list_provisioned_staff_accounts(
+    _actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> list[StaffProvisionResponse]:
+    """List non-secret provisioned staff accounts for District Administrator oversight."""
+    rows = db.scalars(select(StaffAccount).order_by(StaffAccount.created_at.asc())).all()
+    return [
+        StaffProvisionResponse(
+            staff_id=r.staff_id,
+            username=r.username,
+            full_name=r.full_name,
+            role=r.role,  # type: ignore[arg-type]
+            staff_tier=r.staff_tier,  # type: ignore[arg-type]
+            department_id=r.department_id,
+            is_active=r.is_active,
+            provisioned_by=r.provisioned_by,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/auth/citizens/{account_id}/verify")
+def verify_citizen_account_endpoint(
+    account_id: str,
+    actor: ActorContext = Depends(require_district_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Allow an authorized District Administrator to verify a pending citizen account."""
+    account = db.scalar(select(CitizenAccount).where(CitizenAccount.account_id == account_id))
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Citizen account not found.")
+    account.is_verified = True
+    account.verification_status = "VERIFIED"
+    account.updated_at = datetime.now(timezone.utc)
+    write_audit_event(
+        db,
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        action="CITIZEN_ACCOUNT_VERIFIED",
+        entity_type="citizen_account",
+        entity_id=account.account_id,
+        reasoning_summary="Citizen account marked verified by District Administrator.",
+        policy_rule="CITIZEN_VERIFICATION_ADMIN_APPROVAL",
+        result="ALLOWED",
+    )
+    db.commit()
+    return {
+        "account_id": account.account_id,
+        "actor_id": account.actor_id,
+        "is_verified": account.is_verified,
+        "verification_status": account.verification_status,
+    }
+
+
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(
     request: Request,
@@ -1011,8 +1206,8 @@ def list_historical_grievances(
 ) -> list[HistoricalGrievanceOut]:
     active_settings = _resolve_runtime_settings(request)
     stmt = select(HistoricalGrievance)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1021,12 +1216,12 @@ def list_historical_grievances(
             if department_id and department_id != actor.department_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only query historical cases in their department.",
+                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only query historical cases in their department.",
                 )
             stmt = stmt.where(HistoricalGrievance.department_id == actor.department_id)
     if category_id:
         stmt = stmt.where(HistoricalGrievance.category_id == category_id)
-    if department_id and (actor.actor_type != "OFFICER" or not actor.department_id):
+    if department_id and (actor.actor_type not in {"OFFICER", "SUPERVISOR"} or not actor.department_id):
         stmt = stmt.where(HistoricalGrievance.department_id == department_id)
     rows = db.scalars(
         stmt.order_by(HistoricalGrievance.grievance_id.asc()).offset(offset).limit(limit)
@@ -1050,9 +1245,14 @@ def create_grievance_endpoint(
     payload: CreateGrievanceRequest,
     request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    actor: ActorContext = Depends(require_roles("CITIZEN", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("CITIZEN", "SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> GrievanceDetailOut:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Department supervisors cannot submit citizen grievances.",
+        )
     active_settings = _resolve_runtime_settings(request)
     grievance = create_confirmed_grievance(
         db,
@@ -1071,12 +1271,34 @@ def create_grievance_endpoint(
         ai_summary=payload.ai_summary,
         agent_name=payload.agent_name,
         model_version=payload.model_version,
+        answers=payload.answers,
+        app_settings=active_settings,
     )
     try:
         sla_res = predict_sla_breach(db, grievance=grievance, model_path=active_settings.sla_model_path)
         persist_sla_prediction_and_escalation(db, grievance=grievance, prediction=sla_res, commit_audit=True)
     except Exception:
         db.rollback()
+    return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
+
+
+@router.post("/grievances/{id_or_ref}/supplement", response_model=GrievanceDetailOut)
+def supplement_grievance_endpoint(
+    id_or_ref: str,
+    payload: SupplementMissingInfoRequest,
+    request: Request,
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Allow the owning citizen to submit newly requested policy fields on an open grievance."""
+    active_settings = _resolve_runtime_settings(request)
+    grievance = supplement_grievance_missing_fields(
+        db,
+        id_or_ref=id_or_ref,
+        answers=payload.answers,
+        actor=actor,
+        app_settings=active_settings,
+    )
     return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
 
 
@@ -1095,8 +1317,8 @@ def list_grievances(
 ) -> list[GrievanceDetailOut]:
     active_settings = _resolve_runtime_settings(request)
     stmt = select(Grievance)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1105,12 +1327,12 @@ def list_grievances(
             if department_id and department_id != actor.department_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only list grievances in their department.",
+                    detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only list grievances in their department.",
                 )
             stmt = stmt.where(Grievance.department_id == actor.department_id)
     if status_filter:
         stmt = stmt.where(Grievance.status == status_filter)
-    if department_id and (actor.actor_type != "OFFICER" or not actor.department_id):
+    if department_id and (actor.actor_type not in {"OFFICER", "SUPERVISOR"} or not actor.department_id):
         stmt = stmt.where(Grievance.department_id == department_id)
     if urgency:
         stmt = stmt.where(Grievance.urgency == urgency)
@@ -1176,7 +1398,7 @@ def assign_grievance(
     id_or_ref: str,
     payload: AssignGrievanceRequest,
     request: Request,
-    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> GrievanceDetailOut:
     active_settings = _resolve_runtime_settings(request)
@@ -1302,8 +1524,8 @@ def get_incident(
     linked_rows = list(
         db.scalars(select(Grievance).where(Grievance.root_incident_id == incident.incident_id)).all()
     )
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1311,7 +1533,7 @@ def get_incident(
         if actor.department_id and not any(g.department_id == actor.department_id for g in linked_rows):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Incident does not belong to officer's authorized department.",
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Incident does not belong to actor's authorized department.",
             )
     linked_refs = [g.public_reference for g in linked_rows]
     privileged_mask_view = actor.actor_type in {"HUMAN_REVIEWER", "SUPERVISOR"}
@@ -1335,9 +1557,14 @@ def list_human_reviews(
     decision: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
+    actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
     db: Session = Depends(get_db),
 ) -> list[HumanReviewOut]:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HUMAN_REVIEW_ACCESS_FORBIDDEN: Department supervisors cannot access restricted human-review queues.",
+        )
     stmt = select(HumanReview)
     if decision:
         stmt = stmt.where(HumanReview.decision == decision)
@@ -1394,6 +1621,11 @@ def submit_human_review_decision(
     actor: ActorContext = Depends(require_roles("HUMAN_REVIEWER", "SUPERVISOR")),
     db: Session = Depends(get_db),
 ) -> HumanReviewOut:
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HUMAN_REVIEW_ACCESS_FORBIDDEN: Department supervisors cannot record human-review decisions.",
+        )
     review, g = record_human_review_decision_tx(
         db,
         review_id=review_id,
@@ -1432,8 +1664,8 @@ def _fetch_audit_events(
     offset: int = 0,
 ) -> list[AuditEventOut]:
     stmt = select(AuditEvent)
-    if actor.actor_type == "OFFICER":
-        if active_settings.is_production() and not actor.department_id:
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
@@ -1553,11 +1785,11 @@ def get_supervisor_sla_dashboard(
         )
 
     effective_dept_id = department_id
-    if actor.actor_type == "OFFICER" and actor.department_id:
+    if actor.actor_type in {"OFFICER", "SUPERVISOR"} and actor.department_id:
         if department_id and department_id != actor.department_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Officers may only query SLA dashboard metrics for their department.",
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only query SLA dashboard metrics for their department.",
             )
         effective_dept_id = actor.department_id
 
@@ -1842,14 +2074,29 @@ def query_rag_precedents(
 ) -> list[dict[str, object]]:
     """Retrieve local TF-IDF ChromaDB advisory precedents with strict citizen privacy filtering."""
     active_settings = _resolve_runtime_settings(request)
+    query_sec = inspect_untrusted_input(query, source="CITIZEN_TEXT")
+    safe_query = query_sec.sanitized_text.strip() or query
+    if query_sec.adversarial_detected:
+        record_security_audit_event(
+            db,
+            assessment=query_sec,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            entity_type="rag_query",
+            entity_id=actor.session_id or actor.actor_id,
+            agent_name="rag_security_guard",
+            output_ref="QUERY_SANITIZED",
+        )
     items = retrieve_historical_precedents(
-        query_text=query,
+        query_text=safe_query,
         db=db,
         category_id=category_id,
         top_k=top_k,
         redact_for_citizen=(actor.actor_type == "CITIZEN"),
         persist_directory=active_settings.chroma_persist_directory,
     )
+    if query_sec.adversarial_detected or any(item.injection_filtered for item in items):
+        db.commit()
     return [item.model_dump() for item in items]
 
 
@@ -1878,10 +2125,15 @@ def list_notifications(
 @router.post("/dashboard/sla-risk/sweep", response_model=SlaSweepSummaryOut)
 def trigger_sla_sweep(
     request: Request,
-    _actor: ActorContext = Depends(require_roles("SUPERVISOR", "AI_SYSTEM")),
+    actor: ActorContext = Depends(require_roles("SUPERVISOR", "AI_SYSTEM")),
     db: Session = Depends(get_db),
 ) -> SlaSweepSummaryOut:
     """Trigger an authorized idempotent SLA sweep to detect approaching/overdue deadlines."""
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: District-wide SLA sweep requires District Administrator authorization.",
+        )
     active_settings = _resolve_runtime_settings(request)
     summary = run_periodic_sla_sweep(
         db,
@@ -1890,3 +2142,371 @@ def trigger_sla_sweep(
         escalation_hours=active_settings.sla_escalation_hours,
     )
     return SlaSweepSummaryOut(**summary)
+
+
+def _should_mask_for_actor(grievance: Grievance, actor: ActorContext | None) -> bool:
+    privileged_mask_view = actor is not None and actor.actor_type in {"HUMAN_REVIEWER", "SUPERVISOR"}
+    return bool(grievance.identity_hiding and not privileged_mask_view)
+
+
+def _serialize_dispute(
+    dispute: GrievanceDispute,
+    grievance: Grievance,
+    *,
+    should_mask: bool,
+) -> GrievanceDisputeOut:
+    return GrievanceDisputeOut(
+        dispute_id=dispute.dispute_id,
+        grievance_id=dispute.grievance_id,
+        public_reference=grievance.public_reference,
+        department_id=grievance.department_id,
+        grievance_status=grievance.status,
+        escalation_level=grievance.escalation_level or "DUTY_OFFICER",
+        reopened_count=int(grievance.reopened_count or 0),
+        dispute_reason=dispute.dispute_reason,
+        explanation=redact_sensitive_text(should_mask, dispute.explanation),
+        evidence_reference=(
+            redact_sensitive_text(should_mask, dispute.evidence_reference)
+            if dispute.evidence_reference is not None
+            else None
+        ),
+        previous_resolved_at=dispute.previous_resolved_at,
+        previous_resolution_note=(
+            redact_sensitive_text(should_mask, dispute.previous_resolution_note)
+            if dispute.previous_resolution_note is not None
+            else None
+        ),
+        status=dispute.status,
+        review_decision_note=(
+            redact_sensitive_text(should_mask, dispute.review_decision_note)
+            if dispute.review_decision_note is not None
+            else None
+        ),
+        reviewed_by=dispute.reviewed_by,
+        reviewed_at=dispute.reviewed_at,
+        created_at=dispute.created_at,
+    )
+
+
+def _serialize_escalation_event(
+    event: EscalationEvent,
+    grievance: Grievance,
+    *,
+    should_mask: bool,
+) -> EscalationEventOut:
+    return EscalationEventOut(
+        id=event.id,
+        grievance_id=event.grievance_id,
+        public_reference=grievance.public_reference,
+        trigger_id=event.trigger_id,
+        trigger_type=event.trigger_type,
+        from_level=event.from_level,
+        to_level=event.to_level,
+        from_status=event.from_status,
+        to_status=event.to_status,
+        previous_officer_id=event.previous_officer_id,
+        new_officer_id=event.new_officer_id,
+        previous_deadline=event.previous_deadline,
+        new_deadline=event.new_deadline,
+        assignment_pending=bool(event.assignment_pending),
+        reason=redact_sensitive_text(should_mask, event.reason),
+        actor_type=event.actor_type,
+        actor_id=event.actor_id,
+        created_at=event.created_at,
+    )
+
+
+def _query_escalation_overview(
+    db: Session,
+    *,
+    actor: ActorContext,
+    department_id: str | None = None,
+) -> EscalationOverviewOut:
+    now = datetime.now(timezone.utc)
+    dept_filters = []
+    if department_id:
+        dept_filters.append(Grievance.department_id == department_id)
+
+    open_cond = Grievance.status.notin_(["RESOLVED", "CLOSED"])
+    agg_row = db.execute(
+        select(
+            func.coalesce(func.sum(case((Grievance.reopened_count > 0, 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            open_cond
+                            & (
+                                (Grievance.escalation_level == "DUTY_OFFICER")
+                                | (Grievance.escalation_level.is_(None))
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((open_cond & (Grievance.escalation_level == "SUPERVISOR"), 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((open_cond & (Grievance.escalation_level == "SENIOR_OFFICER"), 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            open_cond
+                            & (
+                                Grievance.human_intervention_required.is_(True)
+                                | (Grievance.escalation_level == "HUMAN_INTERVENTION")
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (open_cond & Grievance.due_at.is_not(None) & (Grievance.due_at < now), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        ).where(*dept_filters)
+    ).one()
+
+    reopened_count = int(agg_row[0] or 0)
+    duty_pending = int(agg_row[1] or 0)
+    sup_pending = int(agg_row[2] or 0)
+    senior_pending = int(agg_row[3] or 0)
+    human_int = int(agg_row[4] or 0)
+    overdue = int(agg_row[5] or 0)
+
+    dispute_count_stmt = (
+        select(func.count(GrievanceDispute.dispute_id))
+        .select_from(GrievanceDispute)
+        .join(Grievance, GrievanceDispute.grievance_id == Grievance.grievance_id)
+        .where(GrievanceDispute.status == "PENDING")
+    )
+    if department_id:
+        dispute_count_stmt = dispute_count_stmt.where(Grievance.department_id == department_id)
+    pending_disputes_count = int(db.scalar(dispute_count_stmt) or 0)
+
+    recent_stmt = (
+        select(EscalationEvent, Grievance)
+        .join(Grievance, EscalationEvent.grievance_id == Grievance.grievance_id)
+        .order_by(EscalationEvent.created_at.desc())
+        .limit(20)
+    )
+    if department_id:
+        recent_stmt = recent_stmt.where(Grievance.department_id == department_id)
+    recent_rows = db.execute(recent_stmt).all()
+    recent_events = [
+        _serialize_escalation_event(ev, grv, should_mask=_should_mask_for_actor(grv, actor))
+        for ev, grv in recent_rows
+    ]
+
+    return EscalationOverviewOut(
+        reopened_count=reopened_count,
+        active_escalations_count=sup_pending + senior_pending + human_int,
+        duty_officer_pending=duty_pending,
+        supervisor_pending=sup_pending,
+        senior_officer_pending=senior_pending,
+        human_intervention_required_count=human_int,
+        overdue_count=overdue,
+        pending_disputes_count=pending_disputes_count,
+        recent_escalation_events=recent_events,
+    )
+
+
+@router.post("/grievances/{id_or_ref}/dispute", response_model=GrievanceDetailOut)
+def dispute_grievance_resolution(
+    request: Request,
+    id_or_ref: str,
+    payload: GrievanceDisputeCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Citizen submits a dispute on their RESOLVED/CLOSED grievance for authorized review."""
+    active_settings = _resolve_runtime_settings(request)
+    _dispute, grievance = submit_citizen_dispute(
+        db,
+        id_or_ref=id_or_ref,
+        actor=actor,
+        dispute_reason=payload.dispute_reason,
+        explanation=payload.explanation,
+        evidence_reference=payload.evidence_reference,
+        idempotency_key=idempotency_key,
+        app_settings=active_settings,
+    )
+    return _serialize_grievance(db, grievance, actor=actor, model_path=active_settings.sla_model_path)
+
+
+@router.post("/grievances/{id_or_ref}/disputes/{dispute_id}/approve", response_model=GrievanceDetailOut)
+def approve_grievance_dispute(
+    request: Request,
+    id_or_ref: str,
+    dispute_id: str,
+    payload: DisputeReviewDecisionRequest,
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Approve a PENDING citizen dispute and canonically reopen the original grievance."""
+    active_settings = _resolve_runtime_settings(request)
+    _dispute, grievance = review_citizen_dispute_decision(
+        db,
+        id_or_ref=id_or_ref,
+        dispute_id=dispute_id,
+        decision="APPROVED",
+        reason=payload.reason,
+        actor=actor,
+        allow_policy_exception=payload.allow_policy_exception,
+        app_settings=active_settings,
+    )
+    return _serialize_grievance(db, grievance, actor=actor, model_path=active_settings.sla_model_path)
+
+
+@router.post("/grievances/{id_or_ref}/disputes/{dispute_id}/reject", response_model=GrievanceDetailOut)
+def reject_grievance_dispute(
+    request: Request,
+    id_or_ref: str,
+    dispute_id: str,
+    payload: DisputeReviewDecisionRequest,
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Reject a PENDING citizen dispute while preserving the original resolved/closed status."""
+    active_settings = _resolve_runtime_settings(request)
+    _dispute, grievance = review_citizen_dispute_decision(
+        db,
+        id_or_ref=id_or_ref,
+        dispute_id=dispute_id,
+        decision="REJECTED",
+        reason=payload.reason,
+        actor=actor,
+        app_settings=active_settings,
+    )
+    return _serialize_grievance(db, grievance, actor=actor, model_path=active_settings.sla_model_path)
+
+
+@router.get("/disputes", response_model=list[GrievanceDisputeOut])
+def list_disputes(
+    request: Request,
+    response: Response,
+    dispute_status: str | None = Query(default="PENDING", alias="status"),
+    department_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER")),
+    db: Session = Depends(get_db),
+) -> list[GrievanceDisputeOut]:
+    """List citizen disputes scoped strictly to caller authorization and department boundaries."""
+    active_settings = _resolve_runtime_settings(request)
+    stmt = (
+        select(GrievanceDispute, Grievance)
+        .join(Grievance, GrievanceDispute.grievance_id == Grievance.grievance_id)
+        .order_by(GrievanceDispute.created_at.desc())
+    )
+    if actor.actor_type == "OFFICER" or (actor.actor_type == "SUPERVISOR" and actor.department_id):
+        if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
+            )
+        if department_id and actor.department_id and department_id != actor.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only inspect disputes in their own department.",
+            )
+        if actor.department_id:
+            stmt = stmt.where(Grievance.department_id == actor.department_id)
+    elif department_id:
+        stmt = stmt.where(Grievance.department_id == department_id)
+
+    if dispute_status and dispute_status.upper() != "ALL":
+        stmt = stmt.where(GrievanceDispute.status == dispute_status.upper())
+
+    fetched = db.execute(stmt.offset(offset).limit(limit + 1)).all()
+    has_more = len(fetched) > limit
+    rows = fetched[:limit]
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    return [
+        _serialize_dispute(disp, grv, should_mask=_should_mask_for_actor(grv, actor))
+        for disp, grv in rows
+    ]
+
+
+@router.get("/grievances/{id_or_ref}/escalations", response_model=list[EscalationEventOut])
+def get_grievance_escalation_timeline(
+    request: Request,
+    id_or_ref: str,
+    actor: ActorContext = Depends(require_roles("CITIZEN", "OFFICER", "HUMAN_REVIEWER", "SUPERVISOR")),
+    db: Session = Depends(get_db),
+) -> list[EscalationEventOut]:
+    """Return chronological escalation history for an authorized grievance with PII redaction."""
+    active_settings = _resolve_runtime_settings(request)
+    grievance = get_grievance_by_id_or_ref(db, id_or_ref)
+    if actor.actor_type == "CITIZEN":
+        if not actor.session_id or grievance.citizen_session_id != actor.session_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized.")
+    else:
+        enforce_officer_department_scope(actor, grievance, active_settings=active_settings)
+
+    rows = db.scalars(
+        select(EscalationEvent)
+        .where(EscalationEvent.grievance_id == grievance.grievance_id)
+        .order_by(EscalationEvent.created_at.asc())
+    ).all()
+    should_mask = _should_mask_for_actor(grievance, actor)
+    return [_serialize_escalation_event(ev, grievance, should_mask=should_mask) for ev in rows]
+
+
+@router.get("/admin/escalations/overview", response_model=EscalationOverviewOut)
+def get_admin_escalation_overview(
+    actor: ActorContext = Depends(require_roles("SUPERVISOR")),
+    db: Session = Depends(get_db),
+) -> EscalationOverviewOut:
+    """Return district-wide Extension 07 escalation metrics using bounded SQL aggregates."""
+    if actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: Escalation overview requires District Administrator access.",
+        )
+    return _query_escalation_overview(db, actor=actor)
+
+
+@router.get("/department/escalations/overview", response_model=EscalationOverviewOut)
+def get_department_escalation_overview(
+    request: Request,
+    department_id: str | None = None,
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR")),
+    db: Session = Depends(get_db),
+) -> EscalationOverviewOut:
+    """Return strictly department-scoped Extension 07 escalation metrics via SQL aggregates."""
+    active_settings = _resolve_runtime_settings(request)
+    target_dept = actor.department_id
+    if target_dept:
+        if department_id and department_id != target_dept:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CROSS_DEPARTMENT_ACCESS_FORBIDDEN: Staff may only view escalation metrics for their own department.",
+            )
+    else:
+        if actor.actor_type == "OFFICER" and active_settings.is_production():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
+            )
+        target_dept = department_id
+    return _query_escalation_overview(db, actor=actor, department_id=target_dept)
