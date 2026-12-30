@@ -376,6 +376,11 @@ def test_03_gemini_grounding_rejects_fabricated_quote_and_defaults_authority(pro
                     source_quote="Pipeline was inspected yesterday",
                     deadline_phrase=None,
                 ),
+                GeminiPromiseCandidate(
+                    action_text="Construct a new flyover bridge",
+                    source_quote="We will arrange a water tanker tomorrow",
+                    deadline_phrase="within five days",
+                ),
             ]
         )
 
@@ -392,9 +397,10 @@ def test_03_gemini_grounding_rejects_fabricated_quote_and_defaults_authority(pro
     assert body["extraction_source"] == "GEMINI_EXTRACTED"
     assert len(body["candidates"]) == 1
     assert "AUTHORITY_DEFAULTED_TO_GRIEVANCE_DEPT" in body["candidates"][0]["validation_flags"]
-    assert body["rejected_count"] == 2
+    assert body["rejected_count"] == 3
     reason_codes = {r["reason_code"] for r in body["rejected_items"]}
     assert "UNGROUNDED_SOURCE_QUOTE" in reason_codes
+    assert "UNGROUNDED_ACTION_TEXT" in reason_codes
     assert "HISTORICAL_ACTION_SKIPPED" in reason_codes
 
 
@@ -426,6 +432,28 @@ def test_04_gemini_timeout_fallback_and_protected_case_privacy(promise_env):
     assert r2.json()["privacy_mode_local_only"] is True
     assert r2.json()["extraction_source"] == "DETERMINISTIC_FALLBACK"
     assert len(mock_client.calls) == 0
+
+    # Category-level sensitive policy on non-flagged grievance -> also local-only (zero Gemini calls)
+    with promise_env["session_factory"]() as db:
+        cat = db.get(CategoryMaster, "C001")
+        assert cat is not None
+        cat.sensitive = True
+        db.commit()
+    try:
+        r3 = client.post(
+            f"/api/grievances/{promise_env['ids']['g_water_ref']}/promises/extract",
+            headers=promise_env["headers"]["officer_d01"],
+            json={"response_text": "We will send a tanker tomorrow."},
+        )
+        assert r3.status_code == 200
+        assert r3.json()["privacy_mode_local_only"] is True
+        assert len(mock_client.calls) == 0
+    finally:
+        with promise_env["session_factory"]() as db:
+            cat = db.get(CategoryMaster, "C001")
+            if cat is not None:
+                cat.sensitive = False
+                db.commit()
 
 
 def test_05_prompt_injection_neutralized_and_audited(promise_env):
@@ -684,8 +712,8 @@ def test_07_lifecycle_intelligence_sweep_stats_and_no_auto_close(promise_env):
     assert dist.json()["department_breakdown"][0]["department_id"] == "D01"
 
 
-def test_08_alembic_migration_0015_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
-    """Verify additive migration 0015 upgrades cleanly from 0001..0014 and downgrades cleanly."""
+def test_08_alembic_migration_0016_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
+    """Verify additive migration 0016 upgrades cleanly from 0001..0015_extension04_fv and downgrades cleanly."""
     mig_db = tmp_path / "alembic_promise_test.db"
     mig_url = f"sqlite:///{mig_db.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", mig_url)
@@ -698,21 +726,27 @@ def test_08_alembic_migration_0015_upgrade_and_downgrade(tmp_path: Path, monkeyp
     alembic_cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
 
-    command.upgrade(alembic_cfg, "0015_civic_promise_tracker")
+    # Confirm single Alembic head equals 0016_civic_promise_tracker
+    from alembic.script import ScriptDirectory
+    script_dir = ScriptDirectory.from_config(alembic_cfg)
+    assert script_dir.get_heads() == ["0016_civic_promise_tracker"]
+
+    command.upgrade(alembic_cfg, "head")
     eng = build_engine(database_url=mig_url)
     try:
         tables = set(sa_inspect(eng).get_table_names())
         assert "civic_promises" in tables
         assert "civic_promise_events" in tables
+        assert "grievance_evidence" in tables
     finally:
         eng.dispose()
 
-    command.downgrade(alembic_cfg, "0014_extension01_live_policy")
+    command.downgrade(alembic_cfg, "0015_extension04_fv")
     eng2 = build_engine(database_url=mig_url)
     try:
         tables_after = set(sa_inspect(eng2).get_table_names())
         assert "civic_promises" not in tables_after
         assert "civic_promise_events" not in tables_after
-        assert "policy_versions" in tables_after
+        assert "grievance_evidence" in tables_after
     finally:
         eng2.dispose()

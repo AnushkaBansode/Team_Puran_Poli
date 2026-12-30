@@ -1,7 +1,7 @@
 """Add Civic Promise Tracker additive tables (civic_promises and civic_promise_events).
 
-Revision ID: 0015_civic_promise_tracker
-Revises: 0014_extension01_live_policy
+Revision ID: 0016_civic_promise_tracker
+Revises: 0015_extension04_fv
 Create Date: 2026-12-30 23:30:00.000000
 """
 
@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0015_civic_promise_tracker"
-down_revision: Union[str, Sequence[str], None] = "0014_extension01_live_policy"
+revision: str = "0016_civic_promise_tracker"
+down_revision: Union[str, Sequence[str], None] = "0015_extension04_fv"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

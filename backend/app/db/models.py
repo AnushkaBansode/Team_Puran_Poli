@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -479,6 +479,136 @@ class CacheVersion(Base):
         server_default="1",
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Extension 04: Field Verification and Anti-Spoofing (additive tables)
+# ---------------------------------------------------------------------------
+
+
+class GrievanceEvidence(Base):
+    """Immutable versioned BEFORE/AFTER photo evidence stored privately by opaque key."""
+
+    __tablename__ = "grievance_evidence"
+    __table_args__ = (
+        UniqueConstraint("grievance_id", "idempotency_key", name="uq_fv_evidence_grv_idem"),
+        UniqueConstraint("grievance_id", "evidence_role", "evidence_version", name="uq_fv_evidence_role_ver"),
+        Index("ix_fv_evidence_grv_role_active", "grievance_id", "evidence_role", "is_active"),
+        Index("ix_fv_evidence_sha256", "sha256_hash"),
+        Index("ix_fv_evidence_dhash", "dhash_64"),
+        Index("ix_fv_evidence_phash", "phash_64"),
+        Index("ix_fv_evidence_uploaded_at", "uploaded_at"),
+    )
+
+    evidence_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    public_reference: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    evidence_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    evidence_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    uploaded_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    uploaded_by_actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    uploaded_by_department_id: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    original_filename_sanitized: Mapped[str] = mapped_column(String(120), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    image_format: Mapped[str] = mapped_column(String(16), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    dhash_64: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    phash_64: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    fingerprints_json: Mapped[str] = mapped_column(Text, nullable=False)
+    quality_json: Mapped[str] = mapped_column(Text, nullable=False)
+    exif_json: Mapped[str] = mapped_column(Text, nullable=False)
+    sensitive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    identity_hiding: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    decoder_used: Mapped[str] = mapped_column(String(32), nullable=False, default="pillow")
+
+
+class FieldVerification(Base):
+    """Structured Extension 04 assessment pinned to exact BEFORE/AFTER evidence versions."""
+
+    __tablename__ = "field_verifications"
+    __table_args__ = (
+        UniqueConstraint("grievance_id", "idempotency_key", name="uq_fv_result_grv_idem"),
+        Index("ix_fv_verifications_grv_created", "grievance_id", "created_at"),
+        Index("ix_fv_verifications_outcome", "outcome"),
+    )
+
+    verification_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    public_reference: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    evidence_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    before_evidence_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("grievance_evidence.evidence_id"), nullable=True
+    )
+    before_evidence_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    after_evidence_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("grievance_evidence.evidence_id"), nullable=True
+    )
+    after_evidence_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    human_review_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    additional_evidence_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ai_assessment_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_INVOKED")
+    linked_review_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("human_reviews.review_id"), nullable=True, index=True
+    )
+    matched_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    appeared_changed_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    suspicious_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    uncertain_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    missing_evidence_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    supporting_reasons_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    similarity_matches_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    distance_km_before_after: Mapped[float | None] = mapped_column(Float, nullable=True)
+    distance_km_from_reference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recommended_next_action: Mapped[str] = mapped_column(Text, nullable=False)
+    advisory_disclaimer: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class FieldEvidenceApproval(Base):
+    """Authorized reviewer decision pinned strictly to one verification & evidence-version pair."""
+
+    __tablename__ = "field_evidence_approvals"
+    __table_args__ = (
+        Index("ix_fv_approvals_grv_decided", "grievance_id", "decided_at"),
+        Index("ix_fv_approvals_verification", "verification_id"),
+    )
+
+    approval_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    verification_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("field_verifications.verification_id"), nullable=False
+    )
+    linked_review_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("human_reviews.review_id"), nullable=True, index=True
+    )
+    before_evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    before_evidence_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    after_evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    after_evidence_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewer_actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Extension 07: Grievance Reopening and Escalation Workflow (additive tables)
+# ---------------------------------------------------------------------------
 
 
 class GrievanceDispute(Base):

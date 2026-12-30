@@ -566,11 +566,29 @@ def _extract_deterministic(
 # Main Extraction Orchestrator
 # ---------------------------------------------------------------------------
 
+def _is_action_grounded(action_text: str, quote_text: str) -> bool:
+    """Require meaningful lexical overlap between AI action description and verbatim quote."""
+    norm_a = _normalize_for_match(action_text)
+    norm_q = _normalize_for_match(quote_text)
+    if not norm_a or not norm_q:
+        return False
+    if norm_a in norm_q:
+        return True
+    stop = {"the", "and", "for", "with", "that", "this", "will", "shall", "from", "into", "within", "our", "your"}
+    a_tokens = [tok for tok in norm_a.split() if len(tok) >= 3 and tok not in stop]
+    if not a_tokens:
+        return True
+    q_set = set(norm_q.split())
+    hits = sum(1 for tok in a_tokens if tok in q_set)
+    return hits >= 1 and (hits / len(a_tokens)) >= 0.4
+
+
 def prepare_extraction_input(
     *,
     raw_text: str,
     grievance: Grievance,
     reference_ts: datetime | None = None,
+    category_protected: bool = False,
 ) -> tuple[InputSecurityAssessment, str, datetime, bool]:
     """Sanitize officer response with Ext 02 and prepare privacy-safe extraction context.
 
@@ -578,7 +596,7 @@ def prepare_extraction_input(
     """
     ref_utc = ensure_utc(reference_ts) if reference_ts is not None else datetime.now(timezone.utc)
     assessment = inspect_untrusted_input(raw_text, source="OFFICER_RESPONSE")
-    privacy_local_only = bool(grievance.sensitive or grievance.identity_hiding)
+    privacy_local_only = bool(grievance.sensitive or grievance.identity_hiding or category_protected)
     masked_for_llm = mask_identity_and_secrets(assessment.sanitized_text)
     return assessment, masked_for_llm, ref_utc, privacy_local_only
 
@@ -693,6 +711,15 @@ def build_extraction_response(
                 )
                 continue
 
+            if not _is_action_grounded(clean_action, clean_quote):
+                rejected.append(
+                    RejectedCandidateSummary(
+                        reason_code="UNGROUNDED_ACTION_TEXT",
+                        summary="Rejected AI action description not supported by its verbatim quote.",
+                    )
+                )
+                continue
+
             # Skip purely historical statements if AI misclassified them
             if _PAST_ONLY_RE.search(clean_quote) and not re.search(
                 r"(\bwill\b|\bshall\b|करू|येईल|करेंगे|भेजेंगे)",
@@ -712,11 +739,21 @@ def build_extraction_response(
                 continue
             seen_quotes.add(norm_q)
 
+            # Verify AI-reported deadline_phrase actually appears in clean_quote (prevents cross-clause swaps)
+            extra_dl_flags: list[str] = []
+            deadline_input = clean_quote
+            if raw.deadline_phrase and raw.deadline_phrase.strip():
+                if _is_quote_grounded(raw.deadline_phrase, clean_quote):
+                    deadline_input = raw.deadline_phrase
+                else:
+                    extra_dl_flags.append("DEADLINE_PHRASE_UNGROUNDED")
+
             # Resolve deadline strictly via deterministic Python IST rules (never trust AI dates)
             due_utc, matched_phrase, interp, dl_flags = resolve_deadline_phrase(
-                raw.deadline_phrase or clean_quote,
+                deadline_input,
                 reference_ts=reference_ts,
             )
+            dl_flags = list(dl_flags) + extra_dl_flags
             if raw.is_vague and due_utc is not None:
                 # Re-verify vague wording directly against quote
                 if _VAGUE_TIME_RE.search(clean_quote) and not matched_phrase:

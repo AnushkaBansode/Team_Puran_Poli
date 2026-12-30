@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings, settings
 from app.core.security import ActorContext, require_district_admin, require_roles
-from app.db.models import Department
+from app.db.models import CategoryMaster, Department
 from app.db.session import get_db
 from app.schemas.promise_models import (
     CancelPromiseRequest,
@@ -95,12 +95,15 @@ async def extract_grievance_promises(
 
     dept = db.get(Department, grievance.department_id) if grievance.department_id else None
     dept_name = dept.department_name if dept is not None else "Assigned Department"
+    category = db.get(CategoryMaster, grievance.category_id) if grievance.category_id else None
+    category_protected = bool(category is not None and (category.sensitive or category.identity_hiding))
     grievance_id = grievance.grievance_id
 
     assessment, masked_for_llm, ref_utc, privacy_local_only = prepare_extraction_input(
         raw_text=payload.response_text,
         grievance=grievance,
         reference_ts=payload.reference_timestamp,
+        category_protected=category_protected,
     )
 
     if assessment.adversarial_detected:
