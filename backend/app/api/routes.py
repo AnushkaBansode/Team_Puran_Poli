@@ -1,5 +1,7 @@
 import json
 import logging
+import threading
+import weakref
 from datetime import datetime, timezone
 
 logger = logging.getLogger("mastermind.api")
@@ -152,6 +154,26 @@ from app.services.sla_service import (
 
 router = APIRouter(prefix="/api")
 
+_FOLLOW_UPS_TABLE_LOCK = threading.Lock()
+_FOLLOW_UPS_TABLE_BINDS: "weakref.WeakKeyDictionary[object, bool]" = weakref.WeakKeyDictionary()
+
+
+def _follow_ups_table_ready(db: Session) -> bool:
+    try:
+        bind = db.get_bind()
+        if bind is None:
+            return False
+        with _FOLLOW_UPS_TABLE_LOCK:
+            if _FOLLOW_UPS_TABLE_BINDS.get(bind):
+                return True
+        ready = bool(sa_inspect(bind).has_table("citizen_follow_ups"))
+        if ready:
+            with _FOLLOW_UPS_TABLE_LOCK:
+                _FOLLOW_UPS_TABLE_BINDS[bind] = True
+        return ready
+    except Exception:
+        return False
+
 
 def _serialize_grievances_batch(
     db: Session,
@@ -221,8 +243,7 @@ def _serialize_grievances_batch(
         esc_events_by_gid[esc_row.grievance_id].append(esc_row)
 
     follow_ups_by_gid: dict[str, list[CitizenFollowUp]] = {gid: [] for gid in gids}
-    bind = db.get_bind()
-    if bind is not None and sa_inspect(bind).has_table("citizen_follow_ups"):
+    if _follow_ups_table_ready(db):
         for fu_row in db.scalars(
             select(CitizenFollowUp)
             .where(CitizenFollowUp.grievance_id.in_(gids))
@@ -1007,18 +1028,12 @@ def login_staff_user(
             db=db,
         )
         if staff_ctx.department_id is not None:
-            dept_count = int(db.scalar(select(func.count()).select_from(Department)) or 0)
-            if dept_count > 0:
-                dept_exists = db.scalar(
-                    select(Department.department_id).where(
-                        Department.department_id == staff_ctx.department_id
-                    )
+            cached_depts = get_cached_department_map(db, app_settings=active_settings)
+            if cached_depts and staff_ctx.department_id not in cached_depts:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid staff credentials.",
                 )
-                if dept_exists is None:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Invalid staff credentials.",
-                    )
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             write_audit_event(

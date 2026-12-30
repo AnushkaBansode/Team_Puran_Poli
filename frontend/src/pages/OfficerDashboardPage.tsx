@@ -55,7 +55,7 @@ export function OfficerDashboardPage() {
 
   const loadOfficerQueue = useCallback(() => {
     Promise.all([
-      grievanceService.listGrievances(),
+      grievanceService.listGrievances({}, undefined, { includeAudits: true }),
       grievanceService.listDepartments(),
       grievanceService.listHistoricalGrievances(10),
     ])
