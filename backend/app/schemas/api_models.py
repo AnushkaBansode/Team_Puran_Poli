@@ -458,12 +458,91 @@ class GrievanceDetailOut(BaseModel):
     root_incident_id: str | None
     created_at: datetime
     due_at: datetime | None
+    original_due_at: datetime | None = None
     resolved_at: datetime | None
+    resolution_note: str | None = None
+    escalation_level: str = "DUTY_OFFICER"
+    reopened_count: int = 0
+    human_intervention_required: bool = False
+    disputes: list["GrievanceDisputeOut"] = Field(default_factory=list)
+    escalation_events: list["EscalationEventOut"] = Field(default_factory=list)
     status_history: list[StatusHistoryOut]
     notifications: list[NotificationOut]
     precedents: list[dict[str, Any]] = Field(default_factory=list)
     duplicate_candidates: list[dict[str, Any]] = Field(default_factory=list)
     sla_prediction: dict[str, Any] | None = None
+
+
+class GrievanceDisputeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dispute_reason: str = Field(min_length=3, max_length=64)
+    explanation: str = Field(min_length=5, max_length=2000)
+    evidence_reference: str | None = Field(default=None, max_length=500)
+
+
+class DisputeReviewDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=1000)
+    allow_policy_exception: bool = False
+
+
+class GrievanceDisputeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dispute_id: str
+    grievance_id: str
+    public_reference: str | None = None
+    department_id: str | None = None
+    grievance_status: str | None = None
+    escalation_level: str | None = None
+    reopened_count: int | None = None
+    dispute_reason: str
+    explanation: str
+    evidence_reference: str | None = None
+    previous_resolved_at: datetime | None = None
+    previous_resolution_note: str | None = None
+    status: str
+    review_decision_note: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    created_at: datetime
+
+
+class EscalationEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    grievance_id: str
+    public_reference: str | None = None
+    trigger_id: str
+    trigger_type: str
+    from_level: str
+    to_level: str
+    from_status: str
+    to_status: str
+    previous_officer_id: str | None = None
+    new_officer_id: str | None = None
+    previous_deadline: datetime | None = None
+    new_deadline: datetime | None = None
+    assignment_pending: bool = False
+    reason: str
+    actor_type: str
+    actor_id: str
+    created_at: datetime
+
+
+class EscalationOverviewOut(BaseModel):
+    reopened_count: int
+    active_escalations_count: int
+    duty_officer_pending: int
+    supervisor_pending: int
+    senior_officer_pending: int
+    human_intervention_required_count: int
+    overdue_count: int
+    pending_disputes_count: int = 0
+    recent_escalation_events: list[EscalationEventOut] = Field(default_factory=list)
 
 
 class HumanReviewOut(BaseModel):

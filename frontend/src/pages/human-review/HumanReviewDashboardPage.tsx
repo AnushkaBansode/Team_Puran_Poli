@@ -31,6 +31,11 @@ import {
   StatusChip,
 } from '../../components/common/StatusBadges';
 import {
+  EscalationHistorySection,
+  EscalationLevelBadge,
+  PendingDisputesReviewPanel,
+} from '../../components/escalation/Extension07Widgets';
+import {
   Breadcrumbs,
   ConfirmationModal,
   DataTable,
@@ -754,6 +759,19 @@ export function HumanReviewDashboardPage() {
                               {task.policy.auto_close_blocked && (
                                 <SensitiveLockBadge label={t.reviewer.autoCloseBlockedBadge} />
                               )}
+                              {(task.policy.reason_codes.some((code) =>
+                                /DISPUTE|REOPEN|HUMAN_INTERVENTION|SENIOR_OFFICER_SLA_MISSED/.test(
+                                  code
+                                )
+                              ) ||
+                                linked?.human_intervention_required) && (
+                                <span className="rounded-full border border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-900 dark:border-rose-500/45 dark:bg-rose-950/45 dark:text-rose-200">
+                                  Dispute / Escalation Intervention
+                                </span>
+                              )}
+                              {linked?.escalation_level && (
+                                <EscalationLevelBadge level={linked.escalation_level} />
+                              )}
                               <span className="rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                                 Review: {task.status}
                               </span>
@@ -936,6 +954,61 @@ export function HumanReviewDashboardPage() {
                                 </ul>
                               </div>
                             )}
+
+                            {linked &&
+                              linked.disputes &&
+                              linked.disputes.some((d) => d.status === 'PENDING') && (
+                                <PendingDisputesReviewPanel
+                                  disputes={linked.disputes}
+                                  title="Citizen Reopening Dispute Review"
+                                  canApproveException
+                                  onApprove={async (dispute, rationale, allowException) => {
+                                    const role = getEffectiveStaffRole([
+                                      'HUMAN_REVIEWER',
+                                      'SUPERVISOR',
+                                    ]);
+                                    const updated = await grievanceService.approveGrievanceDispute(
+                                      linked.public_reference,
+                                      dispute.dispute_id,
+                                      { reason: rationale, allow_policy_exception: allowException },
+                                      role
+                                    );
+                                    setHydratedCaseByRef((prev) => ({
+                                      ...prev,
+                                      [linked.public_reference]: updated,
+                                    }));
+                                    await loadTasks();
+                                  }}
+                                  onReject={async (dispute, rationale) => {
+                                    const role = getEffectiveStaffRole([
+                                      'HUMAN_REVIEWER',
+                                      'SUPERVISOR',
+                                    ]);
+                                    const updated = await grievanceService.rejectGrievanceDispute(
+                                      linked.public_reference,
+                                      dispute.dispute_id,
+                                      { reason: rationale },
+                                      role
+                                    );
+                                    setHydratedCaseByRef((prev) => ({
+                                      ...prev,
+                                      [linked.public_reference]: updated,
+                                    }));
+                                    await loadTasks();
+                                  }}
+                                />
+                              )}
+
+                            {linked &&
+                              ((linked.disputes && linked.disputes.length > 0) ||
+                                (linked.escalation_events &&
+                                  linked.escalation_events.length > 0)) && (
+                                <EscalationHistorySection
+                                  disputes={linked.disputes}
+                                  events={linked.escalation_events}
+                                  title="Dispute & Escalation History"
+                                />
+                              )}
                           </div>
                         )}
 

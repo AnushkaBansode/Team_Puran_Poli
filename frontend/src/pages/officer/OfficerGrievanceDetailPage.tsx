@@ -35,6 +35,11 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import {
+  EscalationHistorySection,
+  EscalationLevelBadge,
+  PendingDisputesReviewPanel,
+} from '../../components/escalation/Extension07Widgets';
 import { AuditTrailTimeline } from '../../components/audit/AuditTrailTimeline';
 import {
   AgentPipelineView,
@@ -478,8 +483,67 @@ export function OfficerGrievanceDetailPage() {
 
           {/* E. SLA & Escalation Information */}
           <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  Escalation Level:
+                </span>
+                <EscalationLevelBadge level={item.escalation_level} />
+                {typeof item.reopened_count === 'number' && item.reopened_count > 0 && (
+                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-600/40 dark:bg-amber-950/40 dark:text-amber-200">
+                    Reopened ×{item.reopened_count}
+                  </span>
+                )}
+              </div>
+              {item.original_due_at && (
+                <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Original SLA Deadline:{' '}
+                  <strong className="text-[#0F172A] dark:text-white">
+                    {new Date(item.original_due_at).toLocaleString()}
+                  </strong>
+                </span>
+              )}
+            </div>
             <SlaRiskCard prediction={item.sla_prediction} />
           </section>
+
+          {item.disputes && item.disputes.some((d) => d.status === 'PENDING') && (
+            <PendingDisputesReviewPanel
+              disputes={item.disputes}
+              title="Pending Citizen Resolution Dispute Review"
+              canApproveException={
+                getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']) ===
+                'HUMAN_REVIEWER'
+              }
+              onApprove={async (dispute, rationale, allowException) => {
+                const role = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
+                const updated = await grievanceService.approveGrievanceDispute(
+                  item.public_reference,
+                  dispute.dispute_id,
+                  { reason: rationale, allow_policy_exception: allowException },
+                  role
+                );
+                setItem(updated);
+                setSelectedStatus(updated.status);
+              }}
+              onReject={async (dispute, rationale) => {
+                const role = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
+                const updated = await grievanceService.rejectGrievanceDispute(
+                  item.public_reference,
+                  dispute.dispute_id,
+                  { reason: rationale },
+                  role
+                );
+                setItem(updated);
+              }}
+            />
+          )}
+
+          <EscalationHistorySection
+            disputes={item.disputes}
+            events={item.escalation_events}
+            title="Reopening Disputes & Escalation Progression"
+          />
 
           {/* F. Activity Timeline, Communication History & Audit Trail */}
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">

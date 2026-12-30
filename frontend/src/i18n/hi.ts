@@ -174,6 +174,36 @@ export const hi: TranslationDictionary = {
     emptyGuideBody:
       'सौंपे गए विभाग, अपेक्षित SLA समय सीमा, आधिकारिक स्थिति इतिहास, एस्केलेशन अलर्ट और सूचनाएं देखने के लिए ऊपर संदर्भ आईडी दर्ज करें।',
     emptyGuideHistoryLink: 'शिकायत इतिहास में संदर्भ आईडी देखें',
+    escalationLevelLabel: 'एस्केलेशन स्तर',
+    originalDeadlineLabel: 'मूल SLA समयसीमा',
+    reopenedCountLabel: 'पुनः खोला गया',
+    humanInterventionNotice:
+      'इस शिकायत पर वरिष्ठ प्रशासनिक हस्तक्षेप आवश्यक है और इसे अधिकृत मानवीय समीक्षा के लिए भेजा गया है।',
+    disputeButton: 'समाधान पर आपत्ति दर्ज करें / पुनः खोलने का अनुरोध करें',
+    disputeFormTitle: 'समाधान विवाद — शिकायत पुनः खोलने का अनुरोध',
+    disputeReasonLabel: 'आपत्ति का कारण',
+    disputeExplanationLabel: 'समस्या अभी भी हल क्यों नहीं हुई?',
+    disputeExplanationPlaceholder: 'स्पष्ट विवरण दें कि क्या ठीक नहीं हुआ या समस्या कैसे लौट आई...',
+    disputeEvidenceLabel: 'सहायक साक्ष्य संदर्भ (वैकल्पिक)',
+    disputeEvidencePlaceholder: 'जैसे फ़ोटो फ़ाइल नाम या निरीक्षण संदर्भ',
+    disputeConfirmLabel:
+      'मैं पुष्टि करता/करती हूँ कि समाधान अधूरा या गलत है और अधिकृत विभागीय समीक्षा का अनुरोध करता/करती हूँ।',
+    disputeConfirmError: 'सबमिट करने से पहले कृपया अपने विवाद विवरण की पुष्टि करें।',
+    disputeExplanationError: 'कृपया कम से कम 5 अक्षरों में स्पष्ट कारण दर्ज करें।',
+    disputeSubmitBtn: 'विवाद अनुरोध सबमिट करें',
+    disputeSubmittingBtn: 'सबमिट हो रहा है...',
+    disputeCancelBtn: 'रद्द करें',
+    disputePendingNotice:
+      'आपका समाधान विवाद दर्ज हो गया है और अधिकृत समीक्षा की प्रतीक्षा में है। समीक्षा होने तक स्थिति अपरिवर्तित रहेगी।',
+    disputeHistoryTitle: 'विवाद और एस्केलेशन प्रगति इतिहास',
+    disputeReasons: {
+      PROBLEM_NOT_FIXED: 'समस्या हल नहीं हुई',
+      PROBLEM_PARTIALLY_FIXED: 'समस्या आंशिक रूप से हल हुई',
+      PROBLEM_RETURNED: 'समाधान के बाद समस्या फिर से आ गई',
+      INCORRECT_RESOLUTION: 'गलत समाधान दर्ज किया गया',
+      INSUFFICIENT_EVIDENCE: 'सहायक साक्ष्य अपर्याप्त हैं',
+      OTHER: 'अन्य अनसुलझा विषय',
+    },
   },
   explainability: {
     categoryReason: 'श्रेणी वर्गीकरण का कारण',

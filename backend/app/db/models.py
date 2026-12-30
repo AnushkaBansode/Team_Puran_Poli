@@ -141,7 +141,16 @@ class Grievance(Base):
     citizen_confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    original_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escalation_level: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="DUTY_OFFICER", server_default="DUTY_OFFICER", index=True
+    )
+    reopened_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    human_intervention_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false", index=True
+    )
     root_incident_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("incidents.incident_id"), nullable=True, index=True
     )
@@ -459,3 +468,62 @@ class CacheVersion(Base):
         server_default="1",
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class GrievanceDispute(Base):
+    """Citizen dispute records against resolved/closed grievances requiring review before reopening."""
+
+    __tablename__ = "grievance_disputes"
+    __table_args__ = (
+        Index("ix_grievance_disputes_grievance_created", "grievance_id", "created_at"),
+        Index("ix_grievance_disputes_status_created", "status", "created_at"),
+    )
+
+    dispute_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    citizen_session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    dispute_reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    previous_resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING", server_default="PENDING", index=True)
+    review_decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class EscalationEvent(Base):
+    """Immutable, exactly-once progressive escalation and dispute-reopening transition history."""
+
+    __tablename__ = "escalation_events"
+    __table_args__ = (
+        Index("ix_escalation_events_grievance_created", "grievance_id", "created_at"),
+        Index("ix_escalation_events_level_created", "to_level", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    trigger_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_officer_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    new_officer_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    previous_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    new_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assignment_pending: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

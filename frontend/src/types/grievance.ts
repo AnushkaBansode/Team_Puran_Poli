@@ -313,7 +313,14 @@ export interface GrievanceCase {
   status: GrievanceStatus;
   created_at: string;
   due_at: string | null;
+  original_due_at?: string | null;
   resolved_at?: string | null;
+  resolution_note?: string | null;
+  escalation_level?: string;
+  reopened_count?: number;
+  human_intervention_required?: boolean;
+  disputes?: GrievanceDispute[];
+  escalation_events?: EscalationEvent[];
   sensitive: boolean;
   identity_hiding: boolean;
   complainant_display: string;
@@ -450,4 +457,59 @@ export interface SystemReadinessResponse {
       errors: number;
     };
   };
+}
+
+export type DisputeStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface GrievanceDispute {
+  dispute_id: string;
+  grievance_id: string;
+  public_reference?: string | null;
+  department_id?: string | null;
+  grievance_status?: string | null;
+  escalation_level?: string | null;
+  reopened_count?: number | null;
+  dispute_reason: string;
+  explanation: string;
+  evidence_reference?: string | null;
+  previous_resolved_at?: string | null;
+  previous_resolution_note?: string | null;
+  status: DisputeStatus | string;
+  review_decision_note?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export interface EscalationEvent {
+  id: string;
+  grievance_id: string;
+  public_reference?: string | null;
+  trigger_id: string;
+  trigger_type: string;
+  from_level: string;
+  to_level: string;
+  from_status: string;
+  to_status: string;
+  previous_officer_id?: string | null;
+  new_officer_id?: string | null;
+  previous_deadline?: string | null;
+  new_deadline?: string | null;
+  assignment_pending: boolean;
+  reason: string;
+  actor_type: string;
+  actor_id: string;
+  created_at: string;
+}
+
+export interface EscalationOverview {
+  reopened_count: number;
+  active_escalations_count: number;
+  duty_officer_pending: number;
+  supervisor_pending: number;
+  senior_officer_pending: number;
+  human_intervention_required_count: number;
+  overdue_count: number;
+  pending_disputes_count: number;
+  recent_escalation_events?: EscalationEvent[];
 }

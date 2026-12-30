@@ -22,7 +22,9 @@ import { grievanceService } from '../../services/grievanceService';
 import type {
   AuditEvent,
   DepartmentRecord,
+  EscalationOverview,
   GrievanceCase,
+  GrievanceDispute,
   SupervisorDashboardData,
 } from '../../types/grievance';
 import {
@@ -31,6 +33,11 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import {
+  EscalationHistorySection,
+  EscalationOverviewStrip,
+  PendingDisputesReviewPanel,
+} from '../../components/escalation/Extension07Widgets';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -85,6 +92,10 @@ export function DepartmentDashboardPage() {
   // Escalation acknowledgement state
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
   const [escFeedback, setEscFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [deptEscalationOverview, setDeptEscalationOverview] = useState<EscalationOverview | null>(
+    null
+  );
+  const [deptPendingDisputes, setDeptPendingDisputes] = useState<GrievanceDispute[]>([]);
 
   const officerSession = getCachedStaffSession('OFFICER');
   const supervisorSession = getCachedStaffSession('SUPERVISOR');
@@ -105,16 +116,26 @@ export function DepartmentDashboardPage() {
     setIsAuthError(false);
     try {
       const role = getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
-      const [deptRows, grievanceRows, slaRiskData, audits] = await Promise.all([
-        grievanceService.listDepartments().catch(() => [] as DepartmentRecord[]),
-        grievanceService.listGrievances({ limit: 100 }, role),
-        grievanceService.getSupervisorDashboard().catch(() => null),
-        grievanceService.listAuditLogs({ limit: 50 }, role).catch(() => [] as AuditEvent[]),
-      ]);
+      const activeScopeDept = lockedDeptId || selectedDeptId || undefined;
+      const [deptRows, grievanceRows, slaRiskData, audits, escOverview, disputesList] =
+        await Promise.all([
+          grievanceService.listDepartments().catch(() => [] as DepartmentRecord[]),
+          grievanceService.listGrievances({ limit: 100 }, role),
+          grievanceService.getSupervisorDashboard().catch(() => null),
+          grievanceService.listAuditLogs({ limit: 50 }, role).catch(() => [] as AuditEvent[]),
+          grievanceService
+            .getDepartmentEscalationOverview(activeScopeDept, role)
+            .catch(() => null),
+          grievanceService
+            .listDisputes({ status: 'PENDING', department_id: activeScopeDept, limit: 50 }, role)
+            .catch(() => [] as GrievanceDispute[]),
+        ]);
       setDepartments(deptRows);
       setCases(grievanceRows);
       setSupervisorData(slaRiskData);
       setAuditLogs(audits);
+      setDeptEscalationOverview(escOverview);
+      setDeptPendingDisputes(disputesList);
       if (lockedDeptId) {
         setSelectedDeptId(lockedDeptId);
       }
@@ -1201,6 +1222,47 @@ export function DepartmentDashboardPage() {
               </div>
             )}
           </section>
+
+          {/* Department Escalation Hierarchy & Citizen Dispute Review */}
+          {deptEscalationOverview && (
+            <EscalationOverviewStrip
+              overview={deptEscalationOverview}
+              title="Department Escalation Levels & Reopened Cases"
+            />
+          )}
+
+          <PendingDisputesReviewPanel
+            disputes={deptPendingDisputes}
+            title="Department Citizen Disputes Awaiting Review"
+            onApprove={async (dispute, rationale, allowException) => {
+              const role = getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
+              await grievanceService.approveGrievanceDispute(
+                dispute.public_reference || dispute.grievance_id,
+                dispute.dispute_id,
+                { reason: rationale, allow_policy_exception: allowException },
+                role
+              );
+              await load();
+            }}
+            onReject={async (dispute, rationale) => {
+              const role = getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
+              await grievanceService.rejectGrievanceDispute(
+                dispute.public_reference || dispute.grievance_id,
+                dispute.dispute_id,
+                { reason: rationale },
+                role
+              );
+              await load();
+            }}
+          />
+
+          {deptEscalationOverview?.recent_escalation_events &&
+            deptEscalationOverview.recent_escalation_events.length > 0 && (
+              <EscalationHistorySection
+                events={deptEscalationOverview.recent_escalation_events}
+                title="Department Escalation Progression Log"
+              />
+            )}
 
           {/* SLA At-Risk & Overdue Cases */}
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
