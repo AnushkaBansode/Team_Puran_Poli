@@ -41,6 +41,13 @@ from app.db.session import SessionLocal
 from app.services.audit_service import write_audit_event
 from app.services.duplicate_service import duplicate_detection_node
 from app.services.grievance_service import create_confirmed_grievance
+from app.services.live_policy_service import sanitize_untrusted_answers
+from app.services.input_security_service import (
+    EMPTY_AFTER_FILTER_PLACEHOLDER,
+    inspect_untrusted_input,
+    merge_security_warnings,
+    record_security_audit_event,
+)
 from app.services.intake_session_service import (
     acquire_intake_session_process_lock,
     assert_intake_lease_owner,
@@ -186,21 +193,114 @@ def _confirmation_gate_node(
 
         # Original complaint text is preserved verbatim and never replaced by draft edits
         original_text = (state.get("original_text") or "").strip()
-        edited_description = _clean_optional_text(draft.get("description")) or _clean_optional_text(
-            state.get("grievance_description") or state.get("description")
-        )
+        raw_edited_description = _clean_optional_text(draft.get("description"))
+        raw_draft_taluka = _clean_optional_text(draft.get("broad_location_taluka"))
+        raw_draft_locality = _clean_optional_text(draft.get("broad_location_locality"))
+
+        # Screen confirmation-stage draft edits for adversarial directives while preserving civic facts
+        sec_codes = list(state.get("security_reason_codes") or [])
+        sec_warnings = list(state.get("security_warnings") or [])
+        adv_detected = bool(state.get("adversarial_detected", False))
+        draft_assessments = []
+
+        # Reject confirmation of malicious-only submissions that carry zero genuine civic content
+        orig_check = inspect_untrusted_input(original_text, source="CITIZEN_TEXT")
+        draft_check = inspect_untrusted_input(
+            raw_edited_description or "",
+            source="CONFIRMATION_DRAFT",
+        ) if raw_edited_description else None
+        if (
+            orig_check.adversarial_detected
+            and not orig_check.preserved_genuine_content
+            and (draft_check is None or not draft_check.preserved_genuine_content or not raw_edited_description)
+        ):
+            for assessment in (orig_check, *( [draft_check] if draft_check and draft_check.adversarial_detected else [] )):
+                record_security_audit_event(
+                    db,
+                    assessment=assessment,
+                    actor_type=citizen_actor.actor_type if citizen_actor is not None else "CITIZEN",
+                    actor_id=citizen_actor.actor_id if citizen_actor is not None else "citizen",
+                    entity_type="intake_session",
+                    entity_id=request_id or "intake-ephemeral",
+                    agent_name="confirmation_gate_security_guard",
+                    output_ref="NO_GENUINE_CONTENT_REJECTED",
+                )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No genuine civic complaint content remains after filtering untrusted instructions. Please describe a real civic issue before submitting.",
+            )
+
+        if raw_edited_description:
+            desc_sec = draft_check or inspect_untrusted_input(raw_edited_description, source="CONFIRMATION_DRAFT")
+            edited_description = (
+                _clean_optional_text(desc_sec.sanitized_text)
+                if desc_sec.preserved_genuine_content
+                else None
+            ) or _clean_optional_text(state.get("grievance_description") or state.get("description"))
+            if desc_sec.adversarial_detected:
+                adv_detected = True
+                draft_assessments.append(desc_sec)
+                sec_warnings = merge_security_warnings(sec_warnings, desc_sec.to_warning_dict())
+                for c in desc_sec.reason_codes:
+                    if c not in sec_codes:
+                        sec_codes.append(c)
+        else:
+            edited_description = _clean_optional_text(
+                state.get("grievance_description") or state.get("description")
+            )
+        if edited_description == EMPTY_AFTER_FILTER_PLACEHOLDER:
+            edited_description = None
+
         normalised_text = (state.get("normalised_text") or "").strip() or edited_description or original_text
+        norm_sec = inspect_untrusted_input(normalised_text, source="CITIZEN_TEXT")
+        if norm_sec.adversarial_detected:
+            adv_detected = True
+            if norm_sec.preserved_genuine_content and norm_sec.sanitized_text.strip():
+                normalised_text = norm_sec.sanitized_text.strip()
+            sec_warnings = merge_security_warnings(sec_warnings, norm_sec.to_warning_dict())
+            for c in norm_sec.reason_codes:
+                if c not in sec_codes:
+                    sec_codes.append(c)
 
         edited_cat_id = _clean_optional_text(draft.get("category_id")) if "category_id" in draft else state.get("category_id")
         if edited_cat_id is not None:
             edited_cat_id = edited_cat_id.upper()
 
-        edited_taluka = _clean_optional_text(draft.get("broad_location_taluka")) or (
-            state.get("broad_location_taluka") or ""
-        )
-        edited_locality = _clean_optional_text(draft.get("broad_location_locality")) or (
-            state.get("broad_location_locality") or state.get("location") or state.get("affected_area") or ""
-        )
+        if raw_draft_taluka:
+            taluka_sec = inspect_untrusted_input(raw_draft_taluka, source="CONFIRMATION_DRAFT")
+            if taluka_sec.adversarial_detected:
+                adv_detected = True
+                draft_assessments.append(taluka_sec)
+                sec_warnings = merge_security_warnings(sec_warnings, taluka_sec.to_warning_dict())
+                for c in taluka_sec.reason_codes:
+                    if c not in sec_codes:
+                        sec_codes.append(c)
+            edited_taluka = (
+                (_clean_optional_text(taluka_sec.sanitized_text) if taluka_sec.preserved_genuine_content else None)
+                or (state.get("broad_location_taluka") or "")
+            )
+        else:
+            edited_taluka = state.get("broad_location_taluka") or ""
+
+        if raw_draft_locality:
+            loc_sec = inspect_untrusted_input(raw_draft_locality, source="CONFIRMATION_DRAFT")
+            if loc_sec.adversarial_detected:
+                adv_detected = True
+                draft_assessments.append(loc_sec)
+                sec_warnings = merge_security_warnings(sec_warnings, loc_sec.to_warning_dict())
+                for c in loc_sec.reason_codes:
+                    if c not in sec_codes:
+                        sec_codes.append(c)
+            edited_locality = (
+                (_clean_optional_text(loc_sec.sanitized_text) if loc_sec.preserved_genuine_content else None)
+                or (state.get("broad_location_locality") or state.get("location") or state.get("affected_area") or "")
+            )
+        else:
+            edited_locality = (
+                state.get("broad_location_locality") or state.get("location") or state.get("affected_area") or ""
+            )
+
         raw_urgency = draft.get("urgency") or state.get("urgency") or "medium"
         final_urgency: UrgencyLevel = raw_urgency if raw_urgency in ("low", "medium", "high") else "medium"
 
@@ -209,6 +309,19 @@ def _confirmation_gate_node(
         projected_state["category_id"] = edited_cat_id
         projected_state["grievance_description"] = edited_description or normalised_text
         projected_state["description"] = edited_description or normalised_text
+        projected_state["broad_location_taluka"] = edited_taluka
+        projected_state["broad_location_locality"] = edited_locality
+        raw_draft_answers = draft.get("answers") if isinstance(draft.get("answers"), dict) else None
+        draft_answers, answer_sec_assessments = sanitize_untrusted_answers(
+            raw_draft_answers, source="CONFIRMATION_DRAFT"
+        )
+        for ans_sec in answer_sec_assessments:
+            adv_detected = True
+            draft_assessments.append(ans_sec)
+            sec_warnings = merge_security_warnings(sec_warnings, ans_sec.to_warning_dict())
+            for c in ans_sec.reason_codes:
+                if c not in sec_codes:
+                    sec_codes.append(c)
         # If the citizen explicitly supplied an edited category, clear uncertainty flag so policy re-evaluates it
         if "category_id" in draft and draft.get("category_id") != state.get("category_id"):
             projected_state["classification_uncertain"] = False
@@ -275,6 +388,8 @@ def _confirmation_gate_node(
             ai_summary=ai_summary,
             agent_name="grievance_coordination_agent",
             model_version="langgraph-intake-v1",
+            answers=draft_answers,
+            app_settings=app_settings,
         )
 
         # Harmonize intake-level sensitivity / human-review enforcement if intake detected sensitivity
@@ -300,6 +415,19 @@ def _confirmation_gate_node(
                         created_at=datetime.now(timezone.utc),
                     )
                 )
+
+        # Record privacy-safe audit events for any adversarial directives detected in confirmation draft edits
+        for d_assessment in draft_assessments:
+            record_security_audit_event(
+                db,
+                assessment=d_assessment,
+                actor_type=citizen_actor.actor_type if citizen_actor is not None else "CITIZEN",
+                actor_id=citizen_actor.actor_id if citizen_actor is not None else "citizen",
+                entity_type="grievance",
+                entity_id=grievance.grievance_id,
+                agent_name="confirmation_gate_security_guard",
+                output_ref=grievance.public_reference,
+            )
 
         # Record explicit citizen confirmation audit event alongside AI_SYSTEM creation audit
         if citizen_actor is not None:
@@ -332,7 +460,7 @@ def _confirmation_gate_node(
             session_row.prior_status = None
             session_row.sensitive = grievance.sensitive
             session_row.identity_hiding = grievance.identity_hiding
-            if grievance.sensitive or grievance.identity_hiding:
+            if grievance.sensitive or grievance.identity_hiding or adv_detected:
                 session_row.external_tracing_enabled = False
             session_row.updated_at = datetime.now(timezone.utc)
 
@@ -340,11 +468,12 @@ def _confirmation_gate_node(
         db.refresh(grievance)
 
         duration_ms = int((time.perf_counter() - started) * 1000)
-        return {
+        confirm_update: dict[str, Any] = {
             **policy_update,
             "category_id": grievance.category_id,
             "description": edited_description or normalised_text,
             "grievance_description": edited_description or normalised_text,
+            "normalised_text": normalised_text,
             "broad_location_taluka": safe_taluka,
             "broad_location_locality": safe_locality,
             "urgency": final_urgency,
@@ -353,6 +482,9 @@ def _confirmation_gate_node(
             "public_reference": grievance.public_reference,
             "responsible_department_id": grievance.department_id,
             "status": grievance.status,
+            "adversarial_detected": adv_detected,
+            "security_reason_codes": sec_codes,
+            "security_warnings": sec_warnings,
             "confirmed_draft_overrides": {"_next_route": "confirmed"},
             "workflow_trace": [
                 WorkflowStepTraceEntry(
@@ -368,6 +500,9 @@ def _confirmation_gate_node(
                 ).model_dump()
             ],
         }
+        if adv_detected:
+            confirm_update["external_tracing_enabled"] = False
+        return confirm_update
     finally:
         if lock_acquired:
             lock_ctx.__exit__(None, None, None)

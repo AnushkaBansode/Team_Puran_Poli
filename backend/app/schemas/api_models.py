@@ -4,6 +4,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.silent_citizen_models import CitizenFollowUpOut
+from app.services.input_security_service import SecurityWarningOut
+
 from app.core.security import ActorRole, StaffRole, StaffTier
 
 _EMAIL_FORMAT_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -300,6 +303,9 @@ class CategoryOut(BaseModel):
     default_priority: str
     auto_resolution_allowed: bool
     policy_note: str
+    required_fields: str | None = None
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 class HistoricalGrievanceOut(BaseModel):
@@ -341,6 +347,7 @@ class CreateGrievanceRequest(BaseModel):
     ai_summary: str | None = None
     agent_name: str | None = None
     model_version: str | None = None
+    answers: dict[str, Any] = Field(default_factory=dict)
 
 
 class AssignGrievanceRequest(BaseModel):
@@ -464,6 +471,18 @@ class GrievanceDetailOut(BaseModel):
     escalation_level: str = "DUTY_OFFICER"
     reopened_count: int = 0
     human_intervention_required: bool = False
+    policy_version_number: int = 1
+    policy_history: list[dict[str, Any]] = Field(default_factory=list)
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
+    waiting_for_citizen_since: datetime | None = None
+    citizen_last_responded_at: datetime | None = None
+    follow_up_stage: int = 0
+    next_follow_up_at: datetime | None = None
+    silence_status: str = "NONE"
+    follow_ups: list[CitizenFollowUpOut] = Field(default_factory=list)
     disputes: list["GrievanceDisputeOut"] = Field(default_factory=list)
     escalation_events: list["EscalationEventOut"] = Field(default_factory=list)
     status_history: list[StatusHistoryOut]
@@ -471,6 +490,18 @@ class GrievanceDetailOut(BaseModel):
     precedents: list[dict[str, Any]] = Field(default_factory=list)
     duplicate_candidates: list[dict[str, Any]] = Field(default_factory=list)
     sla_prediction: dict[str, Any] | None = None
+
+
+class CitizenResponseOut(BaseModel):
+    """Response payload for citizen clarification submission / offline response replay."""
+
+    grievance: GrievanceDetailOut
+    follow_up: CitizenFollowUpOut | None = None
+    replayed: bool = False
+    previous_status: str
+    new_status: str
+    resumed: bool
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
 
 
 class GrievanceDisputeCreate(BaseModel):

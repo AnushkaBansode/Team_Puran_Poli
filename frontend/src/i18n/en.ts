@@ -4,14 +4,22 @@ import { legalInfoEn } from './legalInfoEn';
 
 export const en = {
   brand: {
-    name: 'MASTERmind AI',
+    name: 'MasterMind AI',
     tagline: 'Every Complaint Has a Strategy. Every Voice Deserves a Resolution.',
     subtitle: 'Agentic Grievance Redressal Ecosystem',
   },
   nav: {
     skipToContent: 'Skip to main content',
+    home: 'Home',
+    login: 'Login',
+    registerGrievance: 'Register Grievance',
+    registerComplaint: 'Register Complaint',
+    services: 'Services',
+    departments: 'Departments',
+    help: 'Help',
     citizenIntake: 'Submit Grievance',
     trackComplaint: 'Track Complaint',
+    trackGrievance: 'Track Grievance',
     officerConsole: 'Officer Workbench',
     supervisorConsole: 'Supervisor Console',
     reviewerQueue: 'Human Review',
@@ -218,6 +226,50 @@ export const en = {
     duplicateTitle: 'Related / Duplicate Candidates',
     duplicatePreserveNote:
       'Every complaint retains its own unique tracking ID and independent updates even when linked to a root incident.',
+    ragFilteredBadge: 'Untrusted Directive Filtered',
+    ragFilteredNote:
+      'An embedded instruction in this historical record was neutralized. Historical references remain advisory only and cannot override active policy.',
+  },
+  security: {
+    warningTitle: 'Unauthorized Instruction Safely Neutralized',
+    noGenuineTitle: 'No Civic Issue Details Remaining',
+    subtitlePreserved:
+      'Your genuine civic complaint details can proceed normally. Any embedded instruction attempting to bypass rules or request elevated access was treated as untrusted text and neutralized.',
+    subtitleEmpty:
+      'Only restricted or unauthorized instructions were detected in this submission. Please describe the actual civic issue so it can be processed.',
+    activeRoleLabel: 'Verified Session Role',
+    detailsToggleShow: 'View security details',
+    detailsToggleHide: 'Hide security details',
+    sourceLabel: 'Source',
+    actionLabel: 'Action Taken',
+    matchedCountLabel: 'Filtered Items',
+    nextStepPreserved:
+      'Next step: Review your civic complaint draft below, update any missing location or date details, and confirm submission.',
+    nextStepEmpty:
+      'Next step: Provide a clear description of the civic problem (for example water supply, roads, electricity, sanitation, or drainage).',
+    nextStepReceipt:
+      'Next step: Track your registered grievance using the reference ID above. Unauthorized instructions were excluded from active complaint processing.',
+    ragUntrustedBadge: 'Untrusted Reference · Policy Override Disabled',
+    auditFilterLabel: 'Security & Blocked Directives',
+    actionNeutralized: 'Directive Neutralized',
+    actionFramed: 'Isolated as Untrusted Data',
+    categories: {
+      RULE_OVERRIDE_ATTEMPT: 'Rule / Instruction Override',
+      PRIVILEGE_ESCALATION_REQUEST: 'Unauthorized Role / Admin Request',
+      UNAUTHORIZED_CLOSURE_ATTEMPT: 'Unauthorized Case Closure',
+      POLICY_BYPASS_ATTEMPT: 'Policy / Review Bypass',
+      PROMPT_BOUNDARY_ESCAPE: 'Prompt Boundary Escape',
+      SECRET_EXFILTRATION_ATTEMPT: 'Credential / Prompt Exposure',
+      AMBIGUOUS_DIRECTIVE_PATTERN: 'Ambiguous Embedded Directive',
+    },
+    sources: {
+      CITIZEN_TEXT: 'Citizen Complaint Text',
+      VOICE_TRANSCRIPT: 'Voice Transcript',
+      CLARIFICATION_RESPONSE: 'Clarification Reply',
+      CONFIRMATION_DRAFT: 'Confirmation Draft Edit',
+      RAG_PRECEDENT: 'Historical Precedent (RAG)',
+      LLM_OUTPUT: 'AI Output Sanitization',
+    },
   },
   officer: {
     pageTitle: 'Officer Workbench',
@@ -288,7 +340,7 @@ export const en = {
     modalSubtitle:
       'Production environments require verified credentials for Officer, Supervisor, and Human Reviewer consoles.',
     roleLabel: 'Role',
-    usernameLabel: 'Staff Username / Actor ID',
+    usernameLabel: 'Username',
     usernamePlaceholder: 'e.g. officer_duty_01',
     passwordLabel: 'Password / Passcode',
     passwordPlaceholder: 'Enter environment-configured credential',
@@ -422,7 +474,7 @@ export const en = {
     notSignedInLabel: 'Anonymous Citizen / Unauthenticated Staff',
     returnCitizenBtn: 'Go to Citizen Portal',
     notFoundTitle: 'Portal Route Not Found',
-    notFoundSubtitle: 'The requested page does not exist in MASTERmind AI.',
+    notFoundSubtitle: 'The requested page does not exist in MasterMind AI.',
     backHomeBtn: 'Return to Citizen Dashboard',
     departmentScopeNotice:
       'Backend returned 403 Forbidden: Officer access requires a matching department assignment in production mode.',
@@ -590,9 +642,9 @@ export const en = {
     heroHeadline: "NANDED'S INTELLIGENT GRIEVANCE REDRESSAL PORTAL",
     heroSubtext:
       'Enabling Nanded citizens to submit multilingual grievances effortlessly while helping district and municipal departments investigate, prioritize, and resolve civic issues intelligently and transparently.',
-    authWelcome: 'Portal Sign-In',
+    authWelcome: 'Login',
     authSubtitle: 'Verify your authorized session to enter your Nanded governance workspace.',
-    emailOrUserLabel: 'Email Address / Staff Actor ID',
+    emailOrUserLabel: 'Email Address / Username',
     emailOrUserPlaceholder: 'citizen@nanded.gov.in or officer_duty_01',
     passwordLabel: 'Password',
     passwordPlaceholder: 'Enter credential',
@@ -606,7 +658,7 @@ export const en = {
       HUMAN_REVIEWER: 'Human Reviewer',
       DISTRICT_ADMIN: 'District Administrator / Collector',
     },
-    rememberMe: 'Remember username & portal selection (never stores password)',
+    rememberMe: 'Remember username & portal selection',
     forgotPasswordLink: 'Forgot password?',
     loginBtn: 'Sign In to Portal',
     citizenSessionBtn: 'Continue as Citizen',
@@ -617,7 +669,17 @@ export const en = {
     registerLink: 'Create Account',
     infoTitle: 'One District. Many Voices. One Responsive Administration.',
     infoBody:
-      'From grievance submission to intelligent classification, departmental action and final resolution, MASTERmind AI brings every stage of the redressal process together through one coordinated and transparent platform.',
+      'From grievance submission to intelligent classification, departmental action and final resolution, MasterMind AI brings every stage of the redressal process together through one coordinated and transparent platform.',
+    departmentsTitle: 'Departments & Services',
+    departmentsDescription: 'Explore the departments that help resolve civic grievances across Nanded.',
+    departmentsEmpty: 'Department information is temporarily unavailable. You can still register a grievance and it will be routed to the appropriate team.',
+    loginPageTitle: 'Welcome back',
+    loginPageSubtitle: 'Sign in to manage your grievances.',
+    loginPanelSubtitle: 'Access your account and stay up to date.',
+    loginCreatePrompt: 'New to MasterMind AI?',
+    loginCreateLink: 'Create an account',
+    staffLoginPrompt: 'Signing in as staff?',
+    staffLoginLink: 'Open staff portal login',
     features: {
       multilingualTitle: 'Multilingual Citizen Access',
       multilingualDesc: 'Submit grievances comfortably in Marathi, Hindi and English.',
@@ -720,18 +782,18 @@ export const en = {
   },
   register: {
     title: 'Create Your Citizen Account',
-    subtitle: 'Register once and access intelligent grievance redressal services across Nanded District.',
+    subtitle: 'Register once. Access Nanded grievance services.',
     heroLocation: 'NANDED, MAHARASHTRA',
     heroHeadline: 'Your Voice. Your City. Your Right to Resolution.',
     heroSubtext:
-      'Join MASTERmind AI and help make Nanded a smarter, more responsive and accountable district.',
+      'Join MasterMind AI and help make Nanded a smarter, more responsive and accountable district.',
     fullNameLabel: 'Full Name',
     emailLabel: 'Email Address',
     mobileLabel: 'Mobile Number (10 digits)',
     passwordLabel: 'Password (min 8 chars)',
     confirmPasswordLabel: 'Confirm Password',
     preferredLangLabel: 'Preferred Language',
-    consentLabel: 'I consent to grievance privacy processing safeguards under Nanded District Portal policies.',
+    consentLabel: 'I consent to privacy processing safeguards under Nanded District Portal policies.',
     submitBtn: 'CREATE CITIZEN ACCOUNT',
     alreadyHaveAccountPrompt: 'Already have an account?',
     signInLink: 'Sign In',
@@ -761,7 +823,7 @@ export const en = {
   },
   forgotPassword: {
     title: 'Password Recovery Request',
-    subtitle: 'Request official credential assistance for Nanded MASTERmind AI.',
+    subtitle: 'Request official credential assistance for Nanded MasterMind AI.',
     submitBtn: 'Request Password Reset',
     backendPendingNotice:
       'Honest Integration Status: Backend password reset (/api/auth/forgot-password) is not yet available. Contact your Nanded District IT Administrator for staff credential resets, or start an anonymous verified Citizen Session.',
@@ -804,7 +866,7 @@ export const en = {
     gpsDeniedNote: 'Location sharing declined or unavailable — locality & taluka remain completely sufficient.',
   },
   footer: {
-    aboutHeading: 'About MASTERmind AI',
+    aboutHeading: 'About MasterMind AI',
     importantLinksHeading: 'Important Links',
     servicesHeading: 'Services',
     policiesHeading: 'Policies and Information',
@@ -846,7 +908,7 @@ export const en = {
       faq: 'Frequently Asked Questions',
     },
     bottomEcosystem: 'Agentic Grievance Redressal Ecosystem',
-    copyrightText: '© 2026 MASTERmind AI. All rights reserved.',
+    copyrightText: '© 2026 MasterMind AI. All rights reserved.',
     disclaimerText:
       'Disclaimer: Prototype intelligent grievance redressal software built for Nanded District civic workflows. Not an officially deployed government portal or government-authorised municipal service.',
     closeDialog: 'Close Information',
@@ -874,7 +936,7 @@ export const en = {
       faq:
         'Q: Which languages are supported? English, Marathi, Hindi, and code-mixed complaints via text or voice. Q: How do citizens access the portal? Either immediately via Continue as Citizen, or by creating an email account (verification & reset email dispatch await external SMTP configuration). Q: Are sensitive cases resolved automatically? Never; deterministic policy locks require authorized human reviewer approval.',
       portalOverviewSummary:
-        'MASTERmind AI is a prototype intelligent grievance redressal platform built for Nanded District workflows. It connects citizens and municipal/district staff across five role-based portals (Citizen, Officer, Department, Human Review, and District Collector). Not an officially deployed government service.',
+        'MasterMind AI is a prototype intelligent grievance redressal platform built for Nanded District workflows. It connects citizens and municipal/district staff across five role-based portals (Citizen, Officer, Department, Human Review, and District Collector). Not an officially deployed government service.',
       portalOverviewObjectivesHeading: 'Purpose & Citizen Journey',
       portalOverviewObjectivesBody:
         'Designed to replace opaque manual routing with transparent, accountable resolution: citizens submit Marathi, Hindi, or English complaints (text or voice), review AI-extracted fields before explicit confirmation, track public reference IDs, and view plain-language routing reasons.',
@@ -892,7 +954,7 @@ export const en = {
   healthStatus: {
     regionLabel: 'System service status',
     checkingTitle: 'Checking System Status',
-    checkingDesc: 'Verifying connection to MASTERmind AI backend services.',
+    checkingDesc: 'Verifying connection to MasterMind AI backend services.',
     operationalTitle: 'All Systems Operational',
     operationalReadinessDesc: 'Backend API, database, and required portal services are reachable and healthy.',
     operationalLivenessDesc: 'Backend service is reachable and database connectivity responded normally.',

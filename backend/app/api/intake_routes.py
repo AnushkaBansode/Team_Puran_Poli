@@ -24,6 +24,7 @@ from app.db.checkpointer import CheckpointManager
 from app.db.models import (
     AuditEvent,
     CategoryMaster,
+    CitizenFollowUp,
     Department,
     Grievance,
     IntakeSession,
@@ -40,10 +41,19 @@ from app.schemas.intake_models import (
     IntakeDraftResponse,
     IntakePolicySummaryOut,
     IntakeTextRequest,
+    OfflineIntakeSyncRequest,
+    OfflineIntakeSyncResponse,
     VoiceTranscriptionResponse,
     WorkflowStepTraceOut,
 )
+from app.services.silent_citizen_service import record_offline_sync_audit_and_followup
 from app.services.audit_service import write_audit_event
+from app.services.input_security_service import (
+    SecurityWarningOut,
+    inspect_untrusted_input,
+    merge_security_warnings,
+    record_security_audit_event,
+)
 from app.services.intake_session_service import (
     IntakeLeaseHeartbeat,
     IntakeLeaseLostError,
@@ -202,6 +212,19 @@ def _sanitize_workflow_trace(
     return items
 
 
+def _coerce_security_warnings(raw_warnings: Any) -> list[SecurityWarningOut]:
+    items: list[SecurityWarningOut] = []
+    for entry in raw_warnings or []:
+        if isinstance(entry, SecurityWarningOut):
+            items.append(entry)
+        elif isinstance(entry, dict):
+            try:
+                items.append(SecurityWarningOut.model_validate(entry))
+            except Exception:
+                continue
+    return items
+
+
 def _serialize_draft_response(
     *,
     session_row: IntakeSession,
@@ -210,6 +233,8 @@ def _serialize_draft_response(
 ) -> IntakeDraftResponse:
     sensitive = bool(state.get("sensitive", session_row.sensitive))
     identity_hiding = bool(state.get("identity_hiding", session_row.identity_hiding))
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     raw_lang = state.get("detected_language") or state.get("language_hint") or session_row.language_hint
     lang: SupportedLanguage = raw_lang if raw_lang in ("en", "mr", "hi") else "en"
 
@@ -231,9 +256,14 @@ def _serialize_draft_response(
     missing = [str(m) for m in (state.get("missing_information") or state.get("missing_fields") or [])]
     description = str(state.get("grievance_description") or state.get("description") or "")
     normalised_text = str(state.get("normalised_text") or "")
+    raw_original_text = str(state.get("original_text") or "")
+    raw_transcript = state.get("transcript")
     if sensitive or identity_hiding:
-        normalised_text = mask_pii_text(normalised_text, sensitive=False, identity_hiding=False)
-        description = mask_pii_text(description, sensitive=False, identity_hiding=False)
+        normalised_text = redact_sensitive_text(True, normalised_text)
+        description = redact_sensitive_text(True, description)
+        raw_original_text = redact_sensitive_text(True, raw_original_text)
+        if raw_transcript is not None:
+            raw_transcript = redact_sensitive_text(True, str(raw_transcript))
 
     conf = float(
         state.get("classification_confidence")
@@ -283,9 +313,9 @@ def _serialize_draft_response(
         language=lang,
         is_code_mixed=bool(state.get("is_code_mixed", False)),
         detected_languages=list(state.get("detected_languages") or [lang]),
-        original_text=str(state.get("original_text") or ""),
+        original_text=raw_original_text,
         normalised_text=normalised_text,
-        transcript=state.get("transcript"),
+        transcript=raw_transcript,
         draft=draft,
         confidence=round(conf, 4),
         requires_confirmation=(session_row.status != "SUBMITTED"),
@@ -300,12 +330,14 @@ def _serialize_draft_response(
             sensitive=sensitive,
             identity_hiding=identity_hiding,
         ),
-        langsmith_trace_url=None if (sensitive or identity_hiding) else trace_url,
+        langsmith_trace_url=None if (sensitive or identity_hiding or adversarial_detected) else trace_url,
         simulated_notification=(
             "[SIMULATED | CLARIFICATION_REQUESTED | TO:CITIZEN] Additional details requested before submission."
             if bool(state.get("clarification_required", False))
             else None
         ),
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
     )
 
 
@@ -360,8 +392,17 @@ def _serialize_confirm_response(
     ).all()
 
     should_mask = grievance.identity_hiding
+    mask_protected_text = grievance.identity_hiding or grievance.sensitive
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     safe_taluka = redact_sensitive_text(should_mask, grievance.broad_location_taluka)
     safe_locality = redact_sensitive_text(should_mask, grievance.broad_location_locality)
+    safe_original_text = redact_sensitive_text(mask_protected_text, grievance.original_text)
+    safe_normalised_text = redact_sensitive_text(mask_protected_text, grievance.normalised_text)
+    safe_description = redact_sensitive_text(
+        mask_protected_text,
+        str(state.get("grievance_description") or grievance.normalised_text),
+    )
     reason_codes = json.loads(grievance.policy_reason_codes_json)
 
     cat_label = (
@@ -388,9 +429,9 @@ def _serialize_confirm_response(
         public_reference=grievance.public_reference,
         request_id=session_row.request_id,
         language=lang_val,
-        original_text=grievance.original_text,
-        normalised_text=grievance.normalised_text,
-        description=str(state.get("grievance_description") or grievance.normalised_text),
+        original_text=safe_original_text,
+        normalised_text=safe_normalised_text,
+        description=safe_description,
         category_id=grievance.category_id,
         category_label=cat_label,
         subcategory_label=category.subcategory if category is not None else "",
@@ -474,13 +515,13 @@ def _serialize_confirm_response(
             sensitive=grievance.sensitive,
             identity_hiding=grievance.identity_hiding,
         ),
-        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding) else trace_url,
+        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding or adversarial_detected) else trace_url,
         status_history=[
             {
                 "status": r.to_status,
                 "timestamp": r.created_at.isoformat(),
                 "actor_type": r.actor_type,
-                "note": r.note,
+                "note": redact_sensitive_text(should_mask, r.note),
             }
             for r in history_rows
         ],
@@ -506,6 +547,20 @@ def _serialize_confirm_response(
             }
             for a in audit_rows
         ],
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
+        policy_version_number=int(grievance.policy_version_number or 1),
+        answers=(
+            {
+                str(k): "Protected (Identity Masked)" if should_mask else v
+                for k, v in json.loads(grievance.answers_json or "{}").items()
+            }
+            if grievance.answers_json
+            else {}
+        ),
+        missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+        evidence_mode=grievance.evidence_mode,
+        escalation_hours=grievance.escalation_hours,
     )
 
 
@@ -528,6 +583,10 @@ def _run_intake_workflow(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Complaint text must contain at least 3 non-whitespace characters.",
         )
+
+    # Pre-screen untrusted citizen/voice text BEFORE creating external LangSmith trace or calling LLM
+    input_sec_source = "VOICE_TRANSCRIPT" if intake_mode == "voice" else "CITIZEN_TEXT"
+    pre_sec = inspect_untrusted_input(cleaned_text, source=input_sec_source)
 
     session_mode: Any = "voice" if intake_mode == "voice" else "text"
     # Scope 1 (short DB write + read): create IntakeSession and preload categories, then release DB connection
@@ -554,6 +613,11 @@ def _run_intake_workflow(
         transcript=transcript,
         external_tracing_enabled=False,
     )
+    if pre_sec.adversarial_detected:
+        initial_state["adversarial_detected"] = True
+        initial_state["security_reason_codes"] = list(pre_sec.reason_codes)
+        initial_state["security_warnings"] = merge_security_warnings([], pre_sec.to_warning_dict())
+        initial_state["sanitized_input_text"] = pre_sec.sanitized_text
 
     # Scope 2 (external LLM / LangSmith network calls): DB session stays closed until policy persistence
     active_tracer = trace_manager or LangSmithTraceManager(app_settings=app_settings)
@@ -592,6 +656,49 @@ def _run_intake_workflow(
 
     # Scope 3 (short DB write + response serialization): persist audit & sync session cleanly
     try:
+        if pre_sec.adversarial_detected:
+            record_security_audit_event(
+                db,
+                assessment=pre_sec,
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                entity_type="intake_session",
+                entity_id=request_id,
+                agent_name="intake_security_guard",
+                output_ref=str(state_values.get("status") or "INITIALIZED"),
+            )
+        # Also audit any unexpected directives sanitized from LLM outputs
+        for w in state_values.get("security_warnings") or []:
+            if isinstance(w, dict) and w.get("source") == "LLM_OUTPUT" and w.get("reason_codes"):
+                w_codes = ",".join(str(c) for c in w.get("reason_codes") or [])
+                llm_ref = f"llm_output:{request_id}:{w_codes}"[:128]
+                exists_llm = db.scalar(
+                    select(AuditEvent).where(
+                        AuditEvent.action == "LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        AuditEvent.entity_id == request_id,
+                        AuditEvent.input_ref == llm_ref,
+                    )
+                )
+                if exists_llm is None:
+                    write_audit_event(
+                        db,
+                        actor_type="AI_SYSTEM",
+                        actor_id="llm_output_guard",
+                        agent_name="llm_output_guard",
+                        model_version="ext02-deterministic-guard-v1",
+                        action="LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        entity_type="intake_session",
+                        entity_id=request_id,
+                        confidence=None,
+                        reasoning_summary=(
+                            f"Sanitized unexpected directive(s) from LLM_OUTPUT (reasons={w_codes}). "
+                            "Backend authorization and Category Master rules remained enforced."
+                        ),
+                        policy_rule="EXT02_LLM_OUTPUT_GUARD",
+                        input_ref=llm_ref,
+                        output_ref="DIRECTIVE_NEUTRALIZED",
+                        result="BLOCKED",
+                    )
         write_audit_event(
             db,
             actor_type=actor.actor_type,
@@ -950,6 +1057,9 @@ def submit_intake_clarification(
         else None
     )
 
+    # Pre-screen clarification reply before tracing or invoking LangGraph
+    clarify_sec = inspect_untrusted_input(payload.response_text, source="CLARIFICATION_RESPONSE")
+
     # Scope 1 (short locked DB transaction): verify ownership, reject stale/concurrent turns, and claim fenced lease
     grant = acquire_intake_clarification_lease(
         db,
@@ -1018,6 +1128,17 @@ def submit_intake_clarification(
 
         # Scope 3 (short locked DB write): verify exact lease_token ownership and commit synced state
         def _write_clarify_audit(audit_db: Session) -> None:
+            if clarify_sec.adversarial_detected:
+                record_security_audit_event(
+                    audit_db,
+                    assessment=clarify_sec,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    entity_type="intake_session",
+                    entity_id=request_id,
+                    agent_name="clarification_security_guard",
+                    output_ref=str(state_values.get("status") or "CLARIFICATION_APPLIED"),
+                )
             write_audit_event(
                 audit_db,
                 actor_type=actor.actor_type,
@@ -1290,3 +1411,162 @@ def confirm_intake_submission(
             restore_status=lease.prior_status,
         )
         raise
+
+
+@router.post("/offline-sync", response_model=OfflineIntakeSyncResponse)
+def sync_offline_intake_submission(
+    payload: OfflineIntakeSyncRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
+    db: Session = Depends(get_db),
+    graph: Any = Depends(get_intake_graph),
+    llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
+    app_settings: Settings = Depends(get_intake_settings),
+    trace_manager: LangSmithTraceManager = Depends(get_langsmith_trace_manager),
+) -> OfflineIntakeSyncResponse:
+    """Synchronize an offline-queued grievance submission idempotently with capture-time audit."""
+    canonical_idem = (idempotency_key or payload.client_draft_id or "").strip()
+    if not canonical_idem:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An Idempotency-Key header or client_draft_id is required for offline synchronization.",
+        )
+    if not payload.confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit citizen confirmation (confirmed=true) is required to sync queued grievances.",
+        )
+
+    synced_at = datetime.now(timezone.utc)
+    sync_idem_marker = f"offline-sync:{canonical_idem}"[:128]
+    from app.services.concurrency_service import sqlite_entity_lock_scope
+
+    with sqlite_entity_lock_scope(db, [("E05_OFFLINE_SYNC", canonical_idem)]):
+        existing_fu = db.scalar(
+            select(CitizenFollowUp).where(CitizenFollowUp.idempotency_key == sync_idem_marker)
+        )
+        existing = (
+            db.get(Grievance, existing_fu.grievance_id)
+            if existing_fu is not None
+            else db.scalar(select(Grievance).where(Grievance.idempotency_key == canonical_idem))
+        )
+        if existing is not None:
+            if actor.actor_type == "CITIZEN" and existing.citizen_session_id != actor.session_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency-Key belongs to another citizen session.",
+                )
+            session_row = db.scalar(select(IntakeSession).where(IntakeSession.grievance_id == existing.grievance_id))
+            if session_row is None:
+                session_row = IntakeSession(
+                    request_id=str(existing.grievance_id),
+                    citizen_session_id=existing.citizen_session_id,
+                    owner_actor_id=actor.actor_id,
+                    intake_mode=payload.intake_mode,
+                    language_hint=existing.language,
+                    status="SUBMITTED",
+                    sensitive=bool(existing.sensitive),
+                    identity_hiding=bool(existing.identity_hiding),
+                    grievance_id=existing.grievance_id,
+                    clarification_round=0,
+                    created_at=existing.created_at,
+                    expires_at=existing.created_at,
+                )
+                state_values: dict[str, Any] = {}
+            else:
+                state_values = read_authorized_checkpoint_state(
+                    db,
+                    compiled_graph=graph,
+                    request_id=session_row.request_id,
+                    actor=actor,
+                )
+            record_offline_sync_audit_and_followup(
+                db,
+                grievance=existing,
+                actor=actor,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                replayed=True,
+            )
+            confirmation = _serialize_confirm_response(
+                db,
+                grievance=existing,
+                session_row=session_row,
+                state=state_values,
+                sla_model_path=app_settings.sla_model_path,
+            )
+            return OfflineIntakeSyncResponse(
+                sync_status="REPLAYED",
+                replayed=True,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                confirmation=confirmation,
+            )
+
+        draft_resp = _run_intake_workflow(
+            raw_text=payload.text,
+            language_hint=payload.language_hint,
+            intake_mode=payload.intake_mode,
+            transcript=payload.text if payload.intake_mode == "voice" else None,
+            actor=actor,
+            db=db,
+            graph=graph,
+            llm_client=llm_client,
+            app_settings=app_settings,
+            trace_manager=trace_manager,
+        )
+
+        merged_draft = draft_resp.draft.model_copy(deep=True)
+        if payload.draft is not None:
+            if payload.draft.category_id is not None:
+                merged_draft.category_id = payload.draft.category_id
+            if payload.draft.description and payload.draft.description.strip():
+                merged_draft.description = payload.draft.description.strip()
+            if payload.draft.broad_location_taluka and payload.draft.broad_location_taluka.strip():
+                merged_draft.broad_location_taluka = payload.draft.broad_location_taluka.strip()
+            if payload.draft.broad_location_locality and payload.draft.broad_location_locality.strip():
+                merged_draft.broad_location_locality = payload.draft.broad_location_locality.strip()
+            if payload.draft.urgency is not None:
+                merged_draft.urgency = payload.draft.urgency
+            if payload.draft.contact_preference is not None:
+                merged_draft.contact_preference = payload.draft.contact_preference
+            if payload.draft.answers is not None:
+                merged_draft.answers = dict(payload.draft.answers)
+
+        confirm_req = IntakeConfirmRequest(
+            confirmed=True,
+            language=payload.language_hint,
+            draft=merged_draft,
+        )
+        confirmation = confirm_intake_submission(
+            request_id=draft_resp.request_id,
+            payload=confirm_req,
+            idempotency_key=canonical_idem,
+            actor=actor,
+            db=db,
+            graph=graph,
+            llm_client=llm_client,
+            app_settings=app_settings,
+            trace_manager=trace_manager,
+        )
+        synced_grievance = db.get(Grievance, confirmation.grievance_id)
+        if synced_grievance is not None:
+            record_offline_sync_audit_and_followup(
+                db,
+                grievance=synced_grievance,
+                actor=actor,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                replayed=False,
+            )
+        return OfflineIntakeSyncResponse(
+            sync_status="SYNCED",
+            replayed=False,
+            idempotency_key=canonical_idem,
+            client_captured_at=payload.client_captured_at,
+            synced_at=synced_at,
+            confirmation=confirmation,
+        )

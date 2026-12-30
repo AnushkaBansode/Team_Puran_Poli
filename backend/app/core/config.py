@@ -76,6 +76,11 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_evidence_bucket: str = ""
+    evidence_storage_backend: Literal["local", "supabase"] = "local"
+    evidence_require_durable_storage: bool = False
+    evidence_storage_dir: str | None = None
     chroma_persist_directory: str = "./data/chroma"
     sla_model_path: str = "./data/models/sla_breach_model_v1.joblib"
     auto_build_local_artifacts: bool | None = None
@@ -146,6 +151,11 @@ class Settings(BaseSettings):
     senior_officer_escalation_sla_hours: float = Field(default=24.0, ge=0.1, le=720.0)
     reopen_eligibility_days: int = Field(default=30, ge=1, le=365)
     max_reopen_count: int = Field(default=3, ge=1, le=20)
+    silent_citizen_followup_enabled: bool = True
+    silent_citizen_reminder_interval_hours: float = Field(default=48.0, ge=0.05, le=720.0)
+    silent_citizen_second_reminder_hours: float = Field(default=96.0, ge=0.05, le=1440.0)
+    silent_citizen_escalation_hours: float = Field(default=168.0, ge=0.1, le=2160.0)
+    silent_citizen_sweep_batch_size: int = Field(default=100, ge=1, le=2000)
     intake_lease_ttl_seconds: float = Field(default=60.0, ge=0.1, le=3600.0)
     intake_lease_renew_interval_seconds: float = Field(default=15.0, ge=0.05, le=600.0)
     cors_origins: list[str] = [
@@ -177,6 +187,14 @@ class Settings(BaseSettings):
         if self.checkpoint_pool_max_size < self.checkpoint_pool_min_size:
             raise ValueError(
                 "CHECKPOINT_POOL_MAX_SIZE must be greater than or equal to CHECKPOINT_POOL_MIN_SIZE."
+            )
+        if self.silent_citizen_second_reminder_hours < self.silent_citizen_reminder_interval_hours:
+            raise ValueError(
+                "SILENT_CITIZEN_SECOND_REMINDER_HOURS must be >= SILENT_CITIZEN_REMINDER_INTERVAL_HOURS."
+            )
+        if self.silent_citizen_escalation_hours < self.silent_citizen_second_reminder_hours:
+            raise ValueError(
+                "SILENT_CITIZEN_ESCALATION_HOURS must be >= SILENT_CITIZEN_SECOND_REMINDER_HOURS."
             )
         return self
 

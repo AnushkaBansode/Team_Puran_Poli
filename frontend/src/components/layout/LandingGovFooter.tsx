@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
-import { MastermindLogo } from '../common/BrandLogo';
+import { MastermindLogo, MastermindWordmark } from '../common/BrandLogo';
 import { PortalInfoModal, type PortalInfoModalContent } from '../common/PortalInfoModal';
 
 type InfoTopicKey =
@@ -110,33 +110,28 @@ export function LandingGovFooter() {
   };
 
   const headingClass =
-    'w-full border-b border-[#E7C68E]/35 pb-2.5 text-[13px] font-bold uppercase tracking-[0.13em] text-white';
+    'flex min-h-[3.5rem] w-full items-start border-b border-indigo-300 pb-2.5 text-[13px] font-bold uppercase tracking-[0.13em] text-[#0B1026] dark:border-violet-300/35 dark:text-white';
   const listClass = 'space-y-2.5';
   const linkClass =
-    'block text-left text-sm leading-relaxed text-[#E2E8F0]/90 transition hover:text-[#F3D299] focus-visible:outline-2 focus-visible:outline-[#F3D299]';
+    'block text-left text-sm leading-relaxed text-slate-700 transition hover:text-violet-700 focus-visible:outline-2 focus-visible:outline-violet-600 dark:text-[#E2E8F0]/90 dark:hover:text-violet-300 dark:focus-visible:outline-violet-300';
 
   return (
-    <footer className="relative border-t border-[#E7C68E]/25 bg-[#050816] text-[#E2E8F0]">
-      {/* Classic subtle top saffron-gold & indigo civic border */}
+    <footer className="relative border-t border-indigo-300 bg-gradient-to-b from-[#EEF2FF] to-[#E7EAF8] text-[#0B1026] dark:border-violet-300/25 dark:from-[#050816] dark:to-[#080B1C] dark:text-[#E2E8F0]">
       <div
         aria-hidden="true"
-        className="h-0.5 w-full bg-gradient-to-r from-[#D97706]/85 via-[#F3D299] to-[#6366F1]/80"
+        className="h-0.5 w-full bg-gradient-to-r from-sky-500 via-indigo-500 to-violet-500"
       />
 
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-8 lg:py-14">
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-0 lg:py-14">
         <div className="grid grid-cols-1 gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-5">
-          {/* Column 1: ABOUT MASTERmind AI */}
+          {/* Column 1: ABOUT MasterMind AI */}
           <div className="flex flex-col space-y-4">
             <h3 className={headingClass}>{t.footer.aboutHeading}</h3>
             <ul className={listClass}>
               <li>
-                <button
-                  type="button"
-                  onClick={() => openInfoTopic('aboutPortal')}
-                  className={linkClass}
-                >
+                <Link to="/portal-overview" className={linkClass}>
                   {t.footer.aboutLinks.aboutPortal}
-                </button>
+                </Link>
               </li>
               <li>
                 <button
@@ -299,13 +294,9 @@ export function LandingGovFooter() {
             <h3 className={headingClass}>{t.footer.contactHeading}</h3>
             <ul className={listClass}>
               <li>
-                <button
-                  type="button"
-                  onClick={() => openInfoTopic('aboutPortal')}
-                  className={linkClass}
-                >
+                <Link to="/portal-overview" className={linkClass}>
                   {t.footer.contact.portalOverview}
-                </button>
+                </Link>
               </li>
               <li>
                 <Link to="/help" className={linkClass}>
@@ -337,21 +328,23 @@ export function LandingGovFooter() {
       </div>
 
       {/* Bottom Footer Bar */}
-      <div className="border-t border-white/12 bg-[#030510] px-4 py-5 sm:px-8">
+      <div className="border-t border-indigo-200 bg-white/75 px-4 py-5 dark:border-violet-300/15 dark:bg-[#030510]">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
           <div className="flex items-center gap-3.5">
             <MastermindLogo className="h-11 w-11 shrink-0 drop-shadow-[0_4px_16px_rgba(56,189,248,0.25)]" />
             <p className="flex flex-wrap items-baseline gap-x-2">
-              <span className="mm-brand-gradient-dark font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] text-lg font-extrabold tracking-[0.01em]">
-                {t.brand.name}
-              </span>
-              <span className="text-sm font-normal text-[#F3D299]">
+              <MastermindWordmark
+                brandName={t.brand.name}
+                surface="dark"
+                className="font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] text-lg font-extrabold tracking-[0.01em]"
+              />
+              <span className="text-sm font-normal text-violet-700 dark:text-violet-300">
                 · {t.footer.bottomEcosystem}
               </span>
             </p>
           </div>
 
-          <p className="text-xs text-[#94A3B8] sm:text-right">{t.footer.copyrightText}</p>
+          <p className="text-xs text-slate-600 sm:text-right dark:text-[#94A3B8]">{t.footer.copyrightText}</p>
         </div>
       </div>
 

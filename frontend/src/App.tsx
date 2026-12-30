@@ -6,12 +6,14 @@ import { DevStaffPreviewShell } from './components/auth/DevStaffPreviewShell';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 import { NandedLandingPage } from './pages/public/NandedLandingPage';
 import { RegisterPage } from './pages/public/RegisterPage';
+import { LoginPage } from './pages/public/LoginPage';
 import { ForgotPasswordPage } from './pages/public/ForgotPasswordPage';
 import { CitizenHelpPage } from './pages/public/CitizenHelpPage';
 import { GrievanceHelpPage } from './pages/public/GrievanceHelpPage';
 import { PrivacyPolicyPage } from './pages/public/PrivacyPolicyPage';
 import { TermsOfUsePage } from './pages/public/TermsOfUsePage';
 import { AccessibilityPage } from './pages/public/AccessibilityPage';
+import { PortalOverviewPage } from './pages/public/PortalOverviewPage';
 import { CitizenIntakePage } from './pages/CitizenIntakePage';
 import { CitizenTrackingPage } from './pages/CitizenTrackingPage';
 import { CitizenDashboardPage } from './pages/citizen/CitizenDashboardPage';
@@ -30,6 +32,7 @@ import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
+import { AdminPolicyManagementPage } from './pages/admin/AdminPolicyManagementPage';
 import { RecurringHotspotsPage } from './pages/shared/RecurringHotspotsPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -42,6 +45,7 @@ export function AppRoutes() {
           {/* Public Nanded District Landing & Account Pages */}
           <Route path="/" element={<NandedLandingPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/help" element={<CitizenHelpPage />} />
           <Route path="/faq" element={<CitizenHelpPage />} />
@@ -50,6 +54,7 @@ export function AppRoutes() {
           <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
           <Route path="/terms-of-use" element={<TermsOfUsePage />} />
           <Route path="/accessibility" element={<AccessibilityPage />} />
+          <Route path="/portal-overview" element={<PortalOverviewPage />} />
 
           {/* Portal 1: Citizen Portal */}
           <Route
@@ -161,6 +166,7 @@ export function AppRoutes() {
             <Route path="escalations" element={<AdminEscalationsPage />} />
             <Route path="audit-logs" element={<AdminAuditLogsPage />} />
             <Route path="staff" element={<AdminStaffPage />} />
+            <Route path="policies" element={<AdminPolicyManagementPage />} />
             <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" />} />
           </Route>
           <Route
@@ -203,6 +209,7 @@ export function AppRoutes() {
                 <Route path="escalations" element={<AdminEscalationsPage />} />
                 <Route path="audit-logs" element={<AdminAuditLogsPage />} />
                 <Route path="staff" element={<AdminStaffPage />} />
+                <Route path="policies" element={<AdminPolicyManagementPage />} />
                 <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" devPreview />} />
               </Route>
             </>

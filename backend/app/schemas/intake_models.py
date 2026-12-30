@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.intake_state import PolicyDecisionType, SupportedLanguage, UrgencyLevel
+from app.services.input_security_service import SecurityWarningOut
 
 
 class IntakeTextRequest(BaseModel):
@@ -38,6 +39,7 @@ class IntakeDraftFieldsOut(BaseModel):
     contact_preference: str = "portal"
     missing_fields: list[str] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
+    answers: dict[str, Any] | None = None
 
 
 class IntakeConfirmRequest(BaseModel):
@@ -102,6 +104,8 @@ class IntakeDraftResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
 
 
 class IntakeConfirmResponse(BaseModel):
@@ -140,9 +144,16 @@ class IntakeConfirmResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
     status_history: list[dict[str, Any]]
     notifications: list[dict[str, Any]]
     audit_events: list[dict[str, Any]]
+    policy_version_number: int = 1
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 class VoiceTranscriptionResponse(BaseModel):
@@ -155,3 +166,42 @@ class VoiceTranscriptionResponse(BaseModel):
     language_bcp47: Literal["mr-IN", "hi-IN", "en-IN"]
     confidence: float = Field(ge=0.0, le=1.0)
     provider: str = "gemini"
+
+
+class OfflineIntakeDraftPayload(BaseModel):
+    """Optional offline-edited draft metadata preserved during poor-connectivity capture."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    broad_location_taluka: str | None = Field(default=None, max_length=80)
+    broad_location_locality: str | None = Field(default=None, max_length=120)
+    urgency: UrgencyLevel | None = None
+    contact_preference: str | None = Field(default=None, max_length=32)
+    answers: dict[str, Any] | None = None
+
+
+class OfflineIntakeSyncRequest(BaseModel):
+    """Idempotent offline-queued grievance submission synced once connectivity returns."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_draft_id: str | None = Field(default=None, max_length=128)
+    text: str = Field(min_length=3, max_length=5000)
+    language_hint: SupportedLanguage = "en"
+    intake_mode: Literal["text", "voice"] = "text"
+    client_captured_at: datetime | None = None
+    confirmed: bool = True
+    draft: OfflineIntakeDraftPayload | None = None
+
+
+class OfflineIntakeSyncResponse(BaseModel):
+    """Structured sync receipt preserving offline capture time and replay detection."""
+
+    sync_status: Literal["SYNCED", "REPLAYED"]
+    replayed: bool
+    idempotency_key: str
+    client_captured_at: datetime | None = None
+    synced_at: datetime
+    confirmation: IntakeConfirmResponse

@@ -184,11 +184,24 @@ def _compute_next_escalation_target(
     *,
     now_utc: datetime,
     app_settings: Settings,
+    escalation_hours: str | None = None,
 ) -> tuple[str, datetime | None]:
+    sup_hours = float(app_settings.supervisor_escalation_sla_hours)
+    sen_hours = float(app_settings.senior_officer_escalation_sla_hours)
+    if escalation_hours:
+        parts = [p.strip() for p in escalation_hours.split("|")]
+        if len(parts) == 2:
+            try:
+                parsed_sup, parsed_sen = float(parts[0]), float(parts[1])
+                if parsed_sup > 0 and parsed_sen > 0:
+                    sup_hours, sen_hours = parsed_sup, parsed_sen
+            except ValueError:
+                pass
+
     if current_level == "DUTY_OFFICER":
-        return "SUPERVISOR", now_utc + timedelta(hours=float(app_settings.supervisor_escalation_sla_hours))
+        return "SUPERVISOR", now_utc + timedelta(hours=sup_hours)
     if current_level == "SUPERVISOR":
-        return "SENIOR_OFFICER", now_utc + timedelta(hours=float(app_settings.senior_officer_escalation_sla_hours))
+        return "SENIOR_OFFICER", now_utc + timedelta(hours=sen_hours)
     return "HUMAN_INTERVENTION", None
 
 
@@ -686,6 +699,7 @@ def review_citizen_dispute_decision(
                 prev_level,
                 now_utc=current_time,
                 app_settings=app_settings,
+                escalation_hours=grievance.escalation_hours,
             )
 
             if target_level == "HUMAN_INTERVENTION":
@@ -862,6 +876,7 @@ def escalate_grievance_on_missed_deadline(
             current_level,
             now_utc=now_utc,
             app_settings=app_settings,
+            escalation_hours=grievance.escalation_hours,
         )
 
         if next_level == "SUPERVISOR":

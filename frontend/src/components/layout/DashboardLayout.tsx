@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -6,6 +6,7 @@ import {
   BarChart3,
   Briefcase,
   Building2,
+  ChevronDown,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -23,6 +24,7 @@ import {
   SearchCheck,
   Shield,
   ShieldAlert,
+  Sliders,
   Sparkles,
   Sun,
   UserCheck,
@@ -48,7 +50,7 @@ import {
 import type { ActorType, BackendAuthMode, PortalId, StaffRole, SupportedLanguage } from '../../types/grievance';
 import { StaffLoginModal } from '../auth/StaffLoginModal';
 import { CelestialSkyOverlay } from '../common/CelestialDecor';
-import { MastermindBrandLockup, MastermindLogo } from '../common/BrandLogo';
+import { MastermindBrandLockup } from '../common/BrandLogo';
 import { NotificationCenter } from '../ui/NotificationCenter';
 import { PortalErrorBoundary } from '../ui/PortalErrorBoundary';
 
@@ -91,12 +93,14 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
     portal === 'admin';
   const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
-  const { theme, setTheme, toggleTheme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [portalMenuOpen, setPortalMenuOpen] = useState(false);
+  const portalMenuRef = useRef<HTMLDivElement>(null);
   const [authMode, setAuthMode] = useState<BackendAuthMode>('unknown');
   const [staffSession, setStaffSession] = useState<StoredStaffSession | null>(() =>
     getExplicitStaffSession()
@@ -107,49 +111,28 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
 
   useEffect(() => {
     setMobileOpen(false);
+    setPortalMenuOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!usesCivicShell) return;
-    const prefKey =
-      portal === 'citizen'
-        ? 'mastermind_citizen_theme_pref'
-        : portal === 'officer'
-          ? 'mastermind_officer_theme_pref'
-          : portal === 'department'
-            ? 'mastermind_department_theme_pref'
-            : portal === 'human-review'
-              ? 'mastermind_human_review_theme_pref'
-              : 'mastermind_admin_theme_pref';
-    try {
-      const pref = window.localStorage.getItem(prefKey);
-      if (pref !== 'dark') {
-        setTheme('light');
+    if (!portalMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !portalMenuRef.current?.contains(event.target)) {
+        setPortalMenuOpen(false);
       }
-    } catch {
-      setTheme('light');
-    }
-  }, [portal, usesCivicShell, setTheme]);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPortalMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [portalMenuOpen]);
 
   const handlePortalThemeToggle = () => {
-    if (usesCivicShell) {
-      const prefKey =
-        portal === 'citizen'
-          ? 'mastermind_citizen_theme_pref'
-          : portal === 'officer'
-            ? 'mastermind_officer_theme_pref'
-            : portal === 'department'
-              ? 'mastermind_department_theme_pref'
-              : portal === 'human-review'
-                ? 'mastermind_human_review_theme_pref'
-                : 'mastermind_admin_theme_pref';
-      const nextTheme = theme === 'dark' ? 'light' : 'dark';
-      try {
-        window.localStorage.setItem(prefKey, nextTheme);
-      } catch {
-        // Ignore storage errors
-      }
-    }
     toggleTheme();
   };
 
@@ -364,6 +347,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             end: true,
           },
           {
+            to: `${routePrefix}/admin/policies`,
+            label: language === 'mr' ? 'थेट धोरण व फॉर्म' : language === 'hi' ? 'लाइव नीति एवं फ़ॉर्म' : 'Live Policy & Schema',
+            icon: <Sliders className="h-4 w-4" />,
+            end: true,
+          },
+          {
             to: `${routePrefix}/admin/dashboard?view=assign`,
             label: t.portals.admin.nav.assign,
             icon: <UserCheck className="h-4 w-4" />,
@@ -438,7 +427,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
               brandName={t.brand.name}
               subtitle={portalMeta.shortName}
               size="xs"
-              showSubtitle
+              showSubtitle={portal !== 'admin' && portal !== 'officer' && portal !== 'citizen'}
               hideText={collapsed && !isDrawer}
             />
           </Link>
@@ -451,17 +440,10 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             >
               <X className="h-4 w-4" />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-label={collapsed ? t.shell.expandSidebar : t.shell.collapseSidebar}
-              className="hidden lg:inline-flex rounded-lg p-1.5 text-slate-500 hover:bg-indigo-50 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/15"
-            >
-              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-            </button>
-          )}
+          ) : null}
         </div>
+
+        <div aria-hidden="true" className="mx-1 border-t border-indigo-200/80 dark:border-violet-300/25" />
 
         {/* Active portal navigation */}
         <nav aria-label={portalMeta.name} className="space-y-1">
@@ -483,7 +465,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   aria-current={isExactMatch ? 'page' : undefined}
                   className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
                     isExactMatch
-                      ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
+                      ? 'bg-gradient-to-r from-sky-500 to-violet-600 text-white shadow-xs'
                       : 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                   }`}
                 >
@@ -501,7 +483,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
                     isActive
                       ? usesCivicShell
-                        ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700 dark:text-white'
+                        ? 'bg-gradient-to-r from-sky-500 to-violet-600 text-white shadow-xs'
                         : 'border border-indigo-300 bg-indigo-600 text-white shadow-sm dark:border-violet-300/40 dark:bg-gradient-to-r dark:from-[#818CF8]/30 dark:to-[#A78BFA]/25 dark:text-[#F5F3FF]'
                       : usesCivicShell
                         ? 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
@@ -516,36 +498,6 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           })}
         </nav>
 
-        {/* Portal Switcher: visible only when actor has multiple authorized portals (or dev preview) */}
-        {(isDevPreview || portalSwitchItems.length > 1) && (
-          <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-            {(!collapsed || isDrawer) && (
-              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
-                {t.shell.portalSwitcher}
-              </p>
-            )}
-            <div className="space-y-1">
-              {portalSwitchItems.map((p) => {
-                const active = p.id === portal;
-                return (
-                  <Link
-                    key={p.id}
-                    to={p.to}
-                    title={p.label}
-                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
-                      active
-                        ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
-                        : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
-                    }`}
-                  >
-                    <span className="shrink-0">{p.icon}</span>
-                    {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Sidebar footer: technical status (non-civic staff only) + compact session controls */}
@@ -563,9 +515,9 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                 <span
                   className={`h-2 w-2 rounded-full ${
                     backendOnline
-                      ? 'bg-emerald-500'
+                      ? 'bg-indigo-500'
                       : isDemoPreviewEnabled()
-                        ? 'bg-amber-400'
+                        ? 'bg-violet-400'
                         : 'bg-rose-500'
                   }`}
                 />
@@ -586,14 +538,14 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         {(!collapsed || isDrawer) && (
           <div className="space-y-1.5">
             {isDevPreview ? (
-              <div className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-100">
+              <div className="rounded-xl border border-violet-300/70 bg-violet-50 px-3 py-2 text-[11px] text-violet-900 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-100">
                 <p className="font-bold uppercase tracking-wider">DEV VISUAL PREVIEW</p>
                 <p className="mt-0.5 text-[10px] opacity-85">
                   Local-only UI inspection using sample preview data. Production auth remains enforced.
                 </p>
                 <Link
                   to="/"
-                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-950/50 dark:text-amber-100"
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-violet-900 hover:bg-violet-100 dark:border-violet-400/40 dark:bg-violet-950/50 dark:text-violet-100"
                 >
                   Exit Preview
                 </Link>
@@ -607,11 +559,13 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                 }`}
               >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-teal-800 dark:text-teal-300">
+                  <p className="truncate font-semibold text-violet-700 dark:text-violet-300">
                     {t.auth.signedInBadgePrefix} {staffSession.actorId}
                   </p>
                   <p className="truncate text-[10px] text-slate-600 dark:text-slate-300">
-                    {t.auth.roleLabels[staffSession.role]}
+                    {staffSession.actorId.toLowerCase().startsWith('collector_')
+                      ? 'Collector'
+                      : t.auth.roleLabels[staffSession.role]}
                     {staffSession.departmentId ? ` · ${staffSession.departmentId}` : ''}
                   </p>
                 </div>
@@ -621,8 +575,8 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   aria-label={t.auth.signOutBtn}
                   className={`rounded-lg border p-1.5 transition ${
                     usesCivicShell
-                      ? 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                      : 'border-indigo-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200'
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-rose-300/35 dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-rose-300/55 dark:hover:bg-[#3A1B30]'
+                      : 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-[#6F4B62] dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-[#95677F] dark:hover:bg-[#3A1B30]'
                   }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -637,7 +591,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                 }`}
               >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-teal-800 dark:text-teal-300">
+                  <p className="truncate font-semibold text-violet-700 dark:text-violet-300">
                     {t.auth.citizenSessionBadge}
                   </p>
                   <p className="truncate font-mono text-[10px] text-slate-600 dark:text-slate-300">
@@ -650,8 +604,8 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   aria-label={t.auth.signOutBtn}
                   className={`rounded-lg border p-1.5 transition ${
                     usesCivicShell
-                      ? 'border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                      : 'border-indigo-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:text-[#D8DCEB] dark:hover:bg-rose-950/50 dark:hover:text-rose-200'
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-rose-300/35 dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-rose-300/55 dark:hover:bg-[#3A1B30]'
+                      : 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-[#6F4B62] dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-[#95677F] dark:hover:bg-[#3A1B30]'
                   }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -682,7 +636,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
     >
       {!usesCivicShell && <CelestialSkyOverlay />}
 
-      <div className="relative z-10 flex min-h-screen">
+      <div className="relative z-10 flex h-screen overflow-hidden">
         {/* Desktop Persistent Sidebar */}
         <aside
           className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r transition-all duration-200 ${
@@ -691,7 +645,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
               : 'border-indigo-200/75 bg-white/80 backdrop-blur-md dark:border-violet-400/20 dark:bg-[#0E132E]/88'
           } ${collapsed ? 'lg:w-20' : 'lg:w-68'}`}
         >
-          <div className="sticky top-0 h-screen overflow-y-auto midnights-scroll">
+          <div className="h-screen overflow-y-auto midnights-scroll">
             {sidebarContent(false)}
           </div>
         </aside>
@@ -716,7 +670,7 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
         )}
 
         {/* Workspace Column */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-y-auto midnights-scroll">
           {/* Top Header */}
           <header
             className={`sticky top-0 z-30 border-b px-4 py-3 sm:px-6 ${
@@ -727,6 +681,19 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
           >
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setCollapsed((c) => !c)}
+                  aria-label={collapsed ? t.shell.expandSidebar : t.shell.collapseSidebar}
+                  title={collapsed ? t.shell.expandSidebar : t.shell.collapseSidebar}
+                  className={`hidden rounded-xl border p-2 lg:inline-flex ${
+                    usesCivicShell
+                      ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                      : 'border-indigo-200 bg-white/85 text-slate-600 hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-violet-500/15'
+                  }`}
+                >
+                  {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileOpen(true)}
@@ -747,36 +714,95 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                   >
                     {portalMeta.name}
                   </p>
-                  <p
-                    className={`hidden truncate text-[11px] sm:block ${
-                      usesCivicShell ? 'text-slate-500 dark:text-slate-400' : 'text-slate-600 dark:text-[#D8DCEB]/75'
-                    }`}
-                  >
-                    {portalMeta.subtitle}
-                  </p>
+                  {portal !== 'admin' && portal !== 'officer' && portal !== 'citizen' && (
+                    <p
+                      className={`hidden truncate text-[11px] sm:block ${
+                        usesCivicShell ? 'text-slate-500 dark:text-slate-400' : 'text-slate-600 dark:text-[#D8DCEB]/75'
+                      }`}
+                    >
+                      {portalMeta.subtitle}
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {/* Fast portal switcher, kept in the fixed header for long sidebars. */}
+                {(isDevPreview || portalSwitchItems.length > 1) && (
+                  <div className="relative" ref={portalMenuRef}>
+                    <button
+                      type="button"
+                      id="header-portal-switcher"
+                      aria-label={t.shell.portalSwitcher}
+                      aria-haspopup="listbox"
+                      aria-expanded={portalMenuOpen}
+                      onClick={() => setPortalMenuOpen((open) => !open)}
+                      className={`inline-flex max-w-40 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:max-w-52 ${
+                        usesCivicShell
+                          ? 'border-slate-200 bg-white text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+                          : 'border-indigo-200 bg-white/85 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15'
+                      }`}
+                    >
+                      <span className="truncate">{portalSwitchItems.find((item) => item.id === portal)?.label}</span>
+                      <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${portalMenuOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    {portalMenuOpen && (
+                      <div
+                        role="listbox"
+                        aria-labelledby="header-portal-switcher"
+                        className={`absolute right-0 top-full z-50 mt-2 max-h-[min(60vh,22rem)] min-w-48 overflow-y-auto rounded-xl border p-1.5 shadow-xl ${
+                          usesCivicShell
+                            ? 'border-slate-200 bg-white text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                            : 'border-indigo-200 bg-white text-[#0B1026] dark:border-violet-400/30 dark:bg-[#171B3D] dark:text-[#F5F3FF]'
+                        }`}
+                      >
+                        {portalSwitchItems.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="option"
+                            aria-selected={item.id === portal}
+                            onClick={() => {
+                              setPortalMenuOpen(false);
+                              navigate(item.to);
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs transition ${
+                              item.id === portal
+                                ? 'bg-indigo-50 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
+                                : 'text-inherit hover:bg-slate-100 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            <span className="shrink-0">{item.icon}</span>
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Language Switcher */}
                 <label className="sr-only" htmlFor="header-language-select">
                   {t.nav.languageLabel}
                 </label>
-                <select
-                  id="header-language-select"
-                  aria-label={t.nav.languageLabel}
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold focus:outline-none ${
-                    usesCivicShell
-                      ? 'border-slate-200 bg-white text-[#0F172A] focus:border-teal-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-                      : 'border-indigo-200 bg-white/85 text-[#0B1026] focus:border-violet-400 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]'
-                  }`}
-                >
-                  <option value="en">EN</option>
-                  <option value="mr">मराठी</option>
-                  <option value="hi">हिन्दी</option>
-                </select>
+                <div className="relative">
+                  <select
+                    id="header-language-select"
+                    aria-label={t.nav.languageLabel}
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+                    className={`appearance-none rounded-xl border px-2.5 py-1.5 pr-9 text-xs font-semibold focus:outline-none ${
+                      usesCivicShell
+                        ? 'border-slate-200 bg-white text-[#0F172A] focus:border-violet-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                        : 'border-indigo-200 bg-white/85 text-[#0B1026] focus:border-violet-400 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF]'
+                    }`}
+                  >
+                    <option value="en">EN</option>
+                    <option value="mr">मराठी</option>
+                    <option value="hi">हिन्दी</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+                </div>
 
                 {/* Theme Toggle */}
                 <button
@@ -790,7 +816,11 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                       : 'border-indigo-200 bg-white/85 text-[#0B1026] hover:bg-indigo-50 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#F5F3FF] dark:hover:bg-violet-500/15'
                   }`}
                 >
-                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+                  {theme === 'dark' ? (
+                    <Sun className="h-4 w-4 text-sky-500 dark:text-sky-300" />
+                  ) : (
+                    <Moon className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                  )}
                 </button>
 
                 {/* Notifications */}
@@ -803,8 +833,8 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
                     onClick={handleSignOut}
                     className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                       usesCivicShell
-                        ? 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                        : 'border-indigo-200 bg-white/85 text-slate-700 hover:bg-rose-50 hover:text-rose-700 dark:border-violet-400/25 dark:bg-[#171B3D]/90 dark:text-[#D8DCEB] dark:hover:bg-rose-950/40 dark:hover:text-rose-200'
+                        ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-rose-300/35 dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-rose-300/55 dark:hover:bg-[#3A1B30]'
+                        : 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-400 hover:bg-rose-100 dark:border-[#6F4B62] dark:bg-[#2A1425] dark:text-[#F3C4D4] dark:hover:border-[#95677F] dark:hover:bg-[#3A1B30]'
                     }`}
                   >
                     <LogOut className="h-3.5 w-3.5" />
@@ -820,32 +850,6 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             <PortalErrorBoundary>{children ?? <Outlet />}</PortalErrorBoundary>
           </main>
 
-          {/* Footer */}
-          <footer
-            className={`border-t px-4 py-4 text-xs sm:px-6 ${
-              usesCivicShell
-                ? 'border-slate-200 bg-white/60 text-slate-600 dark:border-slate-800 dark:bg-[#0F172A]/60 dark:text-slate-400'
-                : 'border-indigo-200/70 text-slate-600 dark:border-violet-400/15 dark:text-[#D8DCEB]/70'
-            }`}
-          >
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MastermindLogo className="h-5 w-5 shrink-0" />
-                <span
-                  className={
-                    usesCivicShell
-                      ? 'font-bold text-[#0F172A] dark:text-white'
-                      : "mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] font-bold"
-                  }
-                >
-                  {t.brand.name}
-                </span>
-                <span>·</span>
-                <span>{t.shell.districtSeal}</span>
-              </div>
-              <p className="text-[11px]">{t.brand.tagline}</p>
-            </div>
-          </footer>
         </div>
       </div>
 

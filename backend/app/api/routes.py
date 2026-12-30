@@ -6,7 +6,7 @@ logger = logging.getLogger("mastermind.api")
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import case, func, inspect as sa_inspect, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, settings
@@ -29,6 +29,7 @@ from app.db.models import (
     AuditEvent,
     CategoryMaster,
     CitizenAccount,
+    CitizenFollowUp,
     Department,
     Escalation,
     EscalationEvent,
@@ -51,6 +52,7 @@ from app.schemas.api_models import (
     CitizenLoginRequest,
     CitizenRegisterRequest,
     CitizenRegisterResponse,
+    CitizenResponseOut,
     CitizenSessionRequest,
     CreateGrievanceRequest,
     DepartmentOut,
@@ -83,6 +85,18 @@ from app.schemas.api_models import (
     TokenResponse,
     UpdateStatusRequest,
 )
+from app.schemas.policy_models import SupplementMissingInfoRequest
+from app.schemas.silent_citizen_models import (
+    CitizenResponseRequest,
+    SilentCitizenSweepSummaryOut,
+)
+from app.services.live_policy_service import supplement_grievance_missing_fields
+from app.services.silent_citizen_service import (
+    list_silent_follow_up_cases,
+    run_periodic_silent_citizen_sweep,
+    serialize_follow_up as _serialize_follow_up_row,
+    submit_citizen_clarification_response,
+)
 from app.services.audit_service import write_audit_event
 from app.services.cache_service import (
     get_cache_metrics,
@@ -108,6 +122,10 @@ from app.services.grievance_service import (
     link_grievances_to_incident,
     record_human_review_decision_tx,
     update_grievance_status,
+)
+from app.services.input_security_service import (
+    inspect_untrusted_input,
+    record_security_audit_event,
 )
 from app.services.llm_client import get_ai_telemetry_snapshot
 from app.services.notification_service import (
@@ -202,6 +220,16 @@ def _serialize_grievances_batch(
     ).all():
         esc_events_by_gid[esc_row.grievance_id].append(esc_row)
 
+    follow_ups_by_gid: dict[str, list[CitizenFollowUp]] = {gid: [] for gid in gids}
+    bind = db.get_bind()
+    if bind is not None and sa_inspect(bind).has_table("citizen_follow_ups"):
+        for fu_row in db.scalars(
+            select(CitizenFollowUp)
+            .where(CitizenFollowUp.grievance_id.in_(gids))
+            .order_by(CitizenFollowUp.created_at.asc())
+        ).all():
+            follow_ups_by_gid[fu_row.grievance_id].append(fu_row)
+
     precedents_map = build_precedents_payload_batch(db, grievance_ids=gids, actor_type=actor_type)
     duplicates_map = build_duplicate_candidates_payload_batch(db, grievances=grievances, actor_type=actor_type)
     sla_map = build_sla_prediction_payload_batch(
@@ -254,6 +282,19 @@ def _serialize_grievances_batch(
                 policy_decision=grievance.policy_decision,
                 policy_reason_codes=json.loads(grievance.policy_reason_codes_json),
                 auto_close_blocked=grievance.sensitive,
+                policy_version_number=int(grievance.policy_version_number or 1),
+                policy_history=json.loads(grievance.policy_history_json or "[]"),
+                answers=(
+                    {
+                        str(k): redact_sensitive_text(should_mask, str(v)) if should_mask else v
+                        for k, v in json.loads(grievance.answers_json or "{}").items()
+                    }
+                    if grievance.answers_json
+                    else {}
+                ),
+                missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+                evidence_mode=grievance.evidence_mode,
+                escalation_hours=grievance.escalation_hours,
                 root_incident_id=grievance.root_incident_id,
                 created_at=grievance.created_at,
                 due_at=grievance.due_at,
@@ -267,6 +308,15 @@ def _serialize_grievances_batch(
                 escalation_level=grievance.escalation_level or "DUTY_OFFICER",
                 reopened_count=int(grievance.reopened_count or 0),
                 human_intervention_required=bool(grievance.human_intervention_required),
+                waiting_for_citizen_since=getattr(grievance, "waiting_for_citizen_since", None),
+                citizen_last_responded_at=getattr(grievance, "citizen_last_responded_at", None),
+                follow_up_stage=int(getattr(grievance, "follow_up_stage", 0) or 0),
+                next_follow_up_at=getattr(grievance, "next_follow_up_at", None),
+                silence_status=str(getattr(grievance, "silence_status", "NONE") or "NONE"),
+                follow_ups=[
+                    _serialize_follow_up_row(fu, should_mask=should_mask)
+                    for fu in follow_ups_by_gid[grievance.grievance_id]
+                ],
                 disputes=[
                     _serialize_dispute(d, grievance, should_mask=should_mask)
                     for d in disputes_by_gid[grievance.grievance_id]
@@ -281,7 +331,11 @@ def _serialize_grievances_batch(
                         from_status=r.from_status,
                         to_status=r.to_status,
                         actor_type=r.actor_type,
-                        actor_id=r.actor_id,
+                        actor_id=(
+                            "Identity Masked (Policy Protected)"
+                            if (should_mask and r.actor_type == "CITIZEN")
+                            else r.actor_id
+                        ),
                         note=redact_sensitive_text(should_mask, r.note),
                         created_at=r.created_at,
                     )
@@ -1248,12 +1302,75 @@ def create_grievance_endpoint(
         ai_summary=payload.ai_summary,
         agent_name=payload.agent_name,
         model_version=payload.model_version,
+        answers=payload.answers,
+        app_settings=active_settings,
     )
     try:
         sla_res = predict_sla_breach(db, grievance=grievance, model_path=active_settings.sla_model_path)
         persist_sla_prediction_and_escalation(db, grievance=grievance, prediction=sla_res, commit_audit=True)
     except Exception:
         db.rollback()
+    return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
+
+
+@router.post("/grievances/{id_or_ref}/citizen-response", response_model=CitizenResponseOut)
+def submit_citizen_response_endpoint(
+    id_or_ref: str,
+    payload: CitizenResponseRequest,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> CitizenResponseOut:
+    """Accept an owning citizen's clarification response and safely resume WAITING_FOR_CITIZEN."""
+    active_settings = _resolve_runtime_settings(request)
+    outcome = submit_citizen_clarification_response(
+        db,
+        id_or_ref=id_or_ref,
+        payload=payload,
+        actor=actor,
+        idempotency_key=idempotency_key,
+        app_settings=active_settings,
+    )
+    serialized = _serialize_grievance(
+        db,
+        outcome.grievance,
+        actor,
+        model_path=active_settings.sla_model_path,
+    )
+    should_mask = _should_mask_for_actor(outcome.grievance, actor)
+    return CitizenResponseOut(
+        grievance=serialized,
+        follow_up=(
+            _serialize_follow_up_row(outcome.follow_up, should_mask=should_mask)
+            if outcome.follow_up is not None
+            else None
+        ),
+        replayed=outcome.replayed,
+        previous_status=outcome.previous_status,
+        new_status=outcome.new_status,
+        resumed=outcome.resumed,
+        security_warnings=outcome.security_warnings,
+    )
+
+
+@router.post("/grievances/{id_or_ref}/supplement", response_model=GrievanceDetailOut)
+def supplement_grievance_endpoint(
+    id_or_ref: str,
+    payload: SupplementMissingInfoRequest,
+    request: Request,
+    actor: ActorContext = Depends(require_roles("CITIZEN")),
+    db: Session = Depends(get_db),
+) -> GrievanceDetailOut:
+    """Allow the owning citizen to submit newly requested policy fields on an open grievance."""
+    active_settings = _resolve_runtime_settings(request)
+    grievance = supplement_grievance_missing_fields(
+        db,
+        id_or_ref=id_or_ref,
+        answers=payload.answers,
+        actor=actor,
+        app_settings=active_settings,
+    )
     return _serialize_grievance(db, grievance, actor, model_path=active_settings.sla_model_path)
 
 
@@ -1313,6 +1430,37 @@ def list_grievances(
     response.headers["X-Has-More"] = "true" if has_more else "false"
     response.headers["X-Limit"] = str(limit)
     response.headers["X-Offset"] = str(offset)
+    return _serialize_grievances_batch(
+        db,
+        rows,
+        actor,
+        model_path=active_settings.sla_model_path,
+    )
+
+
+@router.get("/grievances/silent-followups", response_model=list[GrievanceDetailOut])
+def list_silent_citizen_followups_endpoint(
+    request: Request,
+    silence_status: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    actor: ActorContext = Depends(require_roles("OFFICER", "SUPERVISOR", "HUMAN_REVIEWER")),
+    db: Session = Depends(get_db),
+) -> list[GrievanceDetailOut]:
+    """List WAITING_FOR_CITIZEN and silent-follow-up tracked grievances scoped to staff RBAC."""
+    active_settings = _resolve_runtime_settings(request)
+    if actor.actor_type == "OFFICER" and active_settings.is_production() and not actor.department_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="OFFICER_DEPARTMENT_SCOPE_REQUIRED: Officer account lacks an authorized department assignment.",
+        )
+    rows = list_silent_follow_up_cases(
+        db,
+        actor=actor,
+        silence_status=silence_status,
+        limit=limit,
+        offset=offset,
+    )
     return _serialize_grievances_batch(
         db,
         rows,
@@ -2029,14 +2177,29 @@ def query_rag_precedents(
 ) -> list[dict[str, object]]:
     """Retrieve local TF-IDF ChromaDB advisory precedents with strict citizen privacy filtering."""
     active_settings = _resolve_runtime_settings(request)
+    query_sec = inspect_untrusted_input(query, source="CITIZEN_TEXT")
+    safe_query = query_sec.sanitized_text.strip() or query
+    if query_sec.adversarial_detected:
+        record_security_audit_event(
+            db,
+            assessment=query_sec,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            entity_type="rag_query",
+            entity_id=actor.session_id or actor.actor_id,
+            agent_name="rag_security_guard",
+            output_ref="QUERY_SANITIZED",
+        )
     items = retrieve_historical_precedents(
-        query_text=query,
+        query_text=safe_query,
         db=db,
         category_id=category_id,
         top_k=top_k,
         redact_for_citizen=(actor.actor_type == "CITIZEN"),
         persist_directory=active_settings.chroma_persist_directory,
     )
+    if query_sec.adversarial_detected or any(item.injection_filtered for item in items):
+        db.commit()
     return [item.model_dump() for item in items]
 
 
@@ -2082,6 +2245,23 @@ def trigger_sla_sweep(
         escalation_hours=active_settings.sla_escalation_hours,
     )
     return SlaSweepSummaryOut(**summary)
+
+
+@router.post("/dashboard/silent-citizens/sweep", response_model=SilentCitizenSweepSummaryOut)
+def trigger_silent_citizen_sweep(
+    request: Request,
+    actor: ActorContext = Depends(require_roles("SUPERVISOR", "AI_SYSTEM")),
+    db: Session = Depends(get_db),
+) -> SilentCitizenSweepSummaryOut:
+    """Trigger an authorized idempotent silent-citizen reminder sweep cleanly."""
+    if actor.actor_type == "SUPERVISOR" and actor.department_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="DISTRICT_ADMIN_REQUIRED: District-wide follow-up sweep requires District Administrator authorization.",
+        )
+    active_settings = _resolve_runtime_settings(request)
+    summary = run_periodic_silent_citizen_sweep(db, app_settings=active_settings)
+    return SilentCitizenSweepSummaryOut(**summary)
 
 
 def _should_mask_for_actor(grievance: Grievance, actor: ActorContext | None) -> bool:

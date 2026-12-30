@@ -196,7 +196,7 @@ export function AdminEscalationsPage() {
       render: (r) => (
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
-          className="font-mono text-xs font-bold text-[#0F766E] hover:underline"
+          className="font-mono text-xs font-bold text-[#6554D0] hover:underline"
         >
           {r.public_reference}
         </Link>
@@ -256,7 +256,7 @@ export function AdminEscalationsPage() {
       sortValue: (r) => (r.acknowledged ? 1 : 0),
       render: (r) =>
         r.acknowledged ? (
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
             <CheckCircle2 className="h-3.5 w-3.5" />
             {t.adminPortal.ackStatusAcked}
           </span>
@@ -264,7 +264,7 @@ export function AdminEscalationsPage() {
           <button
             type="button"
             onClick={() => void handleAck(r.escalation_id)}
-            className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1E293B] dark:bg-teal-700"
+            className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1E293B] dark:bg-violet-700"
           >
             {t.supervisor.acknowledgeBtn}
           </button>
@@ -280,7 +280,7 @@ export function AdminEscalationsPage() {
       render: (r) => (
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
-          className="font-mono text-xs font-bold text-[#0F766E] hover:underline"
+          className="font-mono text-xs font-bold text-[#6554D0] hover:underline"
         >
           {r.public_reference}
         </Link>
@@ -362,7 +362,7 @@ export function AdminEscalationsPage() {
               type="button"
               disabled={sweeping}
               onClick={() => void handleSweep()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${sweeping ? 'animate-spin' : ''}`} />
               {sweeping ? t.supervisor.runningSlaSweep : t.supervisor.runSlaSweepBtn}
@@ -376,7 +376,7 @@ export function AdminEscalationsPage() {
             onClick={() => setSearchParams({})}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'sla'
-                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
@@ -387,7 +387,7 @@ export function AdminEscalationsPage() {
             onClick={() => setSearchParams({ view: 'alerts' })}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'alerts'
-                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
@@ -424,7 +424,7 @@ export function AdminEscalationsPage() {
 
       {/* Command KPI strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-500 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-violet-500 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
             <Clock className="h-3.5 w-3.5" /> Approaching
           </p>
@@ -444,11 +444,11 @@ export function AdminEscalationsPage() {
           <p className="text-[11px] font-semibold text-slate-500">Overdue</p>
           <p className="mt-1 text-xl font-bold text-rose-800">{slaSummary.overdue}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
             <AlertTriangle className="h-3.5 w-3.5" /> Unacknowledged
           </p>
-          <p className="mt-1 text-xl font-bold text-[#0F766E]">{slaSummary.unacked}</p>
+          <p className="mt-1 text-xl font-bold text-[#6554D0]">{slaSummary.unacked}</p>
         </div>
       </div>
 
@@ -487,7 +487,7 @@ export function AdminEscalationsPage() {
       {sweepSummary && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+          className="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-3 text-xs text-indigo-900"
         >
           Scanned {sweepSummary.scanned_count} · Warnings {sweepSummary.warning_count} · Created{' '}
           {sweepSummary.new_escalations_created} · Overdue {sweepSummary.overdue_count}
@@ -564,7 +564,7 @@ export function AdminEscalationsPage() {
                       <tr key={w.department_id}>
                         <td className="py-2 pr-3 font-semibold">{w.department_name}</td>
                         <td className="px-3 py-2">{w.open_cases}</td>
-                        <td className="px-3 py-2 font-semibold text-[#B45309]">{w.at_risk_cases}</td>
+                        <td className="px-3 py-2 font-semibold text-[#6D28D9]">{w.at_risk_cases}</td>
                         <td className="px-3 py-2 font-semibold text-rose-700">{w.overdue_cases}</td>
                         <td className="py-2 pl-3">{w.human_review_cases}</td>
                       </tr>

@@ -3,12 +3,14 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from typing import Any
+
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, settings
 from app.core.security import ActorContext
 from app.db.models import (
     CaseLink,
@@ -35,7 +37,8 @@ from app.services.notification_service import (
     emit_department_assignment_notification,
     send_mock_notification,
 )
-from app.services.policy_service import evaluate_category_policy, redact_sensitive_text
+from app.services.live_policy_service import evaluate_effective_category_policy, sanitize_untrusted_answers
+from app.services.policy_service import redact_sensitive_text
 
 ALLOWED_STATUS_TRANSITIONS: dict[str, set[str]] = {
     "DRAFT": {"SUBMITTED"},
@@ -102,6 +105,8 @@ def create_confirmed_grievance(
     ai_summary: str | None = None,
     agent_name: str | None = None,
     model_version: str | None = None,
+    answers: dict[str, Any] | None = None,
+    app_settings: Settings = settings,
 ) -> Grievance:
     """Create a grievance after explicit citizen confirmation and deterministic policy evaluation."""
     if not citizen_confirmed:
@@ -115,7 +120,24 @@ def create_confirmed_grievance(
         if existing is not None:
             return existing
 
-    policy = evaluate_category_policy(db, category_id=category_id, confidence=confidence)
+    sanitized_answers, _ans_sec = sanitize_untrusted_answers(answers, source="CONFIRMATION_DRAFT")
+    policy, missing_items = evaluate_effective_category_policy(
+        db,
+        category_id=category_id,
+        taluka=broad_location_taluka,
+        confidence=confidence,
+        answers=sanitized_answers,
+        app_settings=app_settings,
+    )
+    if sanitized_answers is not None and missing_items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "POLICY_REQUIRED_FIELDS_INVALID: Additional required policy fields are missing or invalid "
+                f"({', '.join(str(m.get('field_id') or '') for m in missing_items)})."
+            ),
+        )
+    clean_answers = {str(k).strip(): v for k, v in (sanitized_answers or {}).items() if v is not None}
     now = datetime.now(timezone.utc)
     due_at = now + timedelta(days=policy.sla_days) if policy.sla_days else None
     initial_status = "HUMAN_REVIEW" if policy.human_review_required else "ASSIGNED"
@@ -141,6 +163,12 @@ def create_confirmed_grievance(
         identity_hiding=policy.identity_hiding,
         policy_decision=policy.decision,
         policy_reason_codes_json=json.dumps(policy.reason_codes),
+        policy_version_number=policy.policy_version_number,
+        policy_history_json="[]",
+        answers_json=json.dumps(clean_answers),
+        missing_required_fields_json=json.dumps(missing_items),
+        evidence_mode=policy.evidence_mode,
+        escalation_hours=policy.escalation_hours,
         citizen_confirmed_at=now,
         created_at=now,
         due_at=due_at,
@@ -481,6 +509,120 @@ def update_grievance_status(
                     detail="HUMAN_REVIEW_APPROVAL_REQUIRED: Record an authorized human-review approval before resolving.",
                 )
 
+            # Extension 04: Mandatory field-verification gate (runs inside same locked Grievance TX)
+            if new_status in SENSITIVE_BLOCKED_STATUSES:
+                from sqlalchemy import inspect as sa_inspect
+                from app.db.models import FieldVerification, GrievanceEvidence
+                from app.services.evidence_policy import normalize_evidence_mode
+                from app.services.field_verification_orm import SqlAlchemyEvidenceRepository
+                from app.services.field_verification_service import FieldVerificationService
+                from app.services.field_verification_wiring import actor_context_to_ref, resolve_policy_from_db
+
+                e04_policy = resolve_policy_from_db(db, grievance)
+                effective_e04_mode, e04_mode_fallback = normalize_evidence_mode(
+                    e04_policy.evidence_mode,
+                    policy_version=e04_policy.policy_version,
+                )
+                requires_e04_gate_by_policy = (
+                    effective_e04_mode == "before_after"
+                    or e04_mode_fallback
+                    or e04_policy.policy_version.strip().upper() == "UNKNOWN"
+                )
+
+                bind = db.get_bind()
+                has_e04_tables = bind is not None and all(
+                    sa_inspect(bind).has_table(t)
+                    for t in ("grievance_evidence", "field_verifications", "field_evidence_approvals")
+                )
+                if not has_e04_tables:
+                    if requires_e04_gate_by_policy:
+                        write_audit_event(
+                            db,
+                            actor_type=actor.actor_type,
+                            actor_id=actor.actor_id,
+                            agent_name=agent_name,
+                            model_version=model_version,
+                            action="ATTEMPT_RESOLVE_BLOCKED_FIELD_VERIFICATION_SCHEMA_UNAVAILABLE",
+                            entity_type="grievance",
+                            entity_id=grievance.grievance_id,
+                            confidence=confidence,
+                            reasoning_summary=(
+                                f"Blocked {new_status} transition because active policy "
+                                f"({e04_policy.policy_version}/{e04_policy.evidence_mode}) requires field "
+                                "verification, but Extension 04 tables are missing on this database."
+                            ),
+                            policy_rule="E04_SCHEMA_UNAVAILABLE",
+                            input_ref=grievance.status,
+                            output_ref=new_status,
+                            result="BLOCKED",
+                        )
+                        db.commit()
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=(
+                                "FIELD_VERIFICATION_SCHEMA_UNAVAILABLE: Mandatory before/after field "
+                                "verification tables are not migrated on this database. Resolution is "
+                                "blocked until the Extension 04 schema migration is applied."
+                            ),
+                        )
+                else:
+                    has_any_ev = (
+                        db.scalar(
+                            select(GrievanceEvidence.evidence_id)
+                            .where(GrievanceEvidence.grievance_id == grievance.grievance_id)
+                            .limit(1)
+                        )
+                        is not None
+                    )
+                    has_any_ver = (
+                        db.scalar(
+                            select(FieldVerification.verification_id)
+                            .where(FieldVerification.grievance_id == grievance.grievance_id)
+                            .limit(1)
+                        )
+                        is not None
+                    )
+                    if requires_e04_gate_by_policy or has_any_ev or has_any_ver:
+                        e04_repo = SqlAlchemyEvidenceRepository(session=db, use_app_models=True)
+                        # Storage unused during read-only gate check.
+                        e04_svc = FieldVerificationService(repository=e04_repo, storage=None)  # type: ignore[arg-type]
+                        gate = e04_svc.evaluate_resolution_gate(
+                            grievance_id=grievance.grievance_id,
+                            policy=e04_policy,
+                            actor=actor_context_to_ref(actor),
+                        )
+                        if not gate.allowed:
+                            write_audit_event(
+                                db,
+                                actor_type=actor.actor_type,
+                                actor_id=actor.actor_id,
+                                agent_name=agent_name,
+                                model_version=model_version,
+                                action="ATTEMPT_RESOLVE_BLOCKED_FIELD_VERIFICATION",
+                                entity_type="grievance",
+                                entity_id=grievance.grievance_id,
+                                confidence=confidence,
+                                reasoning_summary=gate.message,
+                                policy_rule=gate.blocking_reason_code or "E04_FIELD_VERIFICATION_GATE",
+                                input_ref=grievance.status,
+                                output_ref=new_status,
+                                result="BLOCKED",
+                            )
+                            db.commit()
+                            http_code = (
+                                status.HTTP_403_FORBIDDEN
+                                if (
+                                    actor.actor_type == "AI_SYSTEM"
+                                    or gate.requires_human_review
+                                    or gate.blocking_reason_code == "SENSITIVE_POLICY_RESTRICTION_ACTIVE"
+                                )
+                                else status.HTTP_409_CONFLICT
+                            )
+                            raise HTTPException(
+                                status_code=http_code,
+                                detail=f"{gate.blocking_reason_code}: {gate.message}",
+                            )
+
             old_status = grievance.status
             allowed_next = ALLOWED_STATUS_TRANSITIONS.get(old_status, set())
             if new_status != old_status and new_status not in allowed_next:
@@ -546,6 +688,14 @@ def update_grievance_status(
 
             now = datetime.now(timezone.utc)
             grievance.status = new_status
+            from app.services.silent_citizen_service import sync_waiting_for_citizen_metadata
+
+            sync_waiting_for_citizen_metadata(
+                grievance,
+                old_status=old_status,
+                new_status=new_status,
+                now=now,
+            )
             grievance.version = int(grievance.version) + 1
             if new_status in SENSITIVE_BLOCKED_STATUSES:
                 if grievance.resolved_at is None:
@@ -846,6 +996,14 @@ def record_human_review_decision_tx(
             old_status = grievance.status
             if target_status != old_status and target_status in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
                 grievance.status = target_status
+                from app.services.silent_citizen_service import sync_waiting_for_citizen_metadata
+
+                sync_waiting_for_citizen_metadata(
+                    grievance,
+                    old_status=old_status,
+                    new_status=target_status,
+                    now=now,
+                )
                 grievance.version = int(grievance.version) + 1
                 db.add(
                     StatusHistory(

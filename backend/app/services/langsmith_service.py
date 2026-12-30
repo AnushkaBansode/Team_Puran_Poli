@@ -23,6 +23,7 @@ from app.agents.language_agent import (
     mask_text_for_external_llm,
 )
 from app.core.config import Settings, settings
+from app.services.input_security_service import inspect_untrusted_input
 
 logger = logging.getLogger(__name__)
 
@@ -238,16 +239,26 @@ class LangSmithTraceManager:
             existing_sensitive=existing_sensitive,
             existing_identity_hiding=existing_identity_hiding,
         )
-        is_protected = screened_sensitive or screened_identity or (
+        screened_sec = inspect_untrusted_input(text_for_screening, source="CITIZEN_TEXT")
+        is_adversarial = bool(
+            screened_sec.adversarial_detected
+            or (initial_state_snapshot is not None and initial_state_snapshot.get("adversarial_detected"))
+        )
+        is_protected = screened_sensitive or screened_identity or is_adversarial or (
             initial_state_snapshot is not None and should_disable_external_tracing(initial_state_snapshot)
         )
 
         if is_protected:
+            reason = (
+                "UNTRUSTED_ADVERSARIAL_CONTENT_SUPPRESSED"
+                if (is_adversarial and not (screened_sensitive or screened_identity))
+                else "PROTECTED_SENSITIVE_OR_IDENTITY_HIDING"
+            )
             handle = WorkflowTraceHandle(
                 run_id=None,
                 trace_url=None,
                 enabled=False,
-                suppressed_reason="PROTECTED_SENSITIVE_OR_IDENTITY_HIDING",
+                suppressed_reason=reason,
             )
             with tracing_context(enabled=False):
                 yield handle
@@ -354,8 +365,13 @@ class LangSmithTraceManager:
         """Update sanitized metadata from workflow state or suppress trace URL if protected."""
         sensitive = bool(state.get("sensitive"))
         identity_hiding = bool(state.get("identity_hiding"))
-        if sensitive or identity_hiding:
-            handle.suppress("PROTECTED_SENSITIVE_OR_IDENTITY_HIDING")
+        adversarial = bool(state.get("adversarial_detected"))
+        if sensitive or identity_hiding or adversarial:
+            handle.suppress(
+                "UNTRUSTED_ADVERSARIAL_CONTENT_SUPPRESSED"
+                if (adversarial and not (sensitive or identity_hiding))
+                else "PROTECTED_SENSITIVE_OR_IDENTITY_HIDING"
+            )
             return None
 
         if not handle.enabled or not handle.run_id:

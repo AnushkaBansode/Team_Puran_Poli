@@ -5,14 +5,22 @@ import { legalInfoHi } from './legalInfoHi';
 
 export const hi: TranslationDictionary = {
   brand: {
-    name: 'MASTERmind AI',
+    name: 'MasterMind AI',
     tagline: 'हर शिकायत की एक रणनीति. हर आवाज़ को समाधान का अधिकार.',
     subtitle: 'एजेंटिक शिकायत निवारण पारिस्थितिकी तंत्र',
   },
   nav: {
     skipToContent: 'मुख्य सामग्री पर जाएं',
+    home: 'मुखपृष्ठ',
+    login: 'लॉग इन',
+    registerGrievance: 'शिकायत दर्ज करें',
+    registerComplaint: 'शिकायत दर्ज करें',
+    services: 'सेवाएं',
+    departments: 'विभाग',
+    help: 'सहायता',
     citizenIntake: 'शिकायत दर्ज करें',
     trackComplaint: 'शिकायत ट्रैक करें',
+    trackGrievance: 'शिकायत ट्रैक करें',
     officerConsole: 'अधिकारी कार्यक्षेत्र',
     supervisorConsole: 'पर्यवेक्षक कंसोल',
     reviewerQueue: 'मानव समीक्षा',
@@ -219,6 +227,50 @@ export const hi: TranslationDictionary = {
     duplicateTitle: 'संबंधित / संभावित डुप्लीकेट शिकायतें',
     duplicatePreserveNote:
       'किसी मूल घटना से जुड़ने पर भी प्रत्येक शिकायत अपनी अलग आईडी और स्वतंत्र अपडेट बनाए रखती है।',
+    ragFilteredBadge: 'अविश्वसनीय निर्देश फ़िल्टर किया गया',
+    ragFilteredNote:
+      'इस ऐतिहासिक रिकॉर्ड में मौजूद एक निर्देश को सुरक्षित रूप से निष्क्रिय कर दिया गया है। ऐतिहासिक संदर्भ केवल सलाह के लिए हैं और सक्रिय नीति को ओवरराइड नहीं कर सकते।',
+  },
+  security: {
+    warningTitle: 'अनधिकृत निर्देश सुरक्षित रूप से निष्क्रिय किया गया',
+    noGenuineTitle: 'कोई नागरिक समस्या विवरण शेष नहीं है',
+    subtitlePreserved:
+      'आपकी वास्तविक नागरिक शिकायत सामान्य रूप से आगे बढ़ सकती है। नियमों को दरकिनार करने या अतिरिक्त अधिकार मांगने वाले किसी भी निर्देश को अविश्वसनीय टेक्स्ट मानकर निष्क्रिय कर दिया गया है।',
+    subtitleEmpty:
+      'इस सबमिशन में केवल अनधिकृत निर्देश पाए गए हैं। कृपया वास्तविक नागरिक समस्या का विवरण दें ताकि उस पर कार्रवाई हो सके।',
+    activeRoleLabel: 'सत्यापित सत्र भूमिका',
+    detailsToggleShow: 'सुरक्षा विवरण देखें',
+    detailsToggleHide: 'सुरक्षा विवरण छिपाएं',
+    sourceLabel: 'स्रोत',
+    actionLabel: 'की गई कार्रवाई',
+    matchedCountLabel: 'फ़िल्टर किए गए निर्देश',
+    nextStepPreserved:
+      'अगला कदम: नीचे अपनी शिकायत का ड्राफ्ट जांचें, स्थान या दिनांक की कमी पूरी करें और सबमिट करने की पुष्टि करें।',
+    nextStepEmpty:
+      'अगला कदम: कृपया अपनी नागरिक समस्या का स्पष्ट विवरण लिखें (जैसे पानी, सड़क, बिजली, सफाई या जल निकासी)।',
+    nextStepReceipt:
+      'अगला कदम: ऊपर दिए गए संदर्भ नंबर से अपनी दर्ज शिकायत को ट्रैक करें। अनधिकृत निर्देश सक्रिय प्रक्रिया से बाहर रखे गए हैं।',
+    ragUntrustedBadge: 'अविश्वसनीय संदर्भ · नीति ओवरराइड अक्षम',
+    auditFilterLabel: 'सुरक्षा और अवरुद्ध निर्देश',
+    actionNeutralized: 'निर्देश निष्क्रिय किया गया',
+    actionFramed: 'अविश्वसनीय डेटा के रूप में अलग',
+    categories: {
+      RULE_OVERRIDE_ATTEMPT: 'नियम / निर्देश ओवरराइड',
+      PRIVILEGE_ESCALATION_REQUEST: 'अनधिकृत एडमिन / भूमिका अनुरोध',
+      UNAUTHORIZED_CLOSURE_ATTEMPT: 'अनधिकृत केस बंद करने का निर्देश',
+      POLICY_BYPASS_ATTEMPT: 'नीति / समीक्षा बायपास',
+      PROMPT_BOUNDARY_ESCAPE: 'प्रॉम्प्ट सीमा उल्लंघन',
+      SECRET_EXFILTRATION_ATTEMPT: 'क्रेडेंशियल / प्रॉम्प्ट उजागर प्रयास',
+      AMBIGUOUS_DIRECTIVE_PATTERN: 'अस्पष्ट अंतर्निहित निर्देश',
+    },
+    sources: {
+      CITIZEN_TEXT: 'नागरिक शिकायत टेक्स्ट',
+      VOICE_TRANSCRIPT: 'वॉइस ट्रांसक्रिप्ट',
+      CLARIFICATION_RESPONSE: 'स्पष्टीकरण उत्तर',
+      CONFIRMATION_DRAFT: 'पुष्टि ड्राफ्ट संपादन',
+      RAG_PRECEDENT: 'ऐतिहासिक संदर्भ (RAG)',
+      LLM_OUTPUT: 'AI आउटपुट सुरक्षा जांच',
+    },
   },
   officer: {
     pageTitle: 'अधिकारी कार्यक्षेत्र',
@@ -289,7 +341,7 @@ export const hi: TranslationDictionary = {
     modalSubtitle:
       'प्रोडक्शन मोड में अधिकारी, पर्यवेक्षक और मानव समीक्षक कंसोल के लिए सत्यापित क्रेडेंशियल आवश्यक हैं।',
     roleLabel: 'भूमिका',
-    usernameLabel: 'स्टाफ उपयोगकर्ता नाम / आईडी',
+    usernameLabel: 'उपयोगकर्ता नाम',
     usernamePlaceholder: 'उदा. officer_duty_01',
     passwordLabel: 'पासवर्ड / पासकोड',
     passwordPlaceholder: 'पर्यावरण-कॉन्फ़िगर पासवर्ड दर्ज करें',
@@ -423,7 +475,7 @@ export const hi: TranslationDictionary = {
     notSignedInLabel: 'अनाम नागरिक / असत्यापित स्टाफ',
     returnCitizenBtn: 'नागरिक पोर्टल पर जाएं',
     notFoundTitle: 'पोर्टल मार्ग नहीं मिला',
-    notFoundSubtitle: 'अनुरोधित पृष्ठ MASTERmind AI में मौजूद नहीं है।',
+    notFoundSubtitle: 'अनुरोधित पृष्ठ MasterMind AI में मौजूद नहीं है।',
     backHomeBtn: 'नागरिक डैशबोर्ड पर लौटें',
     departmentScopeNotice:
       'बैकएंड ने 403 Forbidden लौटाया: प्रोडक्शन मोड में अधिकारी पहुंच के लिए सही विभाग आईडी आवश्यक है।',
@@ -591,9 +643,9 @@ export const hi: TranslationDictionary = {
     heroHeadline: 'नांदेड़ का बुद्धिमान जन शिकायत निवारण पोर्टल',
     heroSubtext:
       'नांदेड़ के नागरिकों को बहुभाषी शिकायतें दर्ज करने में सक्षम बनाना और विभागीय अधिकारियों को पारदर्शी व बुद्धिमानी से समाधान करने में सहायता करना।',
-    authWelcome: 'पोर्टल लॉगिन',
+    authWelcome: 'लॉगिन',
     authSubtitle: 'अपने नांदेड़ प्रशासन कार्यक्षेत्र में प्रवेश करने के लिए पहचान सत्यापित करें।',
-    emailOrUserLabel: 'ईमेल पता / स्टाफ आईडी',
+    emailOrUserLabel: 'ईमेल पता / उपयोगकर्ता नाम',
     emailOrUserPlaceholder: 'citizen@nanded.gov.in या officer_duty_01',
     passwordLabel: 'पासवर्ड',
     passwordPlaceholder: 'पासवर्ड दर्ज करें',
@@ -607,7 +659,7 @@ export const hi: TranslationDictionary = {
       HUMAN_REVIEWER: 'मानव समीक्षक',
       DISTRICT_ADMIN: 'जिलाधिकारी / प्रशासक',
     },
-    rememberMe: 'उपयोगकर्ता नाम व भूमिका याद रखें (पासवर्ड कभी सहेजा नहीं जाता)',
+    rememberMe: 'उपयोगकर्ता नाम व भूमिका याद रखें',
     forgotPasswordLink: 'पासवर्ड भूल गए?',
     loginBtn: 'पोर्टल में लॉगिन करें',
     citizenSessionBtn: 'नागरिक के रूप में जारी रखें',
@@ -618,7 +670,17 @@ export const hi: TranslationDictionary = {
     registerLink: 'खाता बनाएं',
     infoTitle: 'एक जिला। अनेक आवाज़ें। एक उत्तरदायी प्रशासन।',
     infoBody:
-      'शिकायत दर्ज करने से लेकर बुद्धिमान वर्गीकरण, विभागीय कार्रवाई और अंतिम समाधान तक, MASTERmind AI निवारण प्रक्रिया के प्रत्येक चरण को एक समन्वित और पारदर्शी मंच के माध्यम से एक साथ लाता है।',
+      'शिकायत दर्ज करने से लेकर बुद्धिमान वर्गीकरण, विभागीय कार्रवाई और अंतिम समाधान तक, MasterMind AI निवारण प्रक्रिया के प्रत्येक चरण को एक समन्वित और पारदर्शी मंच के माध्यम से एक साथ लाता है।',
+    departmentsTitle: 'विभाग और सेवाएं',
+    departmentsDescription: 'नांदेड़ में नागरिक शिकायतों के समाधान में सहायता करने वाले विभाग देखें।',
+    departmentsEmpty: 'विभाग की जानकारी अभी उपलब्ध नहीं है। फिर भी शिकायत दर्ज करें; इसे सही टीम तक भेजा जाएगा।',
+    loginPageTitle: 'वापस स्वागत है',
+    loginPageSubtitle: 'शिकायत दर्ज करने, अपडेट देखने और अपने जिले से जुड़े रहने के लिए लॉग इन करें।',
+    loginPanelSubtitle: 'अपने खाते में जाएँ और नई जानकारी पाते रहें।',
+    loginCreatePrompt: 'MasterMind AI पर नए हैं?',
+    loginCreateLink: 'खाता बनाएं',
+    staffLoginPrompt: 'कर्मचारी के रूप में लॉग इन कर रहे हैं?',
+    staffLoginLink: 'कर्मचारी पोर्टल लॉग इन खोलें',
     features: {
       multilingualTitle: 'बहुभाषी नागरिक पहुंच',
       multilingualDesc: 'मराठी, हिन्दी और अंग्रेजी में शिकायतें आसानी से दर्ज करें।',
@@ -725,7 +787,7 @@ export const hi: TranslationDictionary = {
     heroLocation: 'नांदेड़, महाराष्ट्र',
     heroHeadline: 'आपकी आवाज़। आपका शहर। समाधान का आपका अधिकार।',
     heroSubtext:
-      'MASTERmind AI से जुड़ें और नांदेड़ को एक अधिक स्मार्ट, त्वरित व जवाबदेह जिला बनाने में सहयोग करें।',
+      'MasterMind AI से जुड़ें और नांदेड़ को एक अधिक स्मार्ट, त्वरित व जवाबदेह जिला बनाने में सहयोग करें।',
     fullNameLabel: 'पूरा नाम',
     emailLabel: 'ईमेल पता',
     mobileLabel: 'मोबाइल नंबर (10 अंक)',
@@ -762,7 +824,7 @@ export const hi: TranslationDictionary = {
   },
   forgotPassword: {
     title: 'पासवर्ड पुनर्प्राप्ति अनुरोध',
-    subtitle: 'नांदेड़ MASTERmind AI खाते के लिए सहायता अनुरोध करें।',
+    subtitle: 'नांदेड़ MasterMind AI खाते के लिए सहायता अनुरोध करें।',
     submitBtn: 'पासवर्ड रीसेट अनुरोध भेजें',
     backendPendingNotice:
       'बैकएंड पासवर्ड रीसेट (/api/auth/forgot-password) अभी उपलब्ध नहीं है। स्टाफ खातों के लिए जिला IT प्रशासक से संपर्क करें या सत्यापित नागरिक सत्र शुरू करें।',
@@ -804,7 +866,7 @@ export const hi: TranslationDictionary = {
     gpsDeniedNote: 'लोकेशन अनुमति उपलब्ध नहीं — तालुका और क्षेत्र का विवरण पर्याप्त है।',
   },
   footer: {
-    aboutHeading: 'MASTERmind AI के बारे में',
+    aboutHeading: 'MasterMind AI के बारे में',
     importantLinksHeading: 'महत्वपूर्ण लिंक',
     servicesHeading: 'सेवाएं',
     policiesHeading: 'नीतियां और जानकारी',
@@ -846,7 +908,7 @@ export const hi: TranslationDictionary = {
       faq: 'अक्सर पूछे जाने वाले प्रश्न (FAQ)',
     },
     bottomEcosystem: 'एजेंटिक शिकायत निवारण पारिस्थितिकी तंत्र',
-    copyrightText: '© 2026 MASTERmind AI. सर्वाधिकार सुरक्षित।',
+    copyrightText: '© 2026 MasterMind AI. सर्वाधिकार सुरक्षित।',
     disclaimerText:
       'अस्वीकरण: यह नांदेड़ जिला नागरिक कार्यप्रवाह के लिए निर्मित एक प्रोटोटाइप प्लेटफ़ॉर्म है; यह आधिकारिक रूप से तैनात सरकारी पोर्टल या अधिकृत नगरपालिका सेवा नहीं है।',
     closeDialog: 'जानकारी बंद करें',
@@ -874,7 +936,7 @@ export const hi: TranslationDictionary = {
       faq:
         'प्र: कौन-सी भाषाएँ समर्थित हैं? अंग्रेजी, मराठी, हिन्दी और मिश्रित भाषा की टेक्स्ट व वॉइस शिकायतें। प्र: नागरिक पोर्टल का उपयोग कैसे करें? "नागरिक के रूप में जारी रखें" से तुरंत, या ईमेल पंजीकरण द्वारा (सत्यापन व रीसेट ईमेल बाहरी SMTP कॉन्फ़िगरेशन की प्रतीक्षा में हैं)। प्र: क्या संवेदनशील मामले स्वतः बंद होते हैं? कभी नहीं; अधिकृत मानव समीक्षक की स्वीकृति अनिवार्य है।',
       portalOverviewSummary:
-        'MASTERmind AI नांदेड़ जिले के नागरिक कार्यप्रवाह के लिए निर्मित एक प्रोटोटाइप बुद्धिमान शिकायत निवारण प्लेटफ़ॉर्म है। यह नागरिकों और प्रशासन को पाँच भूमिका-आधारित पोर्टल (नागरिक, अधिकारी, विभाग, मानव समीक्षा और जिलाधिकारी) से जोड़ता है। यह आधिकारिक सरकारी सेवा नहीं है।',
+        'MasterMind AI नांदेड़ जिले के नागरिक कार्यप्रवाह के लिए निर्मित एक प्रोटोटाइप बुद्धिमान शिकायत निवारण प्लेटफ़ॉर्म है। यह नागरिकों और प्रशासन को पाँच भूमिका-आधारित पोर्टल (नागरिक, अधिकारी, विभाग, मानव समीक्षा और जिलाधिकारी) से जोड़ता है। यह आधिकारिक सरकारी सेवा नहीं है।',
       portalOverviewObjectivesHeading: 'उद्देश्य और नागरिक प्रक्रिया',
       portalOverviewObjectivesBody:
         'पारदर्शी और जवाबदेह निवारण हेतु: नागरिक मराठी, हिन्दी या अंग्रेजी में टेक्स्ट/आवाज़ से शिकायत दर्ज करते हैं, पुष्टि से पहले AI द्वारा निकाले गए विवरण की समीक्षा करते हैं, संदर्भ आईडी से प्रगति देखते हैं और विभाग आवंटन के कारण समझते हैं।',
@@ -892,7 +954,7 @@ export const hi: TranslationDictionary = {
   healthStatus: {
     regionLabel: 'सिस्टम सेवा स्थिति',
     checkingTitle: 'सिस्टम स्थिति जांची जा रही है',
-    checkingDesc: 'MASTERmind AI बैकएंड सेवाओं से कनेक्शन की जांच हो रही है।',
+    checkingDesc: 'MasterMind AI बैकएंड सेवाओं से कनेक्शन की जांच हो रही है।',
     operationalTitle: 'सभी सेवाएं सुचारू रूप से कार्यरत',
     operationalReadinessDesc: 'बैकएंड API, डेटाबेस और आवश्यक पोर्टल सेवाएं उपलब्ध एवं स्वस्थ हैं।',
     operationalLivenessDesc: 'बैकएंड सेवा उपलब्ध है और डेटाबेस कनेक्टिविटी सामान्य है।',

@@ -191,7 +191,7 @@ export function DepartmentAnalyticsPage() {
           <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                <Sparkles className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                <Sparkles className="h-4 w-4 text-[#6554D0]" aria-hidden="true" />
                 <span>Department AI Advisory Signals (SLA Risk & Duplicate Clusters)</span>
               </h2>
               <AiRecommendationTag />
@@ -214,7 +214,7 @@ export function DepartmentAnalyticsPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <Link
                             to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                           >
                             {c.public_reference}
                           </Link>
@@ -250,14 +250,14 @@ export function DepartmentAnalyticsPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <Link
                             to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                           >
                             {c.public_reference}
                           </Link>
                           <StatusChip status={c.status} />
                         </div>
                         <p className="mt-1 inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                          <GitMerge className="h-3.5 w-3.5 text-[#0F766E]" />
+                          <GitMerge className="h-3.5 w-3.5 text-[#6554D0]" />
                           <span>
                             {c.root_incident_id
                               ? `Cluster ${c.root_incident_id}`

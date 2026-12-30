@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity,
+  ChevronDown,
   FilePlus2,
   Globe,
   KeyRound,
@@ -26,9 +27,10 @@ import {
 } from '../../services/apiClient';
 import type { BackendAuthMode, StaffRole, SupportedLanguage } from '../../types/grievance';
 import { StaffLoginModal } from '../auth/StaffLoginModal';
-import { MastermindLogo } from '../common/BrandLogo';
+import { MastermindLogo, MastermindWordmark } from '../common/BrandLogo';
 import { DemoNoticeBanner } from '../common/StatusBadges';
 import { CelestialSkyOverlay, DiamondStar } from '../common/CelestialDecor';
+import { ProjectHeader } from './ProjectHeader';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { language, setLanguage, t } = useLanguage();
@@ -86,6 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="relative min-h-screen flex flex-col text-[#0B1026] dark:text-[#F5F3FF]">
+      <ProjectHeader />
       <CelestialSkyOverlay />
 
       <a
@@ -101,9 +104,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <MastermindLogo className="h-11 w-11 shrink-0 transition-transform duration-200 group-hover:scale-105" />
             <div>
               <div className="flex items-center gap-2.5">
-                <span className="mm-brand-gradient font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] text-lg font-extrabold tracking-tight sm:text-xl">
-                  {t.brand.name}
-                </span>
+                <MastermindWordmark
+                  brandName={t.brand.name}
+                  className="font-['Plus_Jakarta_Sans','Noto_Sans_Devanagari',Inter,sans-serif] text-lg font-extrabold tracking-tight sm:text-xl"
+                />
                 <span className="hidden items-center gap-1 rounded-full border border-[#818CF8]/40 bg-[#171B3D]/5 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-[#171B3D] sm:inline-flex dark:border-[#A78BFA]/40 dark:bg-[#171B3D] dark:text-[#A78BFA]">
                   <DiamondStar className="h-2.5 w-2.5 text-[#818CF8] dark:text-[#A78BFA]" />
                   HackFusion 4.0
@@ -122,22 +126,25 @@ export function AppShell({ children }: { children: ReactNode }) {
               <label htmlFor="language-selector" className="sr-only">
                 {t.nav.languageLabel}
               </label>
-              <select
-                id="language-selector"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-                className="bg-transparent text-xs font-semibold text-[#0B1026] focus:outline-none dark:text-[#F5F3FF]"
-              >
-                {LANGUAGE_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.code}
-                    value={opt.code}
-                    className="bg-[#F5F3FF] text-[#0B1026] dark:bg-[#171B3D] dark:text-[#F5F3FF]"
-                  >
-                    {opt.nativeLabel} ({opt.englishLabel})
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  id="language-selector"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+                  className="appearance-none bg-transparent py-0.5 pr-5 text-xs font-semibold text-[#0B1026] focus:outline-none dark:text-[#F5F3FF]"
+                >
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.code}
+                      value={opt.code}
+                      className="bg-[#F5F3FF] text-[#0B1026] dark:bg-[#171B3D] dark:text-[#F5F3FF]"
+                    >
+                      {opt.nativeLabel} ({opt.englishLabel})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+              </div>
             </div>
 
             {staffSession ? (
@@ -306,7 +313,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2.5">
             <MastermindLogo className="h-6 w-6 shrink-0" />
             <span className="font-semibold">
-              {t.brand.name} · {t.brand.subtitle}
+              <MastermindWordmark brandName={t.brand.name} /> · {t.brand.subtitle}
             </span>
             <DiamondStar className="h-2.5 w-2.5 text-[#818CF8]/75 dark:text-[#A78BFA]/75" />
           </div>

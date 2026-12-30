@@ -226,7 +226,7 @@ export function AdminAnalyticsPage() {
       header: 'Historical ID',
       sortValue: (r) => r.grievance_id,
       render: (r) => (
-        <span className="font-mono text-xs font-semibold text-[#0F766E] dark:text-teal-300">
+        <span className="font-mono text-xs font-semibold text-[#6554D0] dark:text-violet-300">
           {r.grievance_id}
         </span>
       ),
@@ -257,7 +257,7 @@ export function AdminAnalyticsPage() {
       key: 'origin',
       header: 'Origin',
       render: (r) => (
-        <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+        <span className="rounded bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-800">
           {r.data_origin || 'synthetic'}
         </span>
       ),
@@ -289,7 +289,7 @@ export function AdminAnalyticsPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs">
-            <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900">
+            <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-900">
               SLA Compliance: {slaComplianceStats.withinPct}%
             </span>
             <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-[#0F172A]">
@@ -305,7 +305,7 @@ export function AdminAnalyticsPage() {
               onClick={() => setSearchParams({})}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'analytics'
-                  ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
@@ -316,7 +316,7 @@ export function AdminAnalyticsPage() {
               onClick={() => setSearchParams({ view: 'reports' })}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'reports'
-                  ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
@@ -329,7 +329,7 @@ export function AdminAnalyticsPage() {
               type="button"
               disabled={cases.length === 0}
               onClick={handleExportCasesCsv}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
               Export Grievances CSV
@@ -387,7 +387,7 @@ export function AdminAnalyticsPage() {
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                <Sparkles className="h-4 w-4 text-[#0F766E]" />
+                <Sparkles className="h-4 w-4 text-[#6554D0]" />
                 <span>District AI Intelligence & Explainable SLA Predictions</span>
               </h2>
               <AiRecommendationTag />
@@ -405,7 +405,7 @@ export function AdminAnalyticsPage() {
                     <div className="flex items-center justify-between gap-2">
                       <Link
                         to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                        className="font-mono font-bold text-[#0F766E] hover:underline"
+                        className="font-mono font-bold text-[#6554D0] hover:underline"
                       >
                         {c.public_reference}
                       </Link>

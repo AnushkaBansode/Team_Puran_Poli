@@ -404,6 +404,6 @@ describe('Extension 07 Frontend Integration Across All Five Portals', () => {
     wrapPage(<HumanReviewDashboardPage />, '/human-review/dashboard');
 
     expect(await screen.findByText('Dispute / Escalation Intervention')).toBeInTheDocument();
-    expect(screen.getByText('SENIOR_OFFICER_SLA_MISSED')).toBeInTheDocument();
+    expect(screen.getByText(/Senior officer SLA missed/i)).toBeInTheDocument();
   });
 });

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
 import { BackendStatusIndicator } from '../components/common/BackendStatusIndicator';
-import { LanguageProvider } from '../context/LanguageContext';
+import { LanguageProvider, useLanguage } from '../context/LanguageContext';
 import { ensureCitizenAuthToken, getCitizenAuthKind } from '../services/apiClient';
 import { fetchBackendHealthStatus } from '../services/healthService';
 
@@ -57,26 +57,20 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       screen.getByRole('heading', { name: /One District\. Many Voices\. One Responsive Administration\./i })
     ).toBeInTheDocument();
 
-    // Verify exact user-uploaded sunset Hazur Sahib photo is used as the hero CSS background
-    const heroBg = screen.getByTestId('nanded-hero-background');
-    expect(heroBg.style.backgroundImage).toContain('/assets/nanded/landing/hazur-sahib-sunset.jpg');
-    expect(heroBg.style.backgroundSize).toBe('cover');
+    // Keep the landing hero and information section free of photo backgrounds.
+    expect(screen.queryByTestId('nanded-hero-background')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nanded-lower-background')).not.toBeInTheDocument();
 
-    // Verify exact uploaded night Hazur Sahib photo replaces the white lower section background
-    const lowerBg = screen.getByTestId('nanded-lower-background');
-    expect(lowerBg.style.backgroundImage).toContain('/assets/nanded/landing/hazur-sahib-night.jpg');
-    expect(lowerBg.style.backgroundSize).toBe('cover');
-
-    // Verify all six informational MASTERmind AI capability cards remain present and readable
+    // Verify all six informational MasterMind AI capability cards remain present and readable
     expect(
       screen.getByText(
-        'From grievance submission to intelligent classification, departmental action and final resolution, MASTERmind AI brings every stage of the redressal process together through one coordinated and transparent platform.'
+        'From grievance submission to intelligent classification, departmental action and final resolution, MasterMind AI brings every stage of the redressal process together through one coordinated and transparent platform.'
       )
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Multilingual Citizen Access' })).toBeInTheDocument();
     expect(
-      screen.getByText('Submit grievances comfortably in Marathi, Hindi and English.')
-    ).toBeInTheDocument();
+      screen.getAllByText('Submit grievances comfortably in Marathi, Hindi and English.').length
+    ).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByRole('heading', { name: 'Intelligent Grievance Classification' })
     ).toBeInTheDocument();
@@ -87,8 +81,8 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Transparent Grievance Tracking' })).toBeInTheDocument();
     expect(
-      screen.getByText('Follow grievance progress, status updates and resolution history.')
-    ).toBeInTheDocument();
+      screen.getAllByText('Follow grievance progress, status updates and resolution history.').length
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('heading', { name: 'Multi-Agent AI Coordination' })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -97,10 +91,10 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Human Review & Oversight' })).toBeInTheDocument();
     expect(
-      screen.getByText(
+      screen.getAllByText(
         'Sensitive grievances receive appropriate human review and accountable decision-making.'
-      )
-    ).toBeInTheDocument();
+      ).length
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('heading', { name: 'Proactive SLA Monitoring' })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -113,7 +107,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.queryByText('Takht Sri Hazoor Sahib Architectural Complex')).not.toBeInTheDocument();
     expect(screen.queryByText('Hazur Sahib Nanded Civic Transit Panorama')).not.toBeInTheDocument();
     expect(screen.queryByText(/Godavari River · Hazur Sahib/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /portal sign-in/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Login$/i })).toBeInTheDocument();
     expect(
       screen.queryByText(/Verify your authorized session to enter your Nanded governance workspace/i)
     ).not.toBeInTheDocument();
@@ -123,14 +117,14 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.queryByRole('button', { name: /^continue as citizen$/i })).not.toBeInTheDocument();
 
     // Verify classic 5-section government-style footer, bottom copyright, and interactive policy dialog
-    expect(screen.getByRole('heading', { name: /about mastermind ai/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /about MasterMind AI/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /important links/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^services$/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /policies and information/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /contact and support/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /portal overview/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /portal overview/i })).toHaveAttribute('href', '/portal-overview');
     expect(screen.getByRole('button', { name: /frequently asked questions/i })).toBeInTheDocument();
-    expect(screen.getByText(/© 2026 MASTERmind AI\./i)).toBeInTheDocument();
+    expect(screen.getByText(/© 2026 MasterMind AI\./i)).toBeInTheDocument();
     expect(screen.queryByText(/not an officially deployed government portal/i)).not.toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: /^Privacy Policy$/i })).toHaveAttribute('href', '/privacy-policy');
@@ -155,9 +149,9 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(
       screen.getByRole('heading', { name: /नांदेडचे बुद्धिमान तक्रार निवारण पोर्टल/i })
     ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /पोर्टल प्रवेश/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^प्रवेश$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /नागरिक म्हणून पुढे जा/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /MASTERmind AI विषयी/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /MasterMind AI विषयी/i })).toBeInTheDocument();
 
     // Hindi language switch sets document lang & translates hero, login card, and footer cleanly
     fireEvent.change(langSelect, { target: { value: 'hi' } });
@@ -165,9 +159,9 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(
       screen.getByRole('heading', { name: /नांदेड़ का बुद्धिमान जन शिकायत निवारण पोर्टल/i })
     ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /पोर्टल लॉगिन/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^लॉगिन$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /नागरिक के रूप में जारी रखें/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /MASTERmind AI के बारे में/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /MasterMind AI के बारे में/i })).toBeInTheDocument();
 
     // Restore English cleanly
     fireEvent.change(langSelect, { target: { value: 'en' } });
@@ -204,7 +198,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     });
 
     // Scenario 3: citizen authenticates via server-signed citizen-login -> lands on Citizen Dashboard
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'citizen@nanded.example.in' },
     });
     fireEvent.change(screen.getByLabelText(/^password$/i), {
@@ -395,7 +389,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     }) as unknown as typeof fetch;
 
     const regView = renderAt('/register');
-    expect(screen.getByText(/official staff provisioning policy/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /create your citizen account/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /continue as citizen/i })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Aarav Deshmukh' } });
@@ -413,7 +407,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     regView.unmount();
 
     renderAt('/forgot-password');
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'aarav@example.in' },
     });
     fireEvent.click(screen.getByRole('button', { name: /request password reset/i }));
@@ -482,15 +476,15 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     window.localStorage.setItem('mastermind_lang', 'invalid-locale');
     const firstRender = renderAt('/');
     expect(document.documentElement.lang).toBe('en');
-    expect(screen.getByRole('heading', { name: /portal sign-in/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Login$/i })).toBeInTheDocument();
 
     // 2. Switch to Marathi -> immediate UI + localized validation + localized footer modal body + localStorage persistence
     fireEvent.change(screen.getByLabelText(/language/i), { target: { value: 'mr' } });
     expect(document.documentElement.lang).toBe('mr');
     expect(window.localStorage.getItem('mastermind_lang')).toBe('mr');
-    expect(screen.getByRole('heading', { name: /पोर्टल प्रवेश/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^प्रवेश$/i })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी/i), {
+    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ वापरकर्तानाव/i), {
       target: { value: 'citizen@example.in' },
     });
     fireEvent.click(screen.getByRole('button', { name: /पोर्टलवर प्रवेश करा/i }));
@@ -507,7 +501,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('heading', { name: /नांदेडचे बुद्धिमान तक्रार निवारण पोर्टल/i })).toBeInTheDocument();
 
     // 4. Citizen sign-in forwards { language_hint: 'mr' } and preserves localStorage/sessionStorage security separation
-    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी/i), {
+    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ वापरकर्तानाव/i), {
       target: { value: 'citizen@example.in' },
     });
     fireEvent.change(screen.getByLabelText(/^पासवर्ड$/i), {
@@ -533,7 +527,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(/अंग्रेजी, मराठी, हिन्दी और मिश्रित भाषा/i);
     fireEvent.click(screen.getAllByRole('button', { name: /जानकारी बंद करें/i })[0]);
 
-    fireEvent.change(screen.getByLabelText(/ईमेल पता \/ स्टाफ आईडी/i), {
+    fireEvent.change(screen.getByLabelText(/ईमेल पता \/ उपयोगकर्ता नाम/i), {
       target: { value: 'citizen@example.in' },
     });
     fireEvent.change(screen.getByLabelText(/^पासवर्ड$/i), {
@@ -620,7 +614,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/Email address and password are required/i);
 
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'invalid-email' },
     });
     fireEvent.change(screen.getByLabelText(/^password$/i), {
@@ -636,7 +630,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
 
     // 3. Switch back to Marathi -> test generic 401 on wrong password
     fireEvent.change(screen.getByLabelText(/भाषा/i), { target: { value: 'mr' } });
-    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी/i), {
+    fireEvent.change(screen.getByLabelText(/ईमेल पत्ता \/ वापरकर्तानाव/i), {
       target: { value: 'MEERA@nanded.example.in' },
     });
     fireEvent.change(screen.getByLabelText(/^पासवर्ड$/i), {
@@ -676,7 +670,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     const resumeView = renderAt('/');
     expect(screen.queryByText(/नोंदणीकृत नागरिक म्हणून प्रवेश/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /पोर्टलमध्ये प्रवेश करा|enter portal/i })).not.toBeInTheDocument();
-    expect((screen.getByLabelText(/ईमेल पत्ता \/ कर्मचारी आयडी|Email Address \/ Staff Actor ID/i) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/ईमेल पत्ता \/ वापरकर्तानाव|Email Address \/ Username/i) as HTMLInputElement).value).toBe('');
     resumeView.unmount();
 
     // 6. Registered citizen attempting staff/admin portals redirects back to Citizen Dashboard
@@ -857,7 +851,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.change(screen.getByLabelText(/भाषा/i), { target: { value: 'en' } });
 
     fireEvent.change(screen.getByLabelText(/assigned department/i), { target: { value: 'D002' } });
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), { target: { value: 'officer_water' } });
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), { target: { value: 'officer_water' } });
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'BadPass!' } });
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(() => {
@@ -886,7 +880,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expireNextMe = true;
     const expiredView = renderAt('/officer/dashboard');
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /portal sign-in/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Login$/i })).toBeInTheDocument();
     });
     expect(window.sessionStorage.getItem('mastermind_role_auth_OFFICER')).toBeNull();
     expiredView.unmount();
@@ -901,7 +895,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       expect(screen.getByLabelText(/assigned department/i)).toBeInTheDocument();
     });
     fireEvent.change(screen.getByLabelText(/assigned department/i), { target: { value: 'D002' } });
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), { target: { value: 'sup_water' } });
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), { target: { value: 'sup_water' } });
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'DeptSupPass#1' } });
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(() => {
@@ -920,7 +914,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     const revView = renderAt('/');
     fireEvent.change(screen.getByLabelText(/select portal role/i), { target: { value: 'HUMAN_REVIEWER' } });
     expect(screen.queryByLabelText(/assigned department/i)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), { target: { value: 'rev_nanded' } });
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), { target: { value: 'rev_nanded' } });
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ReviewerPass#1' } });
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(() => {
@@ -933,7 +927,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     const admView = renderAt('/');
     fireEvent.change(screen.getByLabelText(/select portal role/i), { target: { value: 'DISTRICT_ADMIN' } });
     expect(screen.queryByLabelText(/assigned department/i)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), { target: { value: 'collector_nanded' } });
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), { target: { value: 'collector_nanded' } });
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'CollectorPass#1' } });
     fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(() => {
@@ -987,15 +981,14 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     // 1. English validation + two-column Godavari Ghat layout checks
     const enView = renderAt('/register');
     expect(screen.getByRole('heading', { name: /create your citizen account/i })).toBeInTheDocument();
-    expect(screen.getByText('NANDED, MAHARASHTRA')).toBeInTheDocument();
     expect(screen.getByText(/Your Voice\. Your City\. Your Right to Resolution\./i)).toBeInTheDocument();
     const ghatImg = screen.getByAltText(/Godavari Ghat/i) as HTMLImageElement;
     expect(ghatImg.getAttribute('src')).toContain('godavari-ghat-nanded.jpg');
-    expect(screen.getByRole('link', { name: /^Sign In$/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: /^Login$/i })).toHaveAttribute('href', '/login');
 
     const pwInput = screen.getByLabelText(/^password \(min 8 chars\)$/i) as HTMLInputElement;
     expect(pwInput.type).toBe('password');
-    fireEvent.click(screen.getByRole('button', { name: /show password/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: /show password/i })[0]);
     expect(pwInput.type).toBe('text');
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Meera Kulkarni' } });
@@ -1069,7 +1062,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/VERIFIED/);
     expect(screen.getByRole('status')).not.toHaveTextContent(/PENDING_VERIFICATION/i);
     expect(screen.queryByRole('button', { name: /continue as citizen|नागरिक सत्रासह पुढे जा/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /पोर्टलवर साइन इन करा/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: /पोर्टलवर साइन इन करा/i })).toHaveAttribute('href', '/login');
 
     const latestPayload = registerBodies[registerBodies.length - 1];
     expect(latestPayload.email).toBe('meera.reg@nanded.example.in');
@@ -1129,7 +1122,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /request password reset/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/please enter your registered citizen email address/i);
 
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), { target: { value: 'invalid-email' } });
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), { target: { value: 'invalid-email' } });
     fireEvent.click(screen.getByRole('button', { name: /request password reset/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/valid email address/i);
 
@@ -1138,7 +1131,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('button', { name: /request password reset/i })).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText(/select portal role/i), { target: { value: 'CITIZEN' } });
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'Meera@Nanded.Example.IN' },
     });
     fireEvent.click(screen.getByRole('button', { name: /request password reset/i }));
@@ -1239,34 +1232,45 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       expect(document.activeElement).toBe(triggerBtn);
     }
 
-    // 2. Footer Portal Overview modal displays structured multi-section summary & honest capabilities
-    const overviewBtn = screen.getByRole('button', { name: /^Portal Overview$/i });
-    fireEvent.click(overviewBtn);
-    let dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent(/Purpose & Citizen Journey/i);
-    expect(dialog).toHaveTextContent(/Multi-Agent AI, Policy & SLA Oversight/i);
-    expect(dialog).toHaveTextContent(/Government Staff Workflows & Implementation Honesty/i);
-    expect(dialog).toHaveTextContent(/\[SIMULATED\] sink; no live SMS\/email\/WhatsApp/i);
-    expect(dialog).toHaveTextContent(/Not yet enabled: file attachment storage/i);
+    // 2. Footer Portal Overview links to dedicated /portal-overview page cleanly
+    const overviewLink = screen.getByRole('link', { name: /^Portal Overview$/i });
+    expect(overviewLink).toHaveAttribute('href', '/portal-overview');
+    view.unmount();
 
-    // 3. Language switching updates even currently open dialog text live across MR and HI
+    const overviewView = renderAt('/portal-overview');
+    expect(screen.getByRole('heading', { name: /^Portal Overview$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /How the Grievance Redressal System Works/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /AI-Powered Grievance Management/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /Human Oversight and Transparency/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/prototype intelligent grievance redressal platform/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Grievance Registration/i })).toHaveAttribute(
+      'href',
+      '/citizen/register-grievance'
+    );
     fireEvent.change(screen.getByLabelText(/language/i), { target: { value: 'mr' } });
-    dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent(/उद्देश आणि नागरिक प्रवास/i);
-    expect(dialog).toHaveTextContent(/\[SIMULATED\] सूचना प्रणाली/i);
-
+    expect(screen.getByRole('heading', { name: /^पोर्टल आढावा$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /तक्रार निवारण प्रणाली कशी कार्य करते/i })
+    ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/भाषा/i), { target: { value: 'hi' } });
-    dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent(/उद्देश्य और नागरिक प्रक्रिया/i);
-    expect(dialog).toHaveTextContent(/\[SIMULATED\] सूचना चैनल/i);
+    expect(screen.getByRole('heading', { name: /^पोर्टल अवलोकन$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /शिकायत निवारण प्रणाली कैसे काम करती है/i })
+    ).toBeInTheDocument();
+    overviewView.unmount();
 
-    fireEvent.click(screen.getAllByRole('button', { name: /जानकारी बंद करें/i })[0]);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-    // 4. Verify all footer informational modals open and close cleanly
-    fireEvent.change(screen.getByLabelText(/भाषा/i), { target: { value: 'en' } });
+    // 4. Verify remaining footer informational modals open and close cleanly
+    window.localStorage.setItem('mastermind_lang', 'en');
+    const modalView = renderAt('/');
     const footerTopicChecks: Array<{ button: RegExp; expectedText: RegExp }> = [
-      { button: /^About the Portal$/i, expectedText: /five role-based portals/i },
       { button: /^Our Mission$/i, expectedText: /Every Complaint Has a Strategy/i },
       { button: /^How the Grievance Redressal System Works$/i, expectedText: /multi-agent backend assigns an eligible department/i },
       { button: /^AI-Powered Grievance Management$/i, expectedText: /shared PostgreSQL workflow state/i },
@@ -1285,6 +1289,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     }
 
     // 5. Footer navigation links point to real routes without broken paths
+    expect(screen.getByRole('link', { name: /^About the Portal$/i })).toHaveAttribute('href', '/portal-overview');
     expect(screen.getByRole('link', { name: /^Citizen Portal$/i })).toHaveAttribute('href', '/citizen/dashboard');
     expect(screen.getByRole('link', { name: /^Grievance Registration$/i })).toHaveAttribute('href', '/citizen/register-grievance');
     expect(screen.getByRole('link', { name: /^Track Grievance$/i })).toHaveAttribute('href', '/citizen/track-grievance');
@@ -1296,7 +1301,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('link', { name: /^Terms of Use$/i })).toHaveAttribute('href', '/terms-of-use');
     expect(screen.getByRole('link', { name: /^Accessibility Statement$/i })).toHaveAttribute('href', '/accessibility');
 
-    view.unmount();
+    modalView.unmount();
   });
 
   it('Milestone 7/10: Citizen Assistance & FAQs (/help) renders 10 categories, supports search, filtering, accessible accordions, empty states, and live EN/MR/HI switching', async () => {
@@ -1308,7 +1313,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(/Notifications are simulated inside the portal/i);
     expect(screen.getByRole('heading', { name: /How Citizens Use This Portal/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Back to Sign-In/i })).toHaveAttribute('href', '/');
+    expect(screen.getAllByRole('link', { name: /^Back$/i })[0]).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: /Register New Grievance/i })).toHaveAttribute(
       'href',
       '/citizen/register-grievance'
@@ -1337,7 +1342,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     }
 
     // 3. Initial accordion semantics + expand/collapse
-    const whatIsBtn = screen.getByRole('button', { name: /What is MASTERmind AI\?/i });
+    const whatIsBtn = screen.getByRole('button', { name: /What is MasterMind AI\?/i });
     expect(whatIsBtn).toHaveAttribute('aria-expanded', 'true');
     const smsBtn = screen.getByRole('button', { name: /Will I receive real SMS, email, or WhatsApp notifications\?/i });
     expect(smsBtn).toHaveAttribute('aria-expanded', 'false');
@@ -1365,7 +1370,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
     expect(screen.getByText(/internal \[SIMULATED\] notification sink/i)).toBeInTheDocument();
 
-    const langSelect = screen.getByLabelText(/Language/i);
+    const langSelect = screen.getAllByLabelText(/Language/i)[0];
     fireEvent.change(langSelect, { target: { value: 'mr' } });
     expect(
       screen.getByRole('heading', { name: /नागरिक सहाय्य आणि वारंवार विचारले जाणारे प्रश्न/i })
@@ -1402,12 +1407,12 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       'href',
       '/citizen/track-grievance'
     );
-    expect(screen.getAllByRole('link', { name: /Back to Sign-In/i })[0]).toHaveAttribute('href', '/');
+    expect(screen.getAllByRole('link', { name: /^Back$/i })[0]).toHaveAttribute('href', '/');
 
     // 2. All 5 guidance sections A–E render accurately
     expect(screen.getByRole('heading', { name: /A\. Before Submitting a Grievance/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /B\. Step-by-Step Submission Process/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /C\. How MASTERmind AI Processes Your Grievance/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /C\. How MasterMind AI Processes Your Grievance/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /D\. After Submission/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /E\. Common Submission Mistakes to Avoid/i })).toBeInTheDocument();
 
@@ -1418,7 +1423,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByText(/Closing the Tab Before Getting Your GRV ID/i)).toBeInTheDocument();
 
     // 3. Language switching updates headings & sections cleanly across MR and HI
-    const langSelect = screen.getByLabelText(/Language/i);
+    const langSelect = screen.getAllByLabelText(/Language/i)[0];
     fireEvent.change(langSelect, { target: { value: 'mr' } });
     expect(
       screen.getByRole('heading', { name: /तक्रार नोंदणी मदत आणि मार्गदर्शक/i })
@@ -1436,7 +1441,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByText(/सिंथेटिक ML · \[SIMULATED\] अलर्ट/i)).toBeInTheDocument();
 
     // 4. Theme toggle accessible cleanly on /grievance-help
-    expect(screen.getByRole('button', { name: /लाइट मोड चालू करें/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /लाइट मोड चालू करें/i }).length).toBeGreaterThanOrEqual(1);
 
     view.unmount();
   });
@@ -1488,7 +1493,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.getByRole('heading', { name: /B\. Current Accessibility Features/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /C\. Known Accessibility Limitations/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /D\. Accessibility Feedback and Assistance/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Back to Sign-In/i })).toHaveAttribute('href', '/');
+    expect(screen.getAllByRole('link', { name: /^Back$/i })[0]).toHaveAttribute('href', '/');
 
     fireEvent.change(screen.getByLabelText(/Language/i), { target: { value: 'mr' } });
     expect(screen.getByRole('heading', { name: /^सुगम्यता निवेदन$/i })).toBeInTheDocument();
@@ -1502,19 +1507,44 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     const readyPromise = new Promise<Response>((resolve) => {
       resolveReady = resolve;
     });
+    const readyPayload = {
+      status: 'ready',
+      auth_mode: 'development',
+      checks: {
+        database: { status: 'ready' },
+        master_data: { status: 'ready' },
+        checkpointer: { status: 'ready' },
+        sla_model: { status: 'ready' },
+        rag_vector_store: { status: 'ready' },
+        sla_scheduler: { status: 'idle', errors: 0 },
+      },
+    };
+    let readyCalls = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/health/ready')) {
-        return readyPromise;
+        readyCalls += 1;
+        if (readyCalls === 1) {
+          return readyPromise;
+        }
+        return Promise.resolve(jsonResponse(readyPayload));
       }
       return Promise.resolve(jsonResponse([]));
     });
 
-    render(
+    const landingView = render(
       <MemoryRouter initialEntries={['/']}>
         <AppRoutes />
       </MemoryRouter>
+    );
+    expect(screen.queryByTestId('backend-health-indicator')).not.toBeInTheDocument();
+    landingView.unmount();
+
+    render(
+      <LanguageProvider>
+        <BackendStatusIndicator pollIntervalMs={60_000} />
+      </LanguageProvider>
     );
 
     const indicator = screen.getByTestId('backend-health-indicator');
@@ -1523,20 +1553,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(liveStatus).toHaveTextContent('Checking System Status');
 
     await act(async () => {
-      resolveReady(
-        jsonResponse({
-          status: 'ready',
-          auth_mode: 'development',
-          checks: {
-            database: { status: 'ready' },
-            master_data: { status: 'ready' },
-            checkpointer: { status: 'ready' },
-            sla_model: { status: 'ready' },
-            rag_vector_store: { status: 'ready' },
-            sla_scheduler: { status: 'idle', errors: 0 },
-          },
-        })
-      );
+      resolveReady(jsonResponse(readyPayload));
     });
 
     await waitFor(() => {
@@ -1777,20 +1794,40 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       return Promise.resolve(jsonResponse([]));
     });
 
+    const LocalizedHealthHarness = () => {
+      const { language, setLanguage } = useLanguage();
+      return (
+        <div>
+          <label htmlFor="health-lang">Language / भाषा</label>
+          <select
+            id="health-lang"
+            aria-label="Language / भाषा"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value as 'en' | 'mr' | 'hi')}
+          >
+            <option value="en">English</option>
+            <option value="mr">मराठी</option>
+            <option value="hi">हिन्दी</option>
+          </select>
+          <BackendStatusIndicator pollIntervalMs={0} />
+        </div>
+      );
+    };
+
     render(
-      <MemoryRouter initialEntries={['/']}>
-        <AppRoutes />
-      </MemoryRouter>
+      <LanguageProvider>
+        <LocalizedHealthHarness />
+      </LanguageProvider>
     );
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('All Systems Operational');
     });
 
-    fireEvent.change(screen.getByLabelText(/Language/i), { target: { value: 'mr' } });
+    fireEvent.change(screen.getByLabelText(/Language \/ भाषा/i), { target: { value: 'mr' } });
     expect(screen.getByRole('status')).toHaveTextContent('सर्व सेवा सुरळीत कार्यरत');
 
-    fireEvent.change(screen.getByLabelText(/भाषा/i), { target: { value: 'hi' } });
+    fireEvent.change(screen.getByLabelText(/Language \/ भाषा/i), { target: { value: 'hi' } });
     expect(screen.getByRole('status')).toHaveTextContent('सभी सेवाएं सुचारू रूप से कार्यरत');
   });
 });

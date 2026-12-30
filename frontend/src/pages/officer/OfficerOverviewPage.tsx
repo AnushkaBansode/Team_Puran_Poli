@@ -172,7 +172,7 @@ export function OfficerOverviewPage() {
       header: 'Reference ID',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
           {r.public_reference}
         </span>
       ),
@@ -202,7 +202,7 @@ export function OfficerOverviewPage() {
             r.urgency === 'high'
               ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700/50 dark:bg-rose-950/50 dark:text-rose-200'
               : r.urgency === 'medium'
-                ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/50 dark:bg-amber-950/50 dark:text-amber-200'
+                ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-700/50 dark:bg-violet-950/50 dark:text-violet-200'
                 : 'border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
           }`}
         >
@@ -263,7 +263,7 @@ export function OfficerOverviewPage() {
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-violet-600 hover:text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           <span>Open</span>
           <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -274,11 +274,11 @@ export function OfficerOverviewPage() {
 
   const metrics = [
     { label: t.officerPortal.kpiTotal, value: cases.length, border: 'border-l-[#0F172A]' },
-    { label: 'Pending Action', value: pendingActionCount, border: 'border-l-amber-600' },
+    { label: 'Pending Action', value: pendingActionCount, border: 'border-l-violet-600' },
     { label: 'Under Review / Info', value: underInvestigationCount, border: 'border-l-slate-500' },
     { label: t.officerPortal.kpiInProgress, value: inProgressCount, border: 'border-l-sky-700' },
-    { label: 'Resolved', value: resolvedCount, border: 'border-l-[#0F766E]' },
-    { label: 'Approaching SLA', value: approachingSlaCount, border: 'border-l-amber-500' },
+    { label: 'Resolved', value: resolvedCount, border: 'border-l-[#6554D0]' },
+    { label: 'Approaching SLA', value: approachingSlaCount, border: 'border-l-violet-500' },
     { label: 'Overdue', value: overdueCount, border: 'border-l-rose-600' },
   ];
 
@@ -293,7 +293,7 @@ export function OfficerOverviewPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0F766E] dark:text-teal-300">
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6554D0] dark:text-violet-300">
                 {t.portalHeroes.officerHeading}
               </span>
               {officerSession?.departmentId && (
@@ -314,12 +314,12 @@ export function OfficerOverviewPage() {
               to="/officer/assigned-grievances?view=escalations"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              <AlertTriangle className="h-3.5 w-3.5 text-violet-600" aria-hidden="true" />
               <span>{t.portals.officer.nav.escalations}</span>
             </Link>
             <Link
               to="/officer/assigned-grievances"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59]"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8]"
             >
               <span>{t.portals.officer.nav.assigned}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -396,7 +396,7 @@ export function OfficerOverviewPage() {
                           onClick={() => setQuickFilter(key)}
                           className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                             quickFilter === key
-                              ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                              ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                               : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                           }`}
                         >
@@ -416,8 +416,8 @@ export function OfficerOverviewPage() {
               </div>
 
               {cases.some((c) => c.sensitive) && (
-                <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 dark:border-amber-700/40 dark:bg-amber-950/35 dark:text-amber-100">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                <div className="flex items-center gap-2.5 rounded-xl border border-violet-200 bg-violet-50/80 px-4 py-3 text-xs text-violet-950 dark:border-violet-700/40 dark:bg-violet-950/35 dark:text-violet-100">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-violet-700 dark:text-violet-300" />
                   <span>{t.officerPortal.sensitiveBlockedNotice}</span>
                 </div>
               )}
@@ -448,7 +448,7 @@ export function OfficerOverviewPage() {
                         <div className="min-w-0 flex items-center gap-2.5">
                           <Link
                             to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                            className="font-mono font-bold text-[#0F172A] hover:text-[#0F766E] hover:underline dark:text-teal-300"
+                            className="font-mono font-bold text-[#0F172A] hover:text-[#6554D0] hover:underline dark:text-violet-300"
                           >
                             {c.public_reference}
                           </Link>
@@ -473,7 +473,7 @@ export function OfficerOverviewPage() {
             <div className="space-y-5 lg:col-span-4">
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                 <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
-                  <Clock className="h-4 w-4 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+                  <Clock className="h-4 w-4 text-violet-600 dark:text-violet-300" aria-hidden="true" />
                   <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
                     Upcoming SLA Deadlines
                   </h2>
@@ -493,7 +493,7 @@ export function OfficerOverviewPage() {
                           <div className="flex items-center justify-between gap-2">
                             <Link
                               to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                              className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                              className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                             >
                               {c.public_reference}
                             </Link>
@@ -501,7 +501,7 @@ export function OfficerOverviewPage() {
                               className={`font-semibold ${
                                 isOver
                                   ? 'text-rose-700 dark:text-rose-300'
-                                  : 'text-[#0F766E] dark:text-teal-300'
+                                  : 'text-[#6554D0] dark:text-violet-300'
                               }`}
                             >
                               {hrs === null
@@ -523,7 +523,7 @@ export function OfficerOverviewPage() {
 
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                 <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
-                  <Activity className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+                  <Activity className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
                   <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
                     Recent Activity
                   </h2>
@@ -538,7 +538,7 @@ export function OfficerOverviewPage() {
                         className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                          <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                             {ev.ref}
                           </span>
                           <span className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -565,7 +565,7 @@ export function OfficerOverviewPage() {
                         key={h.grievance_id}
                         className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 dark:border-slate-800 dark:bg-slate-900"
                       >
-                        <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                        <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                           {h.grievance_id}
                         </span>
                         <p className="mt-0.5 truncate text-slate-600 dark:text-slate-300">

@@ -233,8 +233,9 @@ def test_alembic_migration_0012_chains_cleanly_from_0011_and_upgrades_downgrades
 ):
     cfg = Config(str(PROJECT_ROOT / "backend" / "alembic.ini"))
     script = ScriptDirectory.from_config(cfg)
-    heads = script.get_heads()
-    assert heads == ["0012_extension07_reopen_esc"]
+    revisions = {r.revision for r in script.walk_revisions()}
+    assert "0012_extension07_reopen_esc" in revisions
+    assert len(script.get_heads()) == 1
     rev = script.get_revision("0012_extension07_reopen_esc")
     assert rev is not None and rev.down_revision == "0011_staff_accounts"
 
