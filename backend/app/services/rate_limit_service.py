@@ -130,7 +130,7 @@ def resolve_bucket_policy(
             int(app_settings.auth_rate_limit_requests),
             int(app_settings.auth_rate_limit_window_seconds),
         )
-    if path == "/api/intake/voice":
+    if path in {"/api/intake/voice", "/api/intake/voice/transcribe"}:
         return (
             "voice",
             min(int(app_settings.intake_rate_limit_requests), int(app_settings.voice_rate_limit_requests)),
@@ -146,6 +146,11 @@ def resolve_bucket_policy(
         path == "/api/rag/precedents"
         or path == "/api/dashboard/sla-risk/sweep"
         or (normalized_method == "POST" and path in {"/api/grievances", "/api/incidents/link"})
+        or (
+            normalized_method == "POST"
+            and path.startswith("/api/recurrence/hotspots/")
+            and path.endswith("/analyze")
+        )
     ):
         return (
             "ai",

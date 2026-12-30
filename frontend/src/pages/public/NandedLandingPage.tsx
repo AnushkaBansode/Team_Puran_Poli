@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
@@ -10,7 +10,6 @@ import {
   MapPin,
   Moon,
   Sun,
-  UserCheck,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -23,21 +22,13 @@ import { BackendStatusIndicator } from '../../components/common/BackendStatusInd
 import {
   ApiError,
   canRoleAccessPortal,
-  ensureCitizenAuthToken,
-  getCitizenAuthKind,
-  getExplicitStaffSession,
-  getLoginHint,
-  hasActiveCitizenSession,
-  isDemoPreviewEnabled,
+  getDefaultDashboardRoute,
   loginCitizenAccount,
   loginStaffAccount,
-  PORTAL_ALLOWED_ROLES,
   saveLoginHint,
-  startPreviewCitizenSession,
 } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
 import type {
-  BackendAuthMode,
   DepartmentRecord,
   PortalId,
   StaffRole,
@@ -62,14 +53,6 @@ const ROLE_TO_BACKEND: Record<Exclude<UiPresentationRole, 'CITIZEN'>, StaffRole>
   DISTRICT_ADMIN: 'SUPERVISOR',
 };
 
-const PORTAL_DEFAULT_ROUTE: Record<PortalId, string> = {
-  citizen: '/citizen/dashboard',
-  officer: '/officer/dashboard',
-  department: '/department/dashboard',
-  'human-review': '/human-review/dashboard',
-  admin: '/admin/dashboard',
-};
-
 export function NandedLandingPage() {
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
@@ -78,21 +61,15 @@ export function NandedLandingPage() {
   const routeState =
     (location.state as { from?: string; portal?: PortalId } | null) ?? null;
 
-  const initialHint = getLoginHint();
-
-  const [uiRole, setUiRole] = useState<UiPresentationRole>(
-    initialHint?.uiRole ?? 'CITIZEN'
-  );
-  const [identifier, setIdentifier] = useState(initialHint?.identifier ?? '');
+  const [uiRole, setUiRole] = useState<UiPresentationRole>('CITIZEN');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [departmentId, setDepartmentId] = useState('');
-  const [rememberMe, setRememberMe] = useState(Boolean(initialHint));
+  const [rememberMe, setRememberMe] = useState(false);
 
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
-  const [authMode, setAuthMode] = useState<BackendAuthMode>('unknown');
   const [submitting, setSubmitting] = useState(false);
-  const [citizenBusy, setCitizenBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeFeatureKey, setActiveFeatureKey] = useState<
     'multilingual' | 'classification' | 'tracking' | 'multiAgent' | 'oversight' | 'sla' | null
@@ -149,74 +126,37 @@ export function NandedLandingPage() {
     };
   }, []);
 
-  const handleAuthModeDetected = useCallback((mode: BackendAuthMode) => {
-    setAuthMode(mode);
-  }, []);
-
-  const currentStaff = getExplicitStaffSession();
-  const currentCitizen = hasActiveCitizenSession();
-  const citizenAuthKind = currentCitizen ? getCitizenAuthKind() : null;
-
   const resolveAuthorizedDestination = (
     verifiedRole: StaffRole | 'CITIZEN',
-    selectedPortalHint?: PortalId
+    selectedPortalHint?: PortalId,
+    verifiedDepartmentId?: string | null
   ): string => {
+    const candidateStaff =
+      verifiedRole === 'CITIZEN'
+        ? null
+        : {
+            role: verifiedRole,
+            actorId: 'verified',
+            departmentId: verifiedDepartmentId ?? null,
+          };
+    const isCitizen = verifiedRole === 'CITIZEN';
     if (
       routeState?.from &&
       routeState.portal &&
-      PORTAL_ALLOWED_ROLES[routeState.portal].includes(verifiedRole)
+      canRoleAccessPortal(candidateStaff, routeState.portal, isCitizen)
     ) {
       return routeState.from;
     }
-    if (verifiedRole === 'CITIZEN') return '/citizen/dashboard';
-    if (verifiedRole === 'OFFICER') return '/officer/dashboard';
-    if (verifiedRole === 'HUMAN_REVIEWER') return '/human-review/dashboard';
-    if (selectedPortalHint === 'department') return '/department/dashboard';
-    return '/admin/dashboard';
-  };
-
-  const handleContinueExisting = () => {
-    if (currentStaff) {
-      const targetPortal = currentStaff.preferredPortal;
-      if (targetPortal && canRoleAccessPortal(currentStaff, targetPortal, false)) {
-        navigate(PORTAL_DEFAULT_ROUTE[targetPortal]);
-        return;
-      }
-      navigate(resolveAuthorizedDestination(currentStaff.role));
-      return;
+    if (
+      verifiedRole === 'SUPERVISOR' &&
+      !verifiedDepartmentId &&
+      selectedPortalHint &&
+      canRoleAccessPortal(candidateStaff, selectedPortalHint, false) &&
+      selectedPortalHint === 'department'
+    ) {
+      return '/department/dashboard';
     }
-    if (currentCitizen) {
-      navigate('/citizen/dashboard');
-    }
-  };
-
-  const handleCitizenSessionStart = async () => {
-    setErrorMessage(null);
-    setCitizenBusy(true);
-    try {
-      if (rememberMe && identifier.trim()) {
-        saveLoginHint({ identifier: identifier.trim(), uiRole: 'CITIZEN' });
-      } else if (!rememberMe) {
-        saveLoginHint(null);
-      }
-
-      if (authMode === 'unknown' && isDemoPreviewEnabled()) {
-        try {
-          await ensureCitizenAuthToken(true, language);
-        } catch {
-          startPreviewCitizenSession();
-        }
-      } else {
-        await ensureCitizenAuthToken(true, language);
-      }
-      navigate(resolveAuthorizedDestination('CITIZEN'), { replace: true });
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t.landing.citizenSessionStartError
-      );
-    } finally {
-      setCitizenBusy(false);
-    }
+    return getDefaultDashboardRoute(candidateStaff, isCitizen);
   };
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -293,7 +233,18 @@ export function NandedLandingPage() {
         preferredPortal,
       });
       setPassword('');
-      navigate(resolveAuthorizedDestination(verified.role, preferredPortal), { replace: true });
+      const resolvedPortal: PortalId =
+        verified.role === 'SUPERVISOR'
+          ? verified.departmentId
+            ? 'department'
+            : preferredPortal === 'department'
+              ? 'department'
+              : 'admin'
+          : preferredPortal;
+      navigate(
+        resolveAuthorizedDestination(verified.role, resolvedPortal, verified.departmentId),
+        { replace: true }
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : t.landing.authFailedError);
     } finally {
@@ -426,7 +377,7 @@ export function NandedLandingPage() {
               </p>
             </div>
 
-            <BackendStatusIndicator onAuthModeDetected={handleAuthModeDetected} />
+            <BackendStatusIndicator />
           </div>
 
           {/* Right 5 Cols: Premium Glassmorphism Portal Sign-In Card */}
@@ -438,26 +389,6 @@ export function NandedLandingPage() {
                   {t.landing.authWelcome}
                 </h2>
               </div>
-
-              {/* Active Session Resume Prompt */}
-              {(currentStaff || currentCitizen) && (
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-400/35 bg-emerald-950/50 px-4 py-3 text-sm">
-                  <span className="font-medium text-emerald-200">
-                    {currentStaff
-                      ? `${currentStaff.role} (${currentStaff.actorId})`
-                      : citizenAuthKind === 'registered'
-                        ? t.landing.activeRegisteredCitizenLabel
-                        : t.landing.activeCitizenSessionLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleContinueExisting}
-                    className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-sm font-bold text-[#0B1026] hover:bg-emerald-400"
-                  >
-                    {t.landing.enterPortalBtn}
-                  </button>
-                </div>
-              )}
 
               {errorMessage && (
                 <div
@@ -587,7 +518,7 @@ export function NandedLandingPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting || citizenBusy}
+                  disabled={submitting}
                   className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#38BDF8] via-[#6366F1] to-[#A78BFA] px-5 py-3 text-sm font-bold tracking-wide text-white shadow-lg shadow-indigo-500/25 transition duration-150 hover:brightness-110 disabled:opacity-60 sm:text-[0.9375rem]"
                 >
                   <KeyRound className="h-[1.125rem] w-[1.125rem] shrink-0" />
@@ -595,21 +526,7 @@ export function NandedLandingPage() {
                 </button>
               </form>
 
-              {uiRole === 'CITIZEN' && (
-                <div className="mt-4 border-t border-white/15 pt-4">
-                  <button
-                    type="button"
-                    disabled={citizenBusy}
-                    onClick={() => void handleCitizenSessionStart()}
-                    className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-5 py-3 text-sm font-bold tracking-wide text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50 sm:text-[0.9375rem]"
-                  >
-                    <UserCheck className="h-[1.125rem] w-[1.125rem] shrink-0" />
-                    <span>{citizenBusy ? t.common.loading : t.landing.citizenSessionBtn}</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-4 border-t border-violet-400/20 pt-3.5 text-center text-sm leading-relaxed text-[#E2E8F0]/90">
+              <div className="mt-5 border-t border-violet-400/20 pt-4 text-center text-sm leading-relaxed text-[#E2E8F0]/90">
                 {t.landing.registerPrompt}{' '}
                 <Link
                   to="/register"

@@ -1,9 +1,12 @@
 import {
   ApiError,
   apiRequest,
+  getCitizenPortalAuthRole,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   getSavedCitizenReferences,
   isDemoPreviewEnabled,
+  isDistrictAdminSession,
   saveCitizenReference,
   setActiveIntakeRequestId,
   setLastPublicReference,
@@ -40,6 +43,7 @@ import type {
   SupportedLanguage,
   SystemReadinessResponse,
   UrgencyLevel,
+  VoiceTranscriptionResponse,
   WorkflowStepTrace,
 } from '../types/grievance';
 
@@ -454,7 +458,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/sessions', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -472,7 +476,7 @@ export const grievanceService = {
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/text', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: JSON.stringify({ text, language_hint: languageHint }),
       });
       setActiveIntakeRequestId(response.request_id);
@@ -482,6 +486,49 @@ export const grievanceService = {
         return buildPreviewDraft(text, languageHint, null);
       }
       throw error;
+    }
+  },
+
+  async transcribeVoiceAudio(
+    audioBlobOrFile: Blob,
+    languageHint: SupportedLanguage
+  ): Promise<VoiceTranscriptionResponse> {
+    if (audioBlobOrFile.size <= 0) {
+      throw new ApiError(400, 'Audio recording is empty. Please record or upload valid audio.');
+    }
+
+    const formData = new FormData();
+    formData.append('language_hint', languageHint);
+    const filename =
+      audioBlobOrFile instanceof File && audioBlobOrFile.name
+        ? audioBlobOrFile.name
+        : audioBlobOrFile.type.includes('ogg')
+          ? 'recorded-voice.ogg'
+          : audioBlobOrFile.type.includes('mp4')
+            ? 'recorded-voice.mp4'
+            : 'recorded-voice.webm';
+    formData.append('audio_file', audioBlobOrFile, filename);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 40_000);
+    try {
+      return await apiRequest<VoiceTranscriptionResponse>('/api/intake/voice/transcribe', {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: getCitizenPortalAuthRole(),
+        body: formData,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new ApiError(
+          504,
+          'Speech transcription timed out. Please try a shorter recording or enter your complaint transcript manually.'
+        );
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   },
 
@@ -510,16 +557,22 @@ export const grievanceService = {
       if (cleanedTranscript) {
         formData.append('transcript_override', cleanedTranscript);
       }
-      if (audioBlobOrFile) {
+      if (audioBlobOrFile && !cleanedTranscript) {
         const filename =
-          audioBlobOrFile instanceof File ? audioBlobOrFile.name : 'recorded-voice.webm';
+          audioBlobOrFile instanceof File && audioBlobOrFile.name
+            ? audioBlobOrFile.name
+            : audioBlobOrFile.type.includes('ogg')
+              ? 'recorded-voice.ogg'
+              : audioBlobOrFile.type.includes('mp4')
+                ? 'recorded-voice.mp4'
+                : 'recorded-voice.webm';
         formData.append('audio_file', audioBlobOrFile, filename);
       }
 
       const response = await apiRequest<IntakeDraftResponse>('/api/intake/voice', {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         body: formData,
       });
       setActiveIntakeRequestId(response.request_id);
@@ -528,7 +581,8 @@ export const grievanceService = {
         transcript: response.transcript ?? (cleanedTranscript || response.original_text),
       };
     } catch (error) {
-      if (shouldFallbackToPreview(error)) {
+      // Never silently substitute simulated speech transcription for real captured audio.
+      if (!audioBlobOrFile && shouldFallbackToPreview(error)) {
         const fallbackText =
           cleanedTranscript ||
           (languageHint === 'mr'
@@ -546,6 +600,7 @@ export const grievanceService = {
     return apiRequest<IntakeDraftResponse>(`/api/intake/sessions/${encodeURIComponent(requestId)}`, {
       method: 'GET',
       requiresAuth: true,
+      authRole: getCitizenPortalAuthRole(),
     });
   },
 
@@ -556,6 +611,7 @@ export const grievanceService = {
         {
           method: 'POST',
           requiresAuth: true,
+          authRole: getCitizenPortalAuthRole(),
           body: JSON.stringify({ response_text: responseText }),
         }
       );
@@ -583,7 +639,7 @@ export const grievanceService = {
       const raw = await apiRequest<RawBackendRecord>(`/api/intake/${encodeURIComponent(requestId)}/confirm`, {
         method: 'POST',
         requiresAuth: true,
-        authRole: 'CITIZEN',
+        authRole: getCitizenPortalAuthRole(),
         idempotencyKey: requestId,
         body: JSON.stringify({
           confirmed: true,
@@ -739,19 +795,20 @@ export const grievanceService = {
 
   async getGrievanceByReference(
     referenceOrId: string,
-    authRole: ActorType = 'CITIZEN'
+    authRole?: ActorType
   ): Promise<GrievanceCase | null> {
+    const effectiveAuthRole = authRole ?? getCitizenPortalAuthRole();
     try {
       const raw = await apiRequest<RawBackendRecord>(`/api/grievances/${encodeURIComponent(referenceOrId)}`, {
         requiresAuth: true,
-        authRole,
+        authRole: effectiveAuthRole,
       });
       const audits =
-        authRole === 'CITIZEN'
+        effectiveAuthRole === 'CITIZEN'
           ? []
           : await apiRequest<AuditEvent[]>(
               `/api/audit-logs?entity_id=${encodeURIComponent(raw.grievance_id)}`,
-              { requiresAuth: true, authRole }
+              { requiresAuth: true, authRole: effectiveAuthRole }
             ).catch(() => [] as AuditEvent[]);
       return normalizeGrievanceCase(raw, audits);
     } catch (error) {
@@ -771,6 +828,10 @@ export const grievanceService = {
   },
 
   async listCitizenScopedGrievances(): Promise<GrievanceCase[]> {
+    const explicitStaff = getExplicitStaffSession();
+    if (isDistrictAdminSession(explicitStaff)) {
+      return this.listGrievances({ limit: 50 }, 'SUPERVISOR');
+    }
     const refs = new Set<string>(getSavedCitizenReferences());
     try {
       const notifRows = await apiRequest<RawBackendRecord[]>('/api/notifications?limit=50', {

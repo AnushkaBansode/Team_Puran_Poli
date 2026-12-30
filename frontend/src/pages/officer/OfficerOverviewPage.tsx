@@ -13,6 +13,7 @@ import {
   ApiError,
   getCachedStaffSession,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   STAFF_AUTH_CHANGED_EVENT,
   STAFF_AUTH_REQUIRED_EVENT,
 } from '../../services/apiClient';
@@ -48,7 +49,7 @@ export function OfficerOverviewPage() {
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('ALL');
   const [search, setSearch] = useState('');
 
-  const officerSession = getCachedStaffSession('OFFICER');
+  const officerSession = getExplicitStaffSession() ?? getCachedStaffSession('OFFICER');
 
   const loadQueue = async () => {
     setLoading(true);

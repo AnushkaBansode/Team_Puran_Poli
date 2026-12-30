@@ -143,3 +143,15 @@ class IntakeConfirmResponse(BaseModel):
     status_history: list[dict[str, Any]]
     notifications: list[dict[str, Any]]
     audit_events: list[dict[str, Any]]
+
+
+class VoiceTranscriptionResponse(BaseModel):
+    """Editable speech-to-text response returned prior to grievance analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str
+    detected_language: SupportedLanguage
+    language_bcp47: Literal["mr-IN", "hi-IN", "en-IN"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    provider: str = "gemini"

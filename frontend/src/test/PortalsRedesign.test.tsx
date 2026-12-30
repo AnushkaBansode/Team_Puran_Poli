@@ -24,7 +24,7 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('enforces RBAC redirect to /unauthorized when signed-in OFFICER visits /admin/dashboard and renders 404 on unknown routes', async () => {
+  it('redirects signed-in OFFICER away from /admin/dashboard to /officer/dashboard and renders 404 on unknown routes', async () => {
     window.sessionStorage.setItem('mastermind_role_auth_OFFICER', 'jwt-officer');
     window.sessionStorage.setItem(
       'mastermind_role_meta_OFFICER',
@@ -39,12 +39,15 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
           { status: 200 }
         );
       }
+      if (url.startsWith('http://127.0.0.1:8000/api/grievances')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
       return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
     }) as unknown as typeof fetch;
 
     const unauthView = renderAt('/admin/dashboard');
     await waitFor(() => {
-      expect(screen.getByText(/access restricted for current role/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Officer Workbench/i })).toBeInTheDocument();
     });
     expect(screen.getByText(/officer_nanded/i)).toBeInTheDocument();
     unauthView.unmount();

@@ -232,7 +232,7 @@ def test_milestone4_citizen_registration_security_verification_and_login_flow(tm
             with TestingSession() as db:
                 assert db.scalar(select(CitizenAccount).where(CitizenAccount.email == "probe@nanded.example.in")) is None
 
-            # 7-9, 14. Successful registration stores hashed password, truthful PENDING_VERIFICATION, consent_accepted_at
+            # 7-9, 14. Successful registration stores hashed password, immediate active state, consent_accepted_at
             citizen_pw = "CitizenPass#2026"
             reg_resp = client.post(
                 "/api/auth/register",
@@ -254,9 +254,9 @@ def test_milestone4_citizen_registration_security_verification_and_login_flow(tm
             assert reg_data["citizen_session_id"].startswith("sess-reg-")
             assert reg_data["preferred_language"] == "mr"
             assert reg_data["is_active"] is True
-            assert reg_data["is_verified"] is False
-            assert reg_data["verification_status"] == "PENDING_VERIFICATION"
-            assert reg_data["verification_required"] is True
+            assert reg_data["is_verified"] is True
+            assert reg_data["verification_status"] == "VERIFIED"
+            assert reg_data["verification_required"] is False
             assert reg_data["verification_provider"] == "none"
             assert "password" not in reg_data
             assert "password_hash" not in reg_data
@@ -300,25 +300,12 @@ def test_milestone4_citizen_registration_security_verification_and_login_flow(tm
                 assert row.password_hash.startswith("pbkdf2_sha256$")
                 assert row.password_hash != citizen_pw
                 assert verify_password(citizen_pw, row.password_hash) is True
-                assert row.is_verified is False
-                assert row.verification_status == "PENDING_VERIFICATION"
+                assert row.is_active is True
+                assert row.is_verified is True
+                assert row.verification_status == "VERIFIED"
                 assert row.consent_accepted_at is not None
 
-            # 14. Milestone 2 login still rejects unverified accounts (no weakening!)
-            unverified_login = client.post(
-                "/api/auth/citizen-login",
-                json={"email": "meera.m4@nanded.example.in", "password": citizen_pw},
-            )
-            assert unverified_login.status_code == 401
-
-            # 15. Once eligible (verified), registered account logs in seamlessly via Milestone 2
-            with TestingSession() as db:
-                row = db.scalar(select(CitizenAccount).where(CitizenAccount.email == "meera.m4@nanded.example.in"))
-                assert row is not None
-                row.is_verified = True
-                row.verification_status = "VERIFIED"
-                db.commit()
-
+            # 14. Registered account can log in IMMEDIATELY without waiting/OTP verification
             ok_login = client.post(
                 "/api/auth/citizen-login",
                 json={"email": "meera.m4@nanded.example.in", "password": citizen_pw, "language_hint": "mr"},
@@ -329,6 +316,26 @@ def test_milestone4_citizen_registration_security_verification_and_login_flow(tm
             assert login_data["actor_id"] == reg_data["actor_id"]
             assert login_data["session_id"] == reg_data["citizen_session_id"]
             assert login_data["auth_kind"] == "registered"
+
+            # Wrong password is still rejected with 401
+            wrong_login = client.post(
+                "/api/auth/citizen-login",
+                json={"email": "meera.m4@nanded.example.in", "password": "WrongPassword#99"},
+            )
+            assert wrong_login.status_code == 401
+
+            # Deactivated/unverified DB rows remain rejected by citizen-login (no weakening!)
+            with TestingSession() as db:
+                row2 = db.scalar(select(CitizenAccount).where(CitizenAccount.email == "aarav.m4@nanded.example.in"))
+                assert row2 is not None
+                row2.is_active = False
+                db.commit()
+
+            disabled_login = client.post(
+                "/api/auth/citizen-login",
+                json={"email": "aarav.m4@nanded.example.in", "password": "AnotherPass#2026"},
+            )
+            assert disabled_login.status_code == 401
 
             claims = verify_access_token(
                 login_data["access_token"],

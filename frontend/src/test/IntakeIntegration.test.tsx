@@ -66,13 +66,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
       if (url.endsWith('/api/categories')) {
         return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 });
       }
-      if (url.endsWith('/api/auth/token')) {
+      if (url.endsWith('/api/auth/citizen-login')) {
         return new Response(
           JSON.stringify({
             access_token: 'mock-citizen-jwt-token',
             token_type: 'bearer',
             actor_type: 'CITIZEN',
             actor_id: 'cit-test',
+            session_id: 'sess-cit-test',
           }),
           { status: 200 }
         );
@@ -286,7 +287,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt('/');
-    fireEvent.click(screen.getByRole('button', { name: /^continue as citizen$/i }));
+    expect(screen.queryByRole('button', { name: /^continue as citizen$/i })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+      target: { value: 'citizen@nanded.example.in' },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: 'CitizenPass#2026' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in to portal/i }));
     await waitFor(
       () => {
         expect(screen.getByRole('link', { name: /register grievance/i })).toBeInTheDocument();
@@ -344,13 +352,14 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
       if (url.endsWith('/api/categories')) {
         return new Response(JSON.stringify(SAMPLE_CATEGORIES), { status: 200 });
       }
-      if (url.endsWith('/api/auth/token')) {
+      if (url.endsWith('/api/auth/citizen-login')) {
         return new Response(
           JSON.stringify({
             access_token: 'mock-citizen-jwt-token',
             token_type: 'bearer',
             actor_type: 'CITIZEN',
             actor_id: 'cit-test',
+            session_id: 'sess-cit-test',
           }),
           { status: 200 }
         );

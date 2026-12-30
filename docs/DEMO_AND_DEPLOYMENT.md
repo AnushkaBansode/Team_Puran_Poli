@@ -124,17 +124,15 @@ curl.exe -s http://127.0.0.1:8080/api/health/ready
 No cloud deployment has been executed yet. Target split architecture:
 1. **Database:** Existing Supabase Managed PostgreSQL (`Session Pooler :5432` URI for `MIGRATION_DATABASE_URL` and runtime `DATABASE_URL`; LangGraph `PostgresSaver` relies on `autocommit=True` + `prepare_threshold=0`, which requires Session Mode rather than Transaction Mode `:6543`). Enforce SSL (`sslmode=require`) and size pool limits (`DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=2`, `CHECKPOINT_POOL_MIN_SIZE=1`, `CHECKPOINT_POOL_MAX_SIZE=2`) to stay within Supabase's 15-client Session Pooler cap. Live schema sits at `0010_cache_ratelimit_indexes (head)`.
 2. **Backend (Render Native Python Runtime — NOT Docker):**
-   - **Runtime:** Python `3.13`
+   - **Runtime:** Python `3.13.13` (pinned via repository root `.python-version`; also set `PYTHON_VERSION=3.13.13` in Render Dashboard so Render does not default to Python `3.14.x`, where `scipy==1.15.2` / `scikit-learn==1.6.1` lack `cp314` binary wheels)
    - **Root Directory:** repository root (`.`)
-   - **Build Command:** `pip install -r backend/requirements.txt`
+   - **Build Command:** `pip install --only-binary=:all: -r backend/requirements.txt && python scripts/index_historical_grievances.py --csv-path data/raw/mock_grievance_history.csv --ensure-ready` (prebuilt `cp313` binary wheels + pre-indexed 800-vector ChromaDB & TF-IDF+SVD store into `./data/chroma`)
    - **Start Command:** `python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path:** `/api/health/ready`
    - **Instance Sizing:** At least `1 GB` RAM (`~310–370 MB` observed local peak RSS per worker + ChromaDB/scikit-learn); keep `--workers 1`.
-   - **Render Persistent Disk:**
-     - Mount Path: `/app/data`
-     - `CHROMA_PERSIST_DIRECTORY=/app/data/chroma`
-     - `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib`
-     - On initial empty persistent disk boot, populate/verify artifacts on `/app/data` (e.g., via Render one-off shell/command: `python scripts/index_historical_grievances.py --ensure-ready --persist-dir /app/data/chroma` and copy/train `sla_breach_model_v1.joblib` at `/app/data/models/sla_breach_model_v1.joblib`). Do not assume RAG or SLA model readiness until `GET /api/health/ready?strict=true` is verified after deployment.
+   - **SLA Model Artifact & ChromaDB RAG Storage:**
+     - `SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib` — Use the version-controlled `data/models/sla_breach_model_v1.joblib` artifact (`~5.6 KB`) bundled in the repository so Render Native Python resolves it immediately without relying on an ephemeral filesystem or an empty `/app/data` mount. (If `SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib` is configured for Docker compatibility and that container path is absent on Render Native Python, `Settings.resolve_sla_model_path()` also safely resolves to the bundled repository artifact.)
+     - `CHROMA_PERSIST_DIRECTORY=./data/chroma` and `AUTO_BUILD_LOCAL_ARTIFACTS=true` — On Render Free/Starter plans without a paid Persistent Disk, build-time indexing populates `./data/chroma` in the slug and `AUTO_BUILD_LOCAL_ARTIFACTS=true` ensures startup idempotently rebuilds `./data/chroma` from `data/raw/mock_grievance_history.csv` (~2.7s) if an ephemeral container spins up clean without it (never duplicating when already healthy). If `CHROMA_PERSIST_DIRECTORY=/app/data/chroma` is configured on Render Native Python without `/app/data` present/writable, `Settings.resolve_chroma_persist_directory()` automatically falls back to `./data/chroma`. Verify `GET /api/health/ready?strict=true` returns `rag_vector_store.status == "ready"` after deployment.
 3. **Frontend (Vercel Static SPA):**
    - **Root Directory:** `frontend`
    - **Build Command:** `npm run build` (`tsc -b && vite build`)
@@ -145,6 +143,7 @@ No cloud deployment has been executed yet. Target split architecture:
 
 **Render Backend Service:**
 ```ini
+PYTHON_VERSION=3.13.13
 APP_ENV=production
 DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
 MIGRATION_DATABASE_URL=postgresql://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require
@@ -172,8 +171,9 @@ RATE_LIMIT_ENABLED=true
 RATE_LIMIT_BACKEND=database
 RATE_LIMIT_SENSITIVE_FAIL_CLOSED=true
 
-CHROMA_PERSIST_DIRECTORY=/app/data/chroma
-SLA_MODEL_PATH=/app/data/models/sla_breach_model_v1.joblib
+CHROMA_PERSIST_DIRECTORY=./data/chroma
+AUTO_BUILD_LOCAL_ARTIFACTS=true
+SLA_MODEL_PATH=./data/models/sla_breach_model_v1.joblib
 SLA_SWEEP_ENABLED=true
 SLA_SWEEP_INTERVAL_SECONDS=300
 

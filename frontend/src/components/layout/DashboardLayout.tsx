@@ -15,6 +15,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
   Scale,
   SearchCheck,
   Shield,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   Sun,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -56,6 +58,7 @@ interface NavEntry {
 
 interface DashboardLayoutProps {
   portal: PortalId;
+  devPreview?: boolean;
   children?: ReactNode;
 }
 
@@ -70,12 +73,14 @@ const PORTAL_HOME: Record<PortalId, string> = {
 const PORTAL_DEFAULT_ROLE: Record<PortalId, ActorType> = {
   citizen: 'CITIZEN',
   officer: 'OFFICER',
-  department: 'OFFICER',
+  department: 'SUPERVISOR',
   'human-review': 'HUMAN_REVIEWER',
   admin: 'SUPERVISOR',
 };
 
-export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
+export function DashboardLayout({ portal, devPreview = false, children }: DashboardLayoutProps) {
+  const isDevPreview = devPreview && import.meta.env.DEV && !import.meta.env.PROD;
+  const routePrefix = isDevPreview ? '/dev-preview' : '';
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
@@ -100,11 +105,12 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
     void getBackendAuthMode().then((mode) => {
       if (active) setAuthMode(mode);
     });
-    if (portal !== 'citizen' && getExplicitStaffSession()) {
+    if (!isDevPreview && portal !== 'citizen' && getExplicitStaffSession()) {
       void restoreStaffSessionFromBackend();
     }
 
     const onAuthRequired = (event: Event) => {
+      if (isDevPreview) return;
       const detail = (event as CustomEvent<{ role?: StaffRole }>).detail;
       if (detail?.role) setLoginRole(detail.role);
       setLoginOpen(true);
@@ -148,23 +154,23 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'citizen':
         return [
           {
-            to: '/citizen/dashboard',
+            to: `${routePrefix}/citizen/dashboard`,
             label: t.portals.citizen.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/citizen/register-grievance',
+            to: `${routePrefix}/citizen/register-grievance`,
             label: t.portals.citizen.nav.register,
             icon: <FilePlus2 className="h-4 w-4" />,
           },
           {
-            to: '/citizen/track-grievance',
+            to: `${routePrefix}/citizen/track-grievance`,
             label: t.portals.citizen.nav.track,
             icon: <SearchCheck className="h-4 w-4" />,
           },
           {
-            to: '/citizen/grievance-history',
+            to: `${routePrefix}/citizen/grievance-history`,
             label: t.portals.citizen.nav.history,
             icon: <History className="h-4 w-4" />,
           },
@@ -172,13 +178,13 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'officer':
         return [
           {
-            to: '/officer/dashboard',
+            to: `${routePrefix}/officer/dashboard`,
             label: t.portals.officer.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/officer/assigned-grievances',
+            to: `${routePrefix}/officer/assigned-grievances`,
             label: t.portals.officer.nav.assigned,
             icon: <ClipboardList className="h-4 w-4" />,
           },
@@ -186,32 +192,37 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'department':
         return [
           {
-            to: '/department/dashboard',
+            to: `${routePrefix}/department/dashboard`,
             label: t.portals.department.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/department/department-analytics',
+            to: `${routePrefix}/department/department-analytics`,
             label: t.portals.department.nav.analytics,
             icon: <BarChart3 className="h-4 w-4" />,
           },
           {
-            to: '/department/officer-performance',
+            to: `${routePrefix}/department/officer-performance`,
             label: t.portals.department.nav.performance,
             icon: <Users className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/department/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
           },
         ];
       case 'human-review':
         return [
           {
-            to: '/human-review/dashboard',
+            to: `${routePrefix}/human-review/dashboard`,
             label: t.portals.humanReview.nav.dashboard,
             icon: <UserCheck className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/human-review/sensitive-cases',
+            to: `${routePrefix}/human-review/sensitive-cases`,
             label: t.portals.humanReview.nav.sensitive,
             icon: <ShieldAlert className="h-4 w-4" />,
           },
@@ -219,48 +230,59 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
       case 'admin':
         return [
           {
-            to: '/admin/dashboard',
+            to: `${routePrefix}/admin/dashboard`,
             label: t.portals.admin.nav.dashboard,
             icon: <LayoutDashboard className="h-4 w-4" />,
             end: true,
           },
           {
-            to: '/admin/departments',
+            to: `${routePrefix}/admin/departments`,
             label: t.portals.admin.nav.departments,
             icon: <Building2 className="h-4 w-4" />,
           },
           {
-            to: '/admin/analytics',
+            to: `${routePrefix}/admin/analytics`,
             label: t.portals.admin.nav.analytics,
             icon: <BarChart3 className="h-4 w-4" />,
           },
           {
-            to: '/admin/escalations',
+            to: `${routePrefix}/admin/escalations`,
             label: t.portals.admin.nav.escalations,
             icon: <Activity className="h-4 w-4" />,
           },
           {
-            to: '/admin/audit-logs',
+            to: `${routePrefix}/admin/audit-logs`,
             label: t.portals.admin.nav.auditLogs,
             icon: <Scale className="h-4 w-4" />,
           },
+          {
+            to: `${routePrefix}/admin/staff`,
+            label: t.portals.admin.nav.staff,
+            icon: <UserCog className="h-4 w-4" />,
+          },
+          {
+            to: `${routePrefix}/admin/recurring-hotspots`,
+            label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
+            icon: <Repeat className="h-4 w-4" />,
+          },
         ];
     }
-  }, [portal, t]);
+  }, [language, portal, routePrefix, t]);
 
   const allSwitchItems: Array<{ id: PortalId; label: string; to: string; icon: ReactNode }> = [
-    { id: 'citizen', label: t.portals.citizen.shortName, to: PORTAL_HOME.citizen, icon: <Sparkles className="h-3.5 w-3.5" /> },
-    { id: 'officer', label: t.portals.officer.shortName, to: PORTAL_HOME.officer, icon: <Briefcase className="h-3.5 w-3.5" /> },
-    { id: 'department', label: t.portals.department.shortName, to: PORTAL_HOME.department, icon: <Building2 className="h-3.5 w-3.5" /> },
-    { id: 'human-review', label: t.portals.humanReview.shortName, to: PORTAL_HOME['human-review'], icon: <UserCheck className="h-3.5 w-3.5" /> },
-    { id: 'admin', label: t.portals.admin.shortName, to: PORTAL_HOME.admin, icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: 'citizen', label: t.portals.citizen.shortName, to: `${routePrefix}${PORTAL_HOME.citizen}`, icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'officer', label: t.portals.officer.shortName, to: `${routePrefix}${PORTAL_HOME.officer}`, icon: <Briefcase className="h-3.5 w-3.5" /> },
+    { id: 'department', label: t.portals.department.shortName, to: `${routePrefix}${PORTAL_HOME.department}`, icon: <Building2 className="h-3.5 w-3.5" /> },
+    { id: 'human-review', label: t.portals.humanReview.shortName, to: `${routePrefix}${PORTAL_HOME['human-review']}`, icon: <UserCheck className="h-3.5 w-3.5" /> },
+    { id: 'admin', label: t.portals.admin.shortName, to: `${routePrefix}${PORTAL_HOME.admin}`, icon: <Shield className="h-3.5 w-3.5" /> },
   ];
-  const portalSwitchItems = allSwitchItems.filter((item) =>
-    canRoleAccessPortal(staffSession, item.id, citizenAuthed)
-  );
+  const portalSwitchItems = isDevPreview
+    ? allSwitchItems.filter((item) => item.id !== 'citizen')
+    : allSwitchItems.filter((item) => canRoleAccessPortal(staffSession, item.id, citizenAuthed));
 
-  const effectiveNotifRole: ActorType =
-    portal === 'citizen' ? 'CITIZEN' : staffSession?.role ?? PORTAL_DEFAULT_ROLE[portal];
+  const effectiveNotifRole: ActorType = isDevPreview
+    ? PORTAL_DEFAULT_ROLE[portal]
+    : staffSession?.role ?? (portal === 'citizen' ? 'CITIZEN' : PORTAL_DEFAULT_ROLE[portal]);
 
   const backendOnline = authMode === 'development' || authMode === 'production';
 
@@ -320,34 +342,36 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
           ))}
         </nav>
 
-        {/* Portal Switcher */}
-        <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
-          {(!collapsed || isDrawer) && (
-            <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
-              {t.shell.portalSwitcher}
-            </p>
-          )}
-          <div className="space-y-1">
-            {portalSwitchItems.map((p) => {
-              const active = p.id === portal;
-              return (
-                <Link
-                  key={p.id}
-                  to={p.to}
-                  title={p.label}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
-                    active
-                      ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
-                      : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
-                  }`}
-                >
-                  <span className="shrink-0">{p.icon}</span>
-                  {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
-                </Link>
-              );
-            })}
+        {/* Portal Switcher: visible only when actor has multiple authorized portals (or dev preview) */}
+        {(isDevPreview || portalSwitchItems.length > 1) && (
+          <div className="border-t border-indigo-200/70 pt-3 dark:border-violet-400/20">
+            {(!collapsed || isDrawer) && (
+              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-[#D8DCEB]/60">
+                {t.shell.portalSwitcher}
+              </p>
+            )}
+            <div className="space-y-1">
+              {portalSwitchItems.map((p) => {
+                const active = p.id === portal;
+                return (
+                  <Link
+                    key={p.id}
+                    to={p.to}
+                    title={p.label}
+                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
+                      active
+                        ? 'bg-indigo-100/80 font-semibold text-indigo-800 dark:bg-violet-500/20 dark:text-violet-200'
+                        : 'text-slate-600 hover:bg-indigo-50/80 dark:text-[#D8DCEB]/75 dark:hover:bg-violet-500/10'
+                    }`}
+                  >
+                    <span className="shrink-0">{p.icon}</span>
+                    {(!collapsed || isDrawer) && <span className="truncate">{p.label}</span>}
+                  </Link>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Sidebar footer: status + staff session controls */}
@@ -381,7 +405,20 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
 
         {(!collapsed || isDrawer) && (
           <div className="space-y-1.5">
-            {staffSession ? (
+            {isDevPreview ? (
+              <div className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-100">
+                <p className="font-bold uppercase tracking-wider">DEV VISUAL PREVIEW</p>
+                <p className="mt-0.5 text-[10px] opacity-85">
+                  Local-only UI inspection using sample preview data. Production auth remains enforced.
+                </p>
+                <Link
+                  to="/"
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-950/50 dark:text-amber-100"
+                >
+                  Exit Preview
+                </Link>
+              </div>
+            ) : staffSession ? (
               <div className="midnights-subcard flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-emerald-700 dark:text-emerald-300">
@@ -520,7 +557,7 @@ export function DashboardLayout({ portal, children }: DashboardLayoutProps) {
                 <NotificationCenter authRole={effectiveNotifRole} />
 
                 {/* Clean Sign Out button for authenticated sessions */}
-                {(staffSession || citizenAuthed) && (
+                {!isDevPreview && (staffSession || citizenAuthed) && (
                   <button
                     type="button"
                     onClick={handleSignOut}

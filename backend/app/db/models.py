@@ -372,6 +372,27 @@ class CitizenPasswordResetToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class StaffAccount(Base):
+    """Provisioned government staff credentials isolated from citizen self-registration."""
+
+    __tablename__ = "staff_accounts"
+
+    staff_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    username: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    role: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    staff_tier: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    department_id: Mapped[str | None] = mapped_column(
+        String(16), ForeignKey("departments.department_id"), nullable=True, index=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    provisioned_by: Mapped[str] = mapped_column(String(80), nullable=False, default="system")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 class SchedulerLease(Base):
     """Database-backed distributed coordination lease with fencing token for periodic jobs."""
 

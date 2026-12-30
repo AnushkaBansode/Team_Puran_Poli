@@ -155,7 +155,10 @@ def _validate_session_row_access(
     if allow_system and actor.actor_type == "AI_SYSTEM":
         return session_row
 
-    if actor.actor_type != "CITIZEN":
+    is_allowed_actor = actor.actor_type == "CITIZEN" or (
+        actor.actor_type == "SUPERVISOR" and actor.department_id is None
+    )
+    if not is_allowed_actor:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Role is not permitted to access this citizen intake workflow.",
@@ -186,7 +189,10 @@ def create_intake_session(
 
     Never accepts client-supplied request_id or unverified citizen_session_id values.
     """
-    if actor.actor_type != "CITIZEN":
+    if not (
+        actor.actor_type == "CITIZEN"
+        or (actor.actor_type == "SUPERVISOR" and actor.department_id is None)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only verified citizen sessions may initiate intake workflows.",
