@@ -57,20 +57,14 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
       screen.getByRole('heading', { name: /One District\. Many Voices\. One Responsive Administration\./i })
     ).toBeInTheDocument();
 
-    // Verify exact user-uploaded sunset Hazur Sahib photo is used as the hero CSS background
-    const heroBg = screen.getByTestId('nanded-hero-background');
-    expect(heroBg.style.backgroundImage).toContain('/assets/nanded/landing/hazur-sahib-sunset.jpg');
-    expect(heroBg.style.backgroundSize).toBe('cover');
+    // Keep the landing hero and information section free of photo backgrounds.
+    expect(screen.queryByTestId('nanded-hero-background')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nanded-lower-background')).not.toBeInTheDocument();
 
-    // Verify exact uploaded night Hazur Sahib photo replaces the white lower section background
-    const lowerBg = screen.getByTestId('nanded-lower-background');
-    expect(lowerBg.style.backgroundImage).toContain('/assets/nanded/landing/hazur-sahib-night.jpg');
-    expect(lowerBg.style.backgroundSize).toBe('cover');
-
-    // Verify all six informational MASTERmind AI capability cards remain present and readable
+    // Verify all six informational MasterMind AI capability cards remain present and readable
     expect(
       screen.getByText(
-        'From grievance submission to intelligent classification, departmental action and final resolution, MASTERmind AI brings every stage of the redressal process together through one coordinated and transparent platform.'
+        'From grievance submission to intelligent classification, departmental action and final resolution, MasterMind AI brings every stage of the redressal process together through one coordinated and transparent platform.'
       )
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Multilingual Citizen Access' })).toBeInTheDocument();
@@ -123,14 +117,14 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     expect(screen.queryByRole('button', { name: /^continue as citizen$/i })).not.toBeInTheDocument();
 
     // Verify classic 5-section government-style footer, bottom copyright, and interactive policy dialog
-    expect(screen.getByRole('heading', { name: /about mastermind ai/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /about MasterMind AI/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /important links/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^services$/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /policies and information/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /contact and support/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /portal overview/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /frequently asked questions/i })).toBeInTheDocument();
-    expect(screen.getByText(/© 2026 MASTERmind AI\./i)).toBeInTheDocument();
+    expect(screen.getByText(/© 2026 MasterMind AI\./i)).toBeInTheDocument();
     expect(screen.queryByText(/not an officially deployed government portal/i)).not.toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: /^Privacy Policy$/i })).toHaveAttribute('href', '/privacy-policy');
@@ -157,7 +151,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /पोर्टल प्रवेश/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /नागरिक म्हणून पुढे जा/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /MASTERmind AI विषयी/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /MasterMind AI विषयी/i })).toBeInTheDocument();
 
     // Hindi language switch sets document lang & translates hero, login card, and footer cleanly
     fireEvent.change(langSelect, { target: { value: 'hi' } });
@@ -167,7 +161,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /पोर्टल लॉगिन/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /नागरिक के रूप में जारी रखें/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /MASTERmind AI के बारे में/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /MasterMind AI के बारे में/i })).toBeInTheDocument();
 
     // Restore English cleanly
     fireEvent.change(langSelect, { target: { value: 'en' } });
@@ -1337,7 +1331,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     }
 
     // 3. Initial accordion semantics + expand/collapse
-    const whatIsBtn = screen.getByRole('button', { name: /What is MASTERmind AI\?/i });
+    const whatIsBtn = screen.getByRole('button', { name: /What is MasterMind AI\?/i });
     expect(whatIsBtn).toHaveAttribute('aria-expanded', 'true');
     const smsBtn = screen.getByRole('button', { name: /Will I receive real SMS, email, or WhatsApp notifications\?/i });
     expect(smsBtn).toHaveAttribute('aria-expanded', 'false');
@@ -1407,7 +1401,7 @@ describe('Phase 8 Nanded Civic Transformation Verification', () => {
     // 2. All 5 guidance sections A–E render accurately
     expect(screen.getByRole('heading', { name: /A\. Before Submitting a Grievance/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /B\. Step-by-Step Submission Process/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /C\. How MASTERmind AI Processes Your Grievance/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /C\. How MasterMind AI Processes Your Grievance/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /D\. After Submission/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /E\. Common Submission Mistakes to Avoid/i })).toBeInTheDocument();
 

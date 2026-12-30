@@ -3,8 +3,8 @@ import type { GrievanceHelpDictionary } from './grievanceHelpEn';
 export const grievanceHelpHi: GrievanceHelpDictionary = {
   pageTitle: 'शिकायत दर्ज करने में सहायता एवं मार्गदर्शिका',
   pageSubtitle:
-    'MASTERmind AI पर नागरिक शिकायत दर्ज करने से पहले जानने योग्य सरल और व्यावहारिक जानकारी।',
-  backToHome: 'साइन-इन पृष्ठ पर वापस जाएं',
+    'MasterMind AI पर नागरिक शिकायत दर्ज करने से पहले जानने योग्य सरल और व्यावहारिक जानकारी।',
+  backToHome: 'वापस',
   startSubmissionCta: 'शिकायत दर्ज करना शुरू करें',
   startSubmissionNote:
     'नोट: यदि आपने अभी सत्र शुरू नहीं किया है, तो पहले साइन-इन पृष्ठ पर "नागरिक के रूप में जारी रखें" चुनें और फिर शिकायत पंजीकरण खोलें।',
@@ -32,7 +32,7 @@ export const grievanceHelpHi: GrievanceHelpDictionary = {
       id: 'prep-department',
       title: 'संबंधित विभाग या सेवा (यदि ज्ञात हो)',
       description:
-        'यदि पता हो तो जल आपूर्ति, सड़क, स्वच्छता या बिजली विभाग लिखें; अन्यथा MASTERmind AI उपयुक्त विभाग पहचानने में मदद करता है।',
+        'यदि पता हो तो जल आपूर्ति, सड़क, स्वच्छता या बिजली विभाग लिखें; अन्यथा MasterMind AI उपयुक्त विभाग पहचानने में मदद करता है।',
     },
     {
       id: 'prep-date',
@@ -105,7 +105,7 @@ export const grievanceHelpHi: GrievanceHelpDictionary = {
         'कभी भी "शिकायत ट्रैक करें" में GRV संदर्भ आईडी डालकर स्थिति, कारण और समयसीमा देखें।',
     },
   ],
-  processingHeading: 'ग. MASTERmind AI आपकी शिकायत को कैसे प्रोसेस करता है',
+  processingHeading: 'ग. MasterMind AI आपकी शिकायत को कैसे प्रोसेस करता है',
   processingSubtitle:
     'पीछे कार्य करने वाले चरण (संवेदनशील मामले AI द्वारा स्वतः बंद नहीं किए जाते):',
   processingItems: [

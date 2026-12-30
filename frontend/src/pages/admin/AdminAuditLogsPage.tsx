@@ -127,7 +127,7 @@ export function AdminAuditLogsPage() {
       render: (r) => (
         <div>
           <p className="font-mono text-xs font-bold text-[#0F172A] dark:text-white">{r.action}</p>
-          <p className="font-mono text-[11px] text-[#0F766E] dark:text-teal-300">
+          <p className="font-mono text-[11px] text-[#6554D0] dark:text-violet-300">
             {r.entity_type}: {r.entity_id}
           </p>
         </div>
@@ -154,11 +154,15 @@ export function AdminAuditLogsPage() {
       header: 'Outcome',
       sortValue: (r) => r.result,
       render: (r) => (
+<<<<<<< Updated upstream
         <span
           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${getAuditResultBadgeClasses(
             r.result
           )}`}
         >
+=======
+        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+>>>>>>> Stashed changes
           {r.result}
         </span>
       ),
@@ -177,7 +181,7 @@ export function AdminAuditLogsPage() {
       <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div>
           <h1 className="inline-flex items-center gap-2 text-xl font-bold text-[#0F172A] dark:text-white">
-            <ShieldCheck className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
+            <ShieldCheck className="h-5 w-5 text-[#6554D0]" aria-hidden="true" />
             <span>{t.adminPortal.auditLogsTitle}</span>
           </h1>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{t.officer.auditTitle}</p>

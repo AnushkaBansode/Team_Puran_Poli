@@ -132,7 +132,7 @@ export function OfficerAssignedPage() {
       header: 'Reference ID',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
           {r.public_reference}
         </span>
       ),
@@ -172,7 +172,7 @@ export function OfficerAssignedPage() {
             r.urgency === 'high'
               ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700/50 dark:bg-rose-950/50 dark:text-rose-200'
               : r.urgency === 'medium'
-                ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/50 dark:bg-amber-950/50 dark:text-amber-200'
+                ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-700/50 dark:bg-violet-950/50 dark:text-violet-200'
                 : 'border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
           }`}
         >
@@ -248,7 +248,7 @@ export function OfficerAssignedPage() {
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-violet-600 hover:text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           <span>Inspect</span>
           <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -292,7 +292,7 @@ export function OfficerAssignedPage() {
                 onClick={() => setViewParam(tab.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   activeView === tab.id
-                    ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                    ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                     : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >

@@ -107,7 +107,7 @@ export function SensitiveCasesPage() {
       header: 'Reference',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F766E] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#6554D0] dark:text-violet-300">
           {r.public_reference}
         </span>
       ),
@@ -174,7 +174,7 @@ export function SensitiveCasesPage() {
       <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div>
           <h1 className="inline-flex items-center gap-2 text-xl font-bold text-[#0F172A] dark:text-white">
-            <ShieldAlert className="h-5 w-5 text-[#B45309]" />
+            <ShieldAlert className="h-5 w-5 text-[#6D28D9]" />
             <span>{t.humanReviewPortal.sensitiveCasesTitle}</span>
           </h1>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -183,7 +183,7 @@ export function SensitiveCasesPage() {
         </div>
 
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-[#F8F7F4] px-3.5 py-2 text-xs text-[#0F172A] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#6554D0]" />
           <span>{t.humanReviewPortal.unmaskedBanner}</span>
         </div>
 
@@ -223,13 +223,13 @@ export function SensitiveCasesPage() {
           <p className="text-[11px] font-semibold text-slate-500">Protected Register Total</p>
           <p className="mt-1 text-2xl font-bold text-[#0F172A] dark:text-white">{cases.length}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-violet-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="text-[11px] font-semibold text-slate-500">Identity-Hiding Active</p>
-          <p className="mt-1 text-2xl font-bold text-[#B45309]">{identityMaskedCount}</p>
+          <p className="mt-1 text-2xl font-bold text-[#6D28D9]">{identityMaskedCount}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="text-[11px] font-semibold text-slate-500">In HUMAN_REVIEW Gate</p>
-          <p className="mt-1 text-2xl font-bold text-[#0F766E]">{activeReviewCount}</p>
+          <p className="mt-1 text-2xl font-bold text-[#6554D0]">{activeReviewCount}</p>
         </div>
       </div>
 

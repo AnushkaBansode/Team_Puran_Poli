@@ -374,7 +374,7 @@ export function AdminStaffPage() {
       render: (r) => (
         <div>
           <p className="font-semibold text-[#0F172A] dark:text-white">{r.full_name}</p>
-          <p className="font-mono text-xs text-[#0F766E] dark:text-teal-300">{r.username}</p>
+          <p className="font-mono text-xs text-[#6554D0] dark:text-violet-300">{r.username}</p>
         </div>
       ),
     },
@@ -411,7 +411,7 @@ export function AdminStaffPage() {
           </div>
         ) : (
           <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-[#F8F7F4] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-            <Shield className="h-3 w-3 text-[#0F766E]" />
+            <Shield className="h-3 w-3 text-[#6554D0]" />
             {t.adminPortal.staffDistrictWideBadge}
           </span>
         ),
@@ -435,7 +435,7 @@ export function AdminStaffPage() {
       sortValue: (r) => (r.is_active ? 1 : 0),
       render: (r) =>
         r.is_active ? (
-          <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
+          <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
             {t.adminPortal.staffStatusActive}
           </span>
         ) : (
@@ -504,7 +504,7 @@ export function AdminStaffPage() {
       <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-amber-300">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6D28D9] dark:text-violet-300">
               <UserCog className="h-3.5 w-3.5" />
               {t.portals.admin.shortName}
             </p>
@@ -532,7 +532,7 @@ export function AdminStaffPage() {
             onClick={() => setSearchParams({})}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'staff'
-                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
@@ -543,7 +543,7 @@ export function AdminStaffPage() {
             onClick={() => setSearchParams({ view: 'users' })}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'users'
-                ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
@@ -583,7 +583,7 @@ export function AdminStaffPage() {
               <button
                 type="submit"
                 disabled={verifyingCitizen || isPreview}
-                className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+                className="rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
               >
                 {verifyingCitizen ? t.common.loading : 'Verify Citizen Account'}
               </button>
@@ -593,7 +593,7 @@ export function AdminStaffPage() {
                 role={citizenVerifyFeedback.type === 'err' ? 'alert' : 'status'}
                 className={`mt-3 rounded-lg px-3 py-2 text-xs font-semibold ${
                   citizenVerifyFeedback.type === 'ok'
-                    ? 'bg-emerald-50 text-emerald-900'
+                    ? 'bg-indigo-50 text-indigo-900'
                     : 'bg-rose-50 text-rose-900'
                 }`}
               >
@@ -611,30 +611,30 @@ export function AdminStaffPage() {
               </p>
               <p className="mt-1 text-2xl font-bold text-[#0F172A] dark:text-white">{kpis.total}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-indigo-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 <UserCheck className="h-3.5 w-3.5" /> {t.adminPortal.staffActiveLabel}
               </p>
-              <p className="mt-1 text-2xl font-bold text-emerald-700">{kpis.activeCount}</p>
+              <p className="mt-1 text-2xl font-bold text-indigo-700">{kpis.activeCount}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 <Building2 className="h-3.5 w-3.5" /> {t.adminPortal.staffDeptScopedLabel}
               </p>
-              <p className="mt-1 text-2xl font-bold text-[#0F766E]">{kpis.deptScopedCount}</p>
+              <p className="mt-1 text-2xl font-bold text-[#6554D0]">{kpis.deptScopedCount}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-violet-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 <Shield className="h-3.5 w-3.5" /> {t.adminPortal.staffDistrictWideLabel}
               </p>
-              <p className="mt-1 text-2xl font-bold text-[#B45309]">{kpis.districtWideCount}</p>
+              <p className="mt-1 text-2xl font-bold text-[#6D28D9]">{kpis.districtWideCount}</p>
             </div>
           </section>
 
           {deptWarning && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+              className="flex items-start gap-2.5 rounded-xl border border-violet-300 bg-violet-50 px-4 py-3 text-xs text-violet-900"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>{deptWarning}</p>
@@ -645,7 +645,7 @@ export function AdminStaffPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-[#111C33]">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0F766E] text-white">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#6554D0] text-white">
                   <UserPlus className="h-4 w-4" />
                 </span>
                 <div>
@@ -659,7 +659,7 @@ export function AdminStaffPage() {
                 </div>
               </div>
               {isPreview && (
-                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold uppercase text-amber-900">
+                <span className="rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1 text-[10px] font-bold uppercase text-violet-900">
                   Preview Read-Only
                 </span>
               )}
@@ -682,7 +682,7 @@ export function AdminStaffPage() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder={t.adminPortal.staffFullNamePlaceholder}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
 
@@ -702,7 +702,7 @@ export function AdminStaffPage() {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={t.adminPortal.staffUsernamePlaceholder}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                   <p className="mt-1 text-[10px] text-slate-500">{t.adminPortal.staffUsernameHint}</p>
                 </div>
@@ -718,7 +718,7 @@ export function AdminStaffPage() {
                     id="staff-tier"
                     value={staffTier}
                     onChange={(e) => handleTierChange(e.target.value as StaffTier)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <option value="DEPARTMENT_OFFICER">{tierLabels.DEPARTMENT_OFFICER}</option>
                     <option value="DEPARTMENT_SUPERVISOR">{tierLabels.DEPARTMENT_SUPERVISOR}</option>
@@ -741,7 +741,7 @@ export function AdminStaffPage() {
                     disabled={!requiresDepartment || departments.length === 0}
                     required={requiresDepartment}
                     onChange={(e) => setDepartmentId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#6554D0] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <option value="">
                       {requiresDepartment
@@ -778,13 +778,13 @@ export function AdminStaffPage() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={t.adminPortal.staffPasswordPlaceholder}
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? 'Hide initial password' : 'Show initial password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-[#0F766E]"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-[#6554D0]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -795,7 +795,7 @@ export function AdminStaffPage() {
                   <button
                     type="submit"
                     disabled={submitting || isPreview}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0D5F59] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#6554D0] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#5141B8] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
@@ -825,7 +825,7 @@ export function AdminStaffPage() {
               {formSuccess && (
                 <div
                   role="status"
-                  className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
+                  className="flex items-start gap-2 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 text-xs font-medium text-indigo-900"
                 >
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>

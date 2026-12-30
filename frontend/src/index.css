@@ -92,6 +92,22 @@
     background-image: none;
   }
 
+  select:not([multiple]):not(.appearance-none) {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='m5 7.5 5 5 5-5' stroke='%236D28D9' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-position: right 0.875rem center;
+    background-repeat: no-repeat;
+    background-size: 1.125rem 1.125rem;
+    padding-right: 2.75rem !important;
+  }
+
+  .dark select:not([multiple]):not(.appearance-none) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='m5 7.5 5 5 5-5' stroke='%23C4B5FD' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
   :focus-visible {
     outline: 2px solid #A78BFA;
     outline-offset: 2px;
@@ -376,6 +392,37 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+.mm-wordmark[data-surface="dark"] .mm-brand-word,
+.mm-wordmark[data-surface="dark"] .mm-brand-ai,
+html.dark .mm-wordmark[data-surface="adaptive"] .mm-brand-word,
+html.dark .mm-wordmark[data-surface="adaptive"] .mm-brand-ai {
+  background-image: none;
+  color: #ffffff;
+}
+
+.mm-wordmark[data-surface="dark"] .mm-brand-ai,
+html.dark .mm-wordmark[data-surface="adaptive"] .mm-brand-ai {
+  color: #8b5cf6;
+}
+
+.mm-wordmark[data-surface="dark"] .mm-brand-word,
+.mm-wordmark[data-surface="dark"] .mm-brand-ai,
+html.dark .mm-wordmark[data-surface="adaptive"] .mm-brand-word,
+html.dark .mm-wordmark[data-surface="adaptive"] .mm-brand-ai {
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+html:not(.dark) .mm-wordmark[data-surface="adaptive"] .mm-brand-word {
+  background-image: none;
+  color: #0b1026;
+}
+
+html:not(.dark) .mm-wordmark[data-surface="adaptive"] .mm-brand-ai {
+  background-image: none;
+  color: #7c3aed;
 }
 
 .dark .mm-brand-gradient,

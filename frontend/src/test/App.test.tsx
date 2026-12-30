@@ -35,7 +35,7 @@ function seedStaffSession(role: StaffRole, departmentId?: string) {
   );
 }
 
-describe('MASTERmind AI Frontend Foundation', () => {
+describe('MasterMind AI Frontend Foundation', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
