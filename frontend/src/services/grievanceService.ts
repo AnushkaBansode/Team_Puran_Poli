@@ -35,7 +35,16 @@ import type {
   IncidentDetail,
   IntakeDraftFields,
   IntakeDraftResponse,
+  MissingRequiredFieldItem,
   NotificationRecord,
+  PolicyActivationResult,
+  PolicyCaseCheckResponse,
+  PolicyFieldDefinition,
+  PolicyHistorySnapshot,
+  PolicyLocalRule,
+  PolicyVersionRecord,
+  ActivePolicySchema,
+  AvailablePolicyDatasets,
   PolicyDecisionCode,
   RagPrecedent,
   RiskBand,
@@ -314,6 +323,19 @@ function normalizeGrievanceCase(
     escalation_level: String(raw.escalation_level ?? 'DUTY_OFFICER'),
     reopened_count: Number(raw.reopened_count ?? 0),
     human_intervention_required: Boolean(raw.human_intervention_required),
+    policy_version_number: raw.policy_version_number !== undefined ? Number(raw.policy_version_number) : 1,
+    policy_history: Array.isArray(raw.policy_history)
+      ? (raw.policy_history as PolicyHistorySnapshot[])
+      : [],
+    answers:
+      raw.answers && typeof raw.answers === 'object'
+        ? (raw.answers as Record<string, unknown>)
+        : {},
+    missing_required_fields: Array.isArray(raw.missing_required_fields)
+      ? (raw.missing_required_fields as MissingRequiredFieldItem[])
+      : [],
+    evidence_mode: typeof raw.evidence_mode === 'string' ? raw.evidence_mode : null,
+    escalation_hours: typeof raw.escalation_hours === 'string' ? raw.escalation_hours : null,
     disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
     escalation_events: Array.isArray(raw.escalation_events)
       ? (raw.escalation_events as EscalationEvent[])
@@ -1465,5 +1487,119 @@ export const grievanceService = {
       }
       throw error;
     }
+  },
+
+  async getActivePolicySchema(): Promise<ActivePolicySchema> {
+    return apiRequest<ActivePolicySchema>('/api/policies/active-schema');
+  },
+
+  async listPolicyVersions(): Promise<PolicyVersionRecord[]> {
+    return apiRequest<PolicyVersionRecord[]>('/api/policies/versions', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async listAvailablePolicyDatasets(): Promise<AvailablePolicyDatasets> {
+    return apiRequest<AvailablePolicyDatasets>('/api/policies/datasets', {
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
+  },
+
+  async activatePolicyDataset(
+    payload: { version_name: 'V2' | 'V3' | 'V4'; invalid_scenario?: string | null; description?: string | null },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/activate-dataset', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey: idempotencyKey || `policy-ds-${payload.version_name}-${payload.invalid_scenario || 'valid'}`,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async importPolicyCsvBundle(
+    payload: {
+      version_label: string;
+      description: string;
+      department_directory_csv: string;
+      category_master_csv: string;
+      fields_csv: string;
+      local_rules_csv: string;
+    },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/import-files', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async applyManualPolicyUpdate(
+    payload: {
+      version_label?: string;
+      description: string;
+      expected_base_version?: number;
+      category_updates: Array<{
+        category_id: string;
+        category?: string;
+        subcategory?: string;
+        responsible_department_id: string;
+        sla_days: number;
+        sensitive?: boolean;
+        identity_hiding?: boolean;
+        default_priority?: string;
+        auto_resolution_allowed?: boolean;
+        policy_note?: string;
+        required_fields: string[];
+        evidence_mode?: 'before_after' | 'officer_note' | 'standard' | null;
+        escalation_hours?: string | null;
+      }>;
+      field_updates: PolicyFieldDefinition[];
+      local_rule_updates?: PolicyLocalRule[] | null;
+    },
+    idempotencyKey?: string
+  ): Promise<PolicyActivationResult> {
+    return apiRequest<PolicyActivationResult>('/api/policies/manual-update', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      idempotencyKey,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async evaluatePolicyCases(payload: {
+    version_name: 'V2' | 'V3' | 'V4';
+    limit?: number;
+    reference_date?: string;
+  }): Promise<PolicyCaseCheckResponse> {
+    return apiRequest<PolicyCaseCheckResponse>('/api/policies/evaluate-cases', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async supplementGrievanceMissingInfo(
+    idOrRef: string,
+    answers: Record<string, unknown>
+  ): Promise<GrievanceCase> {
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/supplement`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        body: JSON.stringify({ answers }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
   },
 };

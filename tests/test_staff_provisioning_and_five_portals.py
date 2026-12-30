@@ -51,7 +51,7 @@ def test_alembic_0011_staff_accounts_upgrade_and_downgrade(
     engine = build_engine(database_url=mig_db_url)
     assert "staff_accounts" not in inspect(engine).get_table_names()
 
-    alembic_command.upgrade(alembic_cfg, "head")
+    alembic_command.upgrade(alembic_cfg, "0011_staff_accounts")
     inspector = inspect(engine)
     assert "staff_accounts" in inspector.get_table_names()
     cols = {c["name"] for c in inspector.get_columns("staff_accounts")}
@@ -74,7 +74,7 @@ def test_alembic_0011_staff_accounts_upgrade_and_downgrade(
 
     alembic_command.downgrade(alembic_cfg, "0010_cache_ratelimit_indexes")
     assert "staff_accounts" not in inspect(engine).get_table_names()
-    alembic_command.upgrade(alembic_cfg, "head")
+    alembic_command.upgrade(alembic_cfg, "0011_staff_accounts")
     assert "staff_accounts" in inspect(engine).get_table_names()
     engine.dispose()
 

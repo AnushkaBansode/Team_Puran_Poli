@@ -98,6 +98,9 @@ def import_data(raw_dir: Path = DEFAULT_RAW_DIR, database_url: str | None = None
                 session.merge(HistoricalGrievance(**h.model_dump()))
             session.commit()
 
+            from app.services.live_policy_service import ensure_baseline_policy_version
+            ensure_baseline_policy_version(session)
+
             dept_total = session.scalar(select(func.count()).select_from(Department)) or 0
             cat_total = session.scalar(select(func.count()).select_from(CategoryMaster)) or 0
             hist_total = session.scalar(select(func.count()).select_from(HistoricalGrievance)) or 0

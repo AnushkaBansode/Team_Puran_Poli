@@ -14,7 +14,11 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { getLastPublicReference, isDemoPreviewEnabled } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
-import type { GrievanceCase } from '../types/grievance';
+import type { GrievanceCase, PolicyFieldDefinition } from '../types/grievance';
+import {
+  DynamicPolicyFieldsSection,
+  validateDynamicAnswersMap,
+} from '../components/policy/DynamicPolicyFieldsSection';
 import { SensitiveLockBadge, StatusChip } from '../components/common/StatusBadges';
 import {
   EscalationHistorySection,
@@ -53,6 +57,10 @@ export function CitizenTrackingPage() {
   const [disputeSuccess, setDisputeSuccess] = useState<string | null>(null);
   const disputeInFlightRef = useRef(false);
   const disputeIdempotencyRef = useRef<string | null>(null);
+  const [supplementAnswers, setSupplementAnswers] = useState<Record<string, unknown>>({});
+  const [supplementBusy, setSupplementBusy] = useState(false);
+  const [supplementError, setSupplementError] = useState<string | null>(null);
+  const [supplementSuccess, setSupplementSuccess] = useState<string | null>(null);
 
   const fetchCase = async (ref: string) => {
     if (!ref.trim()) return;
@@ -62,6 +70,9 @@ export function CitizenTrackingPage() {
     try {
       const result = await grievanceService.getGrievanceByReference(ref);
       setGrievance(result);
+      setSupplementAnswers({});
+      setSupplementError(null);
+      setSupplementSuccess(null);
     } catch (err) {
       setGrievance(null);
       setErrorMessage(err instanceof Error ? err.message : 'Unable to retrieve grievance status.');
@@ -129,6 +140,39 @@ export function CitizenTrackingPage() {
     } finally {
       disputeInFlightRef.current = false;
       setDisputeBusy(false);
+    }
+  };
+
+  const handleSupplementSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!grievance || !grievance.missing_required_fields?.length || supplementBusy) return;
+    setSupplementError(null);
+    setSupplementSuccess(null);
+    const defs: PolicyFieldDefinition[] = grievance.missing_required_fields.map((m) => ({
+      field_id: m.field_id,
+      prompt: m.prompt,
+      field_type: (m.field_type as PolicyFieldDefinition['field_type']) || 'text',
+      constraint_spec: m.constraint_spec ?? null,
+    }));
+    const reqIds = grievance.missing_required_fields.map((m) => m.field_id);
+    const check = validateDynamicAnswersMap(reqIds, defs, supplementAnswers);
+    if (!check.valid) {
+      setSupplementError(check.error ?? 'Please fill all requested policy fields.');
+      return;
+    }
+    setSupplementBusy(true);
+    try {
+      const updated = await grievanceService.supplementGrievanceMissingInfo(
+        grievance.public_reference,
+        check.cleaned
+      );
+      setGrievance(updated);
+      setSupplementAnswers({});
+      setSupplementSuccess('Additional information saved to your existing grievance.');
+    } catch (err) {
+      setSupplementError(err instanceof Error ? err.message : 'Unable to save additional details.');
+    } finally {
+      setSupplementBusy(false);
     }
   };
 
@@ -320,7 +364,90 @@ export function CitizenTrackingPage() {
                   </dd>
                 </div>
               )}
+              {grievance.policy_version_number ? (
+                <div>
+                  <dt className="text-slate-500 dark:text-slate-400">Active Policy Version</dt>
+                  <dd className="mt-1 font-mono font-semibold text-[#0F766E] dark:text-teal-300">
+                    V{grievance.policy_version_number}
+                    {grievance.evidence_mode && grievance.evidence_mode !== 'standard'
+                      ? ` · Evidence: ${grievance.evidence_mode}`
+                      : ''}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
+
+            {supplementSuccess ? (
+              <div
+                role="status"
+                className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                {supplementSuccess}
+              </div>
+            ) : null}
+
+            {grievance.missing_required_fields &&
+            grievance.missing_required_fields.length > 0 &&
+            grievance.status !== 'RESOLVED' &&
+            grievance.status !== 'CLOSED' ? (
+              <form
+                onSubmit={handleSupplementSubmit}
+                className="mt-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-700 dark:bg-amber-950/30"
+              >
+                <div className="flex items-start gap-2 text-xs text-amber-950 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold">
+                      Updated Policy V{grievance.policy_version_number ?? 1} Requires Additional Details
+                    </p>
+                    <p className="mt-0.5">
+                      Please supply the newly required details below to keep processing your existing ticket {grievance.public_reference}.
+                    </p>
+                  </div>
+                </div>
+                {supplementError ? (
+                  <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    {supplementError}
+                  </p>
+                ) : null}
+                <DynamicPolicyFieldsSection
+                  requiredFieldIds={grievance.missing_required_fields.map((m) => m.field_id)}
+                  fieldDefs={grievance.missing_required_fields.map((m) => ({
+                    field_id: m.field_id,
+                    prompt: m.prompt,
+                    field_type: (m.field_type as PolicyFieldDefinition['field_type']) || 'text',
+                    constraint_spec: m.constraint_spec ?? null,
+                  }))}
+                  answers={supplementAnswers}
+                  onChange={setSupplementAnswers}
+                  policyVersionLabel={`V${grievance.policy_version_number ?? 1}`}
+                  title="Provide Requested Policy Details"
+                />
+                <button
+                  type="submit"
+                  disabled={supplementBusy}
+                  className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-60"
+                >
+                  {supplementBusy ? 'Saving...' : 'Submit Missing Details'}
+                </button>
+              </form>
+            ) : null}
+
+            {grievance.policy_history && grievance.policy_history.length > 0 ? (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-[#F8F7F4] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+                <p className="font-semibold text-[#0F172A] dark:text-white">
+                  Policy Re-Evaluation History ({grievance.policy_history.length})
+                </p>
+                <ul className="mt-1.5 space-y-1 text-slate-600 dark:text-slate-300">
+                  {grievance.policy_history.map((snap, idx) => (
+                    <li key={idx}>
+                      V{snap.policy_version_number ?? '?'} (Dept: {snap.department_id ?? '—'}) → superseded by{' '}
+                      <span className="font-mono font-semibold">{snap.replaced_by_version ?? 'latest'}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {grievance.human_intervention_required && (
               <div

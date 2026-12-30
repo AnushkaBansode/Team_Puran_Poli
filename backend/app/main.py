@@ -7,6 +7,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.intake_routes import router as intake_router
+from app.api.policy_routes import router as policy_router
 from app.api.recurrence_routes import router as recurrence_router
 from app.api.routes import router as api_router
 from app.core.config import Settings, settings
@@ -120,6 +121,7 @@ def create_application(
 
     application.include_router(api_router)
     application.include_router(intake_router)
+    application.include_router(policy_router)
     application.include_router(recurrence_router)
     return application
 

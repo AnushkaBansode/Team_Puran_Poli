@@ -30,6 +30,7 @@ import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminEscalationsPage } from './pages/admin/AdminEscalationsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
+import { AdminPolicyManagementPage } from './pages/admin/AdminPolicyManagementPage';
 import { RecurringHotspotsPage } from './pages/shared/RecurringHotspotsPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -161,6 +162,7 @@ export function AppRoutes() {
             <Route path="escalations" element={<AdminEscalationsPage />} />
             <Route path="audit-logs" element={<AdminAuditLogsPage />} />
             <Route path="staff" element={<AdminStaffPage />} />
+            <Route path="policies" element={<AdminPolicyManagementPage />} />
             <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" />} />
           </Route>
           <Route
@@ -203,6 +205,7 @@ export function AppRoutes() {
                 <Route path="escalations" element={<AdminEscalationsPage />} />
                 <Route path="audit-logs" element={<AdminAuditLogsPage />} />
                 <Route path="staff" element={<AdminStaffPage />} />
+                <Route path="policies" element={<AdminPolicyManagementPage />} />
                 <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" devPreview />} />
               </Route>
             </>

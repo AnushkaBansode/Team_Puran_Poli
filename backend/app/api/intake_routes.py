@@ -506,6 +506,18 @@ def _serialize_confirm_response(
             }
             for a in audit_rows
         ],
+        policy_version_number=int(grievance.policy_version_number or 1),
+        answers=(
+            {
+                str(k): "Protected (Identity Masked)" if should_mask else v
+                for k, v in json.loads(grievance.answers_json or "{}").items()
+            }
+            if grievance.answers_json
+            else {}
+        ),
+        missing_required_fields=json.loads(grievance.missing_required_fields_json or "[]"),
+        evidence_mode=grievance.evidence_mode,
+        escalation_hours=grievance.escalation_hours,
     )
 
 
