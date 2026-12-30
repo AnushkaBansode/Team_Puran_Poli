@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NANDED_TALUKAS } from '../constants/nandedMedia';
+import { useOfflineOutbox } from '../hooks/useOfflineOutbox';
 import {
   ApiError,
   getActiveIntakeRequestId,
@@ -21,14 +22,25 @@ import {
   setActiveIntakeRequestId,
 } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
+import {
+  cacheOfflineCatalogData,
+  clearIntakeDraft,
+  isDraftMeaningfullyPopulated,
+  loadCachedOfflineCatalogData,
+  loadIntakeDraft,
+  saveIntakeDraft,
+} from '../services/offlineDraftService';
+import { isOfflineNetworkError } from '../services/offlineOutboxService';
 import type {
   ActivePolicySchema,
   CategoryMasterRecord,
   GrievanceCase,
   IntakeDraftFields,
   IntakeDraftResponse,
+  OfflineIntakeDraftData,
   UrgencyLevel,
 } from '../types/grievance';
+import { OfflineStatusIndicator } from '../components/offline/OfflineStatusIndicator';
 import {
   DynamicPolicyFieldsSection,
   validateDynamicAnswersMap,
@@ -58,6 +70,18 @@ type IntakeStage = 'input' | 'review' | 'receipt';
 
 export function CitizenIntakePage() {
   const { language, t } = useLanguage();
+  const {
+    isOnline,
+    items: outboxItems,
+    pendingCount,
+    syncing: outboxSyncing,
+    lastSyncMessage,
+    lastSyncError,
+    syncNow,
+    retryItem,
+    discardFailedItem,
+    enqueueSubmission,
+  } = useOfflineOutbox();
   const [stage, setStage] = useState<IntakeStage>('input');
   const [mode, setMode] = useState<IntakeMode>('text');
 
@@ -83,6 +107,16 @@ export function CitizenIntakePage() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifiedRole, setVerifiedRole] = useState<string | null>(null);
+
+  // Extension 05 offline draft & poor-connectivity metadata (stored safely without credentials)
+  const [offlineCategoryId, setOfflineCategoryId] = useState<string>('');
+  const [offlineTaluka, setOfflineTaluka] = useState<string>('Nanded');
+  const [offlineLocality, setOfflineLocality] = useState<string>('');
+  const [offlineUrgency, setOfflineUrgency] = useState<UrgencyLevel>('medium');
+  const [offlineConfirmed, setOfflineConfirmed] = useState<boolean>(false);
+  const [localCaptureAt, setLocalCaptureAt] = useState<string | null>(null);
+  const [localDraftRecord, setLocalDraftRecord] = useState<OfflineIntakeDraftData | null>(null);
+  const draftHydratedRef = useRef(false);
 
   const shouldFetchVerifiedRole = Boolean(
     draftResponse?.adversarial_detected ||
@@ -143,14 +177,21 @@ export function CitizenIntakePage() {
   };
 
   useEffect(() => {
-    grievanceService
-      .listCategories()
-      .then(setCategories)
-      .catch(() => setCategories([]));
-    grievanceService
-      .getActivePolicySchema()
-      .then((schemaRes) => setPolicySchema(schemaRes))
-      .catch(() => setPolicySchema(null));
+    Promise.all([
+      grievanceService.listCategories().catch(() => [] as CategoryMasterRecord[]),
+      grievanceService.getActivePolicySchema().catch(() => null),
+    ]).then(([cats, schemaRes]) => {
+      if (cats.length > 0 || schemaRes) {
+        if (cats.length > 0) setCategories(cats);
+        if (schemaRes) setPolicySchema(schemaRes);
+        void cacheOfflineCatalogData({ categories: cats, policySchema: schemaRes });
+      } else {
+        void loadCachedOfflineCatalogData().then((cached) => {
+          if (cached.categories.length > 0) setCategories(cached.categories);
+          if (cached.policySchema) setPolicySchema(cached.policySchema);
+        });
+      }
+    });
 
     const activeRequestId = getActiveIntakeRequestId();
     if (activeRequestId) {
@@ -172,9 +213,82 @@ export function CitizenIntakePage() {
           if (err instanceof ApiError && err.status === 410) {
             setErrorMessage(t.intake.sessionExpiredError);
           }
+        })
+        .finally(() => {
+          draftHydratedRef.current = true;
+        });
+    } else {
+      void loadIntakeDraft()
+        .then((savedDraft) => {
+          if (!savedDraft) return;
+          setMode(savedDraft.mode);
+          setRawText(savedDraft.rawText);
+          setVoiceTranscript(savedDraft.voiceTranscript);
+          setOfflineCategoryId(savedDraft.categoryId ?? '');
+          setOfflineTaluka(savedDraft.broadLocationTaluka || 'Nanded');
+          setOfflineLocality(savedDraft.broadLocationLocality || '');
+          setOfflineUrgency(savedDraft.urgency || 'medium');
+          setLandmarkNote(savedDraft.landmarkNote || '');
+          setDynamicAnswers(savedDraft.answers || {});
+          setLocalCaptureAt(savedDraft.clientCapturedAt || null);
+          setLocalDraftRecord(savedDraft);
+          setSessionNotice('Restored your locally saved offline grievance draft (SAVED_LOCALLY).');
+        })
+        .finally(() => {
+          draftHydratedRef.current = true;
         });
     }
   }, [t.intake.sessionExpiredError, t.intake.sessionRestoredNotice]);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current || stage === 'receipt') return;
+    const effectiveRawText = stage === 'review' && editableDraft ? editableDraft.description : rawText;
+    const effectiveCategory = stage === 'review' && editableDraft ? editableDraft.category_id : offlineCategoryId || null;
+    const effectiveTaluka = stage === 'review' && editableDraft ? editableDraft.broad_location_taluka : offlineTaluka;
+    const effectiveLocality = stage === 'review' && editableDraft ? editableDraft.broad_location_locality : offlineLocality;
+    const effectiveUrgency = stage === 'review' && editableDraft ? editableDraft.urgency : offlineUrgency;
+
+    const candidate = {
+      mode,
+      rawText: effectiveRawText,
+      voiceTranscript,
+      languageHint: language,
+      categoryId: effectiveCategory,
+      broadLocationTaluka: effectiveTaluka,
+      broadLocationLocality: effectiveLocality,
+      urgency: effectiveUrgency,
+      landmarkNote,
+      answers: dynamicAnswers,
+      clientCapturedAt: localCaptureAt,
+    };
+
+    const timer = window.setTimeout(() => {
+      if (isDraftMeaningfullyPopulated(candidate)) {
+        void saveIntakeDraft(candidate).then((saved) => {
+          setLocalDraftRecord(saved);
+          if (!localCaptureAt) {
+            setLocalCaptureAt(saved.clientCapturedAt);
+          }
+        });
+      }
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    dynamicAnswers,
+    editableDraft,
+    landmarkNote,
+    language,
+    localCaptureAt,
+    mode,
+    offlineCategoryId,
+    offlineLocality,
+    offlineTaluka,
+    offlineUrgency,
+    rawText,
+    stage,
+    voiceTranscript,
+  ]);
 
   const handleAnalyze = async (e: FormEvent) => {
     e.preventDefault();
@@ -260,9 +374,95 @@ export function CitizenIntakePage() {
   };
 
   const activeCategorySchema = policySchema?.categories.find(
-    (c) => c.category_id === (editableDraft?.category_id ?? '')
+    (c) =>
+      c.category_id ===
+      ((stage === 'input' ? offlineCategoryId : editableDraft?.category_id) ?? '')
   );
   const activeRequiredFieldIds = activeCategorySchema?.required_fields ?? [];
+
+  const handleSaveDraftLocally = async () => {
+    setErrorMessage(null);
+    const saved = await saveIntakeDraft({
+      mode,
+      rawText,
+      voiceTranscript,
+      languageHint: language,
+      categoryId: offlineCategoryId || null,
+      broadLocationTaluka: offlineTaluka,
+      broadLocationLocality: offlineLocality,
+      urgency: offlineUrgency,
+      landmarkNote,
+      answers: dynamicAnswers,
+      clientCapturedAt: localCaptureAt,
+    });
+    setLocalDraftRecord(saved);
+    setLocalCaptureAt(saved.clientCapturedAt);
+    setSessionNotice('Grievance draft saved locally in IndexedDB (SAVED_LOCALLY).');
+  };
+
+  const handleQueueOfflineSubmit = async () => {
+    setErrorMessage(null);
+    const complaintText = (mode === 'voice' ? voiceTranscript : rawText).trim();
+    if (!complaintText || complaintText.length < 3) {
+      setErrorMessage(t.intake.validationEmpty);
+      return;
+    }
+    if (!offlineConfirmed) {
+      setErrorMessage(t.intake.validationConfirmRequired);
+      return;
+    }
+
+    let cleanedAnswers: Record<string, unknown> | null = null;
+    if (offlineCategoryId && activeRequiredFieldIds.length > 0 && policySchema) {
+      const check = validateDynamicAnswersMap(
+        activeRequiredFieldIds,
+        policySchema.fields,
+        dynamicAnswers,
+        language
+      );
+      if (!check.valid) {
+        setErrorMessage(check.error ?? 'Please fill all required policy fields.');
+        return;
+      }
+      cleanedAnswers = check.cleaned;
+    }
+
+    setIsLoading(true);
+    try {
+      const capturedAt = localCaptureAt || new Date().toISOString();
+      await enqueueSubmission({
+        text: complaintText,
+        languageHint: language,
+        intakeMode: mode,
+        clientCapturedAt: capturedAt,
+        confirmed: true,
+        draft: {
+          category_id: offlineCategoryId || null,
+          description: landmarkNote.trim()
+            ? `${complaintText} [Landmark: ${landmarkNote.trim()}]`
+            : complaintText,
+          broad_location_taluka: offlineTaluka.trim() || 'Nanded',
+          broad_location_locality: offlineLocality.trim() || null,
+          urgency: offlineUrgency,
+          answers: cleanedAnswers,
+        },
+      });
+      await clearIntakeDraft();
+      setLocalDraftRecord(null);
+      setLocalCaptureAt(null);
+      setRawText('');
+      setVoiceTranscript('');
+      setOfflineLocality('');
+      setLandmarkNote('');
+      setDynamicAnswers({});
+      setOfflineConfirmed(false);
+      setSessionNotice(
+        'Saved to offline outbox (PENDING_SYNC). It will automatically synchronize when internet connectivity returns.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -314,6 +514,8 @@ export function CitizenIntakePage() {
         draftResponse.language,
         explicitlyConfirmed
       );
+      void clearIntakeDraft();
+      setLocalDraftRecord(null);
       setCreatedCase(submitted);
       setStage('receipt');
       if (selectedEvidenceFile) {
@@ -323,7 +525,32 @@ export function CitizenIntakePage() {
         );
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 410) {
+      if (isOfflineNetworkError(err)) {
+        const queuedText =
+          (mode === 'voice' ? voiceTranscript : rawText).trim() || editableDraft.description.trim();
+        await enqueueSubmission({
+          text: queuedText,
+          languageHint: draftResponse.language,
+          intakeMode: mode,
+          clientCapturedAt: localCaptureAt || new Date().toISOString(),
+          confirmed: true,
+          draft: {
+            category_id: editableDraft.category_id,
+            description: editableDraft.description,
+            broad_location_taluka: editableDraft.broad_location_taluka,
+            broad_location_locality: editableDraft.broad_location_locality,
+            urgency: editableDraft.urgency,
+            answers: cleanedAnswers ?? null,
+          },
+        });
+        await clearIntakeDraft();
+        setLocalDraftRecord(null);
+        setActiveIntakeRequestId(null);
+        setStage('input');
+        setSessionNotice(
+          'Network connection lost during confirmation. Grievance queued safely in offline outbox (PENDING_SYNC).'
+        );
+      } else if (err instanceof ApiError && err.status === 410) {
         setActiveIntakeRequestId(null);
         setStage('input');
         setErrorMessage(t.intake.sessionExpiredError);
@@ -338,6 +565,14 @@ export function CitizenIntakePage() {
 
   const resetAll = () => {
     setActiveIntakeRequestId(null);
+    void clearIntakeDraft();
+    setLocalDraftRecord(null);
+    setLocalCaptureAt(null);
+    setOfflineCategoryId('');
+    setOfflineTaluka('Nanded');
+    setOfflineLocality('');
+    setOfflineUrgency('medium');
+    setOfflineConfirmed(false);
     setStage('input');
     setRawText('');
     setVoiceTranscript('');
@@ -425,6 +660,20 @@ export function CitizenIntakePage() {
           })}
         </ol>
       </section>
+
+      <OfflineStatusIndicator
+        isOnline={isOnline}
+        items={outboxItems}
+        pendingCount={pendingCount}
+        syncing={outboxSyncing}
+        hasLocalDraft={Boolean(localDraftRecord)}
+        lastSyncMessage={lastSyncMessage}
+        lastSyncError={lastSyncError}
+        language={language}
+        onSyncNow={() => void syncNow(true)}
+        onRetryItem={(itemId) => void retryItem(itemId)}
+        onDiscardItem={(itemId) => void discardFailedItem(itemId)}
+      />
 
       {sessionNotice ? (
         <div
@@ -525,15 +774,136 @@ export function CitizenIntakePage() {
             />
           </div>
 
-          <div className="mt-6 flex justify-end border-t border-slate-100 pt-5 dark:border-slate-800">
+          {!isOnline ? (
+            <div className="mt-5 space-y-4 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-700/60 dark:bg-amber-950/30">
+              <div className="space-y-1 text-xs text-amber-950 dark:text-amber-100">
+                <p className="font-bold">Offline Grievance Preparation & Outbox Queue</p>
+                <p>
+                  You are currently offline. Complete optional classification/location details below and queue your grievance safely; it will sync automatically when connectivity returns.
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldCategory}
+                  </label>
+                  <select
+                    aria-label="Offline category"
+                    value={offlineCategoryId}
+                    onChange={(e) => {
+                      setOfflineCategoryId(e.target.value);
+                      setDynamicAnswers({});
+                    }}
+                    className={fieldClass}
+                  >
+                    <option value="">Auto-detect upon sync</option>
+                    {categories.map((cat) => (
+                      <option key={cat.category_id} value={cat.category_id}>
+                        {cat.category} — {cat.subcategory}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldUrgency}
+                  </label>
+                  <select
+                    aria-label="Offline urgency"
+                    value={offlineUrgency}
+                    onChange={(e) => setOfflineUrgency(e.target.value as UrgencyLevel)}
+                    className={fieldClass}
+                  >
+                    <option value="low">{t.urgency.low}</option>
+                    <option value="medium">{t.urgency.medium}</option>
+                    <option value="high">{t.urgency.high}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldTaluka}
+                  </label>
+                  <select
+                    aria-label="Offline taluka"
+                    value={offlineTaluka}
+                    onChange={(e) => setOfflineTaluka(e.target.value)}
+                    className={fieldClass}
+                  >
+                    {NANDED_TALUKAS.map((taluka) => (
+                      <option key={taluka} value={taluka}>
+                        {taluka}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-white">
+                    {t.intake.fieldLocality}
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="Offline locality"
+                    value={offlineLocality}
+                    onChange={(e) => setOfflineLocality(e.target.value)}
+                    placeholder="e.g. Station Road, Vazirabad"
+                    className={fieldClass}
+                  />
+                </div>
+              </div>
+
+              {offlineCategoryId && policySchema && activeRequiredFieldIds.length > 0 ? (
+                <DynamicPolicyFieldsSection
+                  requiredFieldIds={activeRequiredFieldIds}
+                  fieldDefs={policySchema.fields}
+                  answers={dynamicAnswers}
+                  onChange={setDynamicAnswers}
+                  policyVersionLabel={policySchema.version_label}
+                  language={language}
+                />
+              ) : null}
+
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[#0F172A] dark:text-slate-100">
+                <input
+                  type="checkbox"
+                  checked={offlineConfirmed}
+                  onChange={(e) => setOfflineConfirmed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0F766E] focus:ring-[#0F766E]"
+                />
+                <span>{t.intake.explicitConfirmCheckbox}</span>
+              </label>
+            </div>
+          ) : null}
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
             <button
-              type="submit"
+              type="button"
               disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
+              onClick={() => void handleSaveDraftLocally()}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             >
-              <span>{isLoading ? t.intake.analyzingButton : t.intake.analyzeButton}</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <span>Save Draft Locally</span>
             </button>
+
+            {isOnline ? (
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
+              >
+                <span>{isLoading ? t.intake.analyzingButton : t.intake.analyzeButton}</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void handleQueueOfflineSubmit()}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#B45309] px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#92400E] disabled:opacity-60"
+              >
+                <span>Queue Offline Grievance</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </form>
       ) : null}

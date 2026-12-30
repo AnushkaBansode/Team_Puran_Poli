@@ -655,6 +655,14 @@ def update_grievance_status(
 
             now = datetime.now(timezone.utc)
             grievance.status = new_status
+            from app.services.silent_citizen_service import sync_waiting_for_citizen_metadata
+
+            sync_waiting_for_citizen_metadata(
+                grievance,
+                old_status=old_status,
+                new_status=new_status,
+                now=now,
+            )
             grievance.version = int(grievance.version) + 1
             if new_status in SENSITIVE_BLOCKED_STATUSES:
                 if grievance.resolved_at is None:
@@ -955,6 +963,14 @@ def record_human_review_decision_tx(
             old_status = grievance.status
             if target_status != old_status and target_status in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
                 grievance.status = target_status
+                from app.services.silent_citizen_service import sync_waiting_for_citizen_metadata
+
+                sync_waiting_for_citizen_metadata(
+                    grievance,
+                    old_status=old_status,
+                    new_status=target_status,
+                    now=now,
+                )
                 grievance.version = int(grievance.version) + 1
                 db.add(
                     StatusHistory(

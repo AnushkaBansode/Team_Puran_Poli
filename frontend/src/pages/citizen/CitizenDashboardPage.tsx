@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ClipboardList,
@@ -8,12 +9,17 @@ import {
   FilePlus2,
   FileText,
   Lock,
+  MessageSquarePlus,
   SearchCheck,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { getExtension05Copy } from '../../i18n/extension05Copy';
+import { useOfflineOutbox } from '../../hooks/useOfflineOutbox';
 import { grievanceService } from '../../services/grievanceService';
 import { getExplicitStaffSession } from '../../services/apiClient';
-import type { GrievanceCase } from '../../types/grievance';
+import { loadIntakeDraft } from '../../services/offlineDraftService';
+import type { GrievanceCase, OfflineIntakeDraftData } from '../../types/grievance';
+import { OfflineStatusIndicator } from '../../components/offline/OfflineStatusIndicator';
 import { SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
 import {
   Breadcrumbs,
@@ -25,13 +31,26 @@ import {
 } from '../../components/ui';
 
 export function CitizenDashboardPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
+  const {
+    isOnline,
+    items: outboxItems,
+    pendingCount,
+    syncing: outboxSyncing,
+    lastSyncMessage,
+    lastSyncError,
+    syncNow,
+    retryItem,
+    discardFailedItem,
+  } = useOfflineOutbox();
 
   const [cases, setCases] = useState<GrievanceCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lookupRef, setLookupRef] = useState('');
+  const [savedDraft, setSavedDraft] = useState<OfflineIntakeDraftData | null>(null);
+  const e05Copy = getExtension05Copy(language).dashboardOffline;
 
   const loadCases = async () => {
     setLoading(true);
@@ -47,7 +66,18 @@ export function CitizenDashboardPage() {
   };
 
   useEffect(() => {
+    let active = true;
     void loadCases();
+    void loadIntakeDraft()
+      .then((draft) => {
+        if (active) setSavedDraft(draft);
+      })
+      .catch(() => {
+        if (active) setSavedDraft(null);
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -65,11 +95,126 @@ export function CitizenDashboardPage() {
     ['ASSIGNED', 'IN_PROGRESS', 'WAITING_FOR_CITIZEN'].includes(c.status)
   ).length;
   const resolvedCount = cases.filter((c) => ['RESOLVED', 'CLOSED'].includes(c.status)).length;
+  const actionNeededCases = cases.filter((c) => c.status === 'WAITING_FOR_CITIZEN');
   const recentCases = cases.slice(0, 5);
 
   return (
     <div className="space-y-6">
       <Breadcrumbs items={[{ label: t.portals.citizen.name }, { label: t.portals.citizen.nav.dashboard }]} />
+
+      <OfflineStatusIndicator
+        isOnline={isOnline}
+        items={outboxItems}
+        pendingCount={pendingCount}
+        syncing={outboxSyncing}
+        hasLocalDraft={Boolean(savedDraft)}
+        lastSyncMessage={lastSyncMessage}
+        lastSyncError={lastSyncError}
+        language={language}
+        onSyncNow={() => void syncNow(true)}
+        onRetryItem={(itemId) => void retryItem(itemId)}
+        onDiscardItem={(itemId) => void discardFailedItem(itemId)}
+      />
+
+      {savedDraft && (savedDraft.rawText.trim() || savedDraft.voiceTranscript.trim()) ? (
+        <section
+          aria-label={e05Copy.draftBannerTitle}
+          className="flex flex-col gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-teal-800 dark:bg-teal-950/30"
+        >
+          <div className="space-y-1">
+            <p className="font-bold text-[#0F172A] dark:text-white">{e05Copy.draftBannerTitle}</p>
+            <p className="text-slate-600 dark:text-slate-300">{e05Copy.draftBannerSubtitle}</p>
+            <p className="line-clamp-1 font-medium text-[#0F766E] dark:text-teal-300">
+              {savedDraft.rawText || savedDraft.voiceTranscript}
+            </p>
+          </div>
+          <Link
+            to="/citizen/register-grievance"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 font-semibold text-white hover:bg-[#0D5F59]"
+          >
+            <span>{e05Copy.resumeDraftButton}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </section>
+      ) : null}
+
+      {actionNeededCases.length > 0 ? (
+        <section
+          aria-label={e05Copy.actionNeededTitle}
+          className="rounded-2xl border border-amber-300 bg-amber-50/75 p-5 shadow-xs dark:border-amber-700/60 dark:bg-amber-950/25"
+        >
+          <div className="flex items-start gap-2.5">
+            <MessageSquarePlus
+              className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300"
+              aria-hidden="true"
+            />
+            <div>
+              <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                {e05Copy.actionNeededTitle} ({actionNeededCases.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                {e05Copy.actionNeededSubtitle}
+              </p>
+            </div>
+          </div>
+          <ul className="mt-3 space-y-2.5">
+            {actionNeededCases.map((c) => {
+              const latestWaitEntry = [...(c.status_history ?? [])]
+                .reverse()
+                .find((h) => {
+                  const rec = h as unknown as Record<string, unknown>;
+                  const st = rec.status ?? rec.new_status;
+                  const noteText =
+                    typeof rec.note === 'string' && rec.note.trim()
+                      ? rec.note
+                      : typeof rec.reason_note === 'string'
+                        ? rec.reason_note
+                        : '';
+                  return st === 'WAITING_FOR_CITIZEN' && noteText.trim().length > 0;
+                }) as unknown as Record<string, unknown> | undefined;
+              const latestWaitNote =
+                typeof latestWaitEntry?.note === 'string' && latestWaitEntry.note.trim()
+                  ? latestWaitEntry.note.trim()
+                  : typeof latestWaitEntry?.reason_note === 'string'
+                    ? latestWaitEntry.reason_note.trim()
+                    : '';
+              return (
+                <li
+                  key={c.grievance_id}
+                  className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[#0F766E] dark:text-teal-300">
+                        {c.public_reference}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">
+                        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                        {e05Copy.awaitingResponseBadge}
+                      </span>
+                      {c.follow_up_stage ? (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {e05Copy.followUpStageLabel} {c.follow_up_stage}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="line-clamp-2 text-xs text-slate-700 dark:text-slate-200">
+                      {latestWaitNote || c.ai_summary}
+                    </p>
+                  </div>
+                  <Link
+                    to={`/citizen/track-grievance/${encodeURIComponent(c.public_reference)}`}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59]"
+                  >
+                    <span>{e05Copy.respondNowButton}</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       {/* Compact Civic Welcome & Primary Action Section */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-[#111C33]">

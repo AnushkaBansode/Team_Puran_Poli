@@ -359,6 +359,12 @@ export interface GrievanceCase {
   escalation_hours?: string | null;
   disputes?: GrievanceDispute[];
   escalation_events?: EscalationEvent[];
+  waiting_for_citizen_since?: string | null;
+  citizen_last_responded_at?: string | null;
+  follow_up_stage?: number;
+  next_follow_up_at?: string | null;
+  silence_status?: string;
+  follow_ups?: CitizenFollowUpRecord[];
   sensitive: boolean;
   identity_hiding: boolean;
   complainant_display: string;
@@ -695,4 +701,106 @@ export interface PolicyCaseCheckResponse {
   active_version_label: string;
   evaluated_count: number;
   samples: PolicyCaseSample[];
+}
+
+export type OfflineSyncState =
+  | 'SAVED_LOCALLY'
+  | 'PENDING_SYNC'
+  | 'SYNCING'
+  | 'SYNCED'
+  | 'SYNC_FAILED';
+
+export interface OfflineIntakeDraftData {
+  id: 'active_citizen_intake';
+  mode: 'text' | 'voice';
+  rawText: string;
+  voiceTranscript: string;
+  languageHint: SupportedLanguage;
+  categoryId: string | null;
+  broadLocationTaluka: string;
+  broadLocationLocality: string;
+  urgency: UrgencyLevel;
+  landmarkNote: string;
+  answers: Record<string, unknown>;
+  clientCapturedAt: string;
+  updatedAt: string;
+  syncState: 'SAVED_LOCALLY';
+}
+
+export interface OfflineOutboxDraftPayload {
+  category_id: string | null;
+  description: string | null;
+  broad_location_taluka: string | null;
+  broad_location_locality: string | null;
+  urgency: UrgencyLevel | null;
+  contact_preference: string | null;
+  answers: Record<string, unknown> | null;
+}
+
+export interface OfflineOutboxItem {
+  id: string;
+  idempotencyKey: string;
+  text: string;
+  languageHint: SupportedLanguage;
+  intakeMode: 'text' | 'voice';
+  clientCapturedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  confirmed: boolean;
+  syncState: Exclude<OfflineSyncState, 'SAVED_LOCALLY'>;
+  attemptCount: number;
+  lastError: string | null;
+  syncedReference: string | null;
+  draft: OfflineOutboxDraftPayload;
+}
+
+export interface OfflineIntakeSyncResponse {
+  sync_status: 'SYNCED' | 'REPLAYED';
+  replayed: boolean;
+  idempotency_key: string;
+  client_captured_at: string | null;
+  synced_at: string;
+  confirmation: Record<string, unknown>;
+}
+
+export interface CitizenFollowUpRecord {
+  follow_up_id: string;
+  grievance_id: string;
+  public_reference: string;
+  reminder_stage: number;
+  event_type: string;
+  notification_id?: string | null;
+  notification_channel: string;
+  notified_at?: string | null;
+  citizen_responded_at?: string | null;
+  delivery_status: string;
+  status_note?: string | null;
+  created_at: string;
+}
+
+export interface CitizenResponsePayload {
+  message: string;
+  answers?: Record<string, unknown>;
+  evidence_reference?: string | null;
+  client_captured_at?: string | null;
+}
+
+export interface CitizenResponseResult {
+  grievance: GrievanceCase;
+  follow_up?: CitizenFollowUpRecord | null;
+  replayed: boolean;
+  previous_status: string;
+  new_status: string;
+  resumed: boolean;
+  security_warnings?: Array<Record<string, unknown>>;
+}
+
+export interface SilentCitizenSweepSummary {
+  scanned_count: number;
+  first_reminders_sent: number;
+  second_reminders_sent: number;
+  prolonged_silence_marked: number;
+  skipped_protected: number;
+  errors_count: number;
+  completed_at: string;
 }

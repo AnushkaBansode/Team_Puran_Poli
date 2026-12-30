@@ -38,6 +38,7 @@ import {
   EscalationOverviewStrip,
   PendingDisputesReviewPanel,
 } from '../../components/escalation/Extension07Widgets';
+import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -53,7 +54,7 @@ import {
 type DepartmentView = 'overview' | 'grievances' | 'assign' | 'sla' | 'escalations' | 'audit';
 
 export function DepartmentDashboardPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -907,6 +908,14 @@ export function DepartmentDashboardPage() {
               </section>
             </div>
           </div>
+
+          <SilentCitizensPanel
+            language={language}
+            departments={departments}
+            canTriggerSweep={false}
+            authRole="SUPERVISOR"
+            lockedDepartmentId={lockedDeptId || selectedDeptId || null}
+          />
         </>
       ) : activeView === 'grievances' ? (
         <section className="space-y-4">
