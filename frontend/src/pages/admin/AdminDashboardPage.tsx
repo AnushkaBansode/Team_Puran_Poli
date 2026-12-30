@@ -417,7 +417,7 @@ export function AdminDashboardPage() {
       render: (r) => (
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
-          className="font-mono text-xs font-bold text-[#0F766E] hover:underline"
+          className="font-mono text-xs font-bold text-violet-700 hover:underline dark:text-violet-300"
         >
           {r.public_reference}
         </Link>
@@ -606,9 +606,9 @@ export function AdminDashboardPage() {
   };
 
   const badgeTone = (status: string | undefined) => {
-    if (status === 'ready') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200';
+    if (status === 'ready') return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200';
     if (status === 'degraded' || status === 'in_memory_dev') {
-      return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200';
+      return 'bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-200';
     }
     return 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200';
   };
@@ -627,7 +627,7 @@ export function AdminDashboardPage() {
       <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-amber-300">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">
               <MapPin className="h-3.5 w-3.5" />
               {t.portalHeroes.districtBadge}
             </p>
@@ -645,7 +645,7 @@ export function AdminDashboardPage() {
                 type="button"
                 disabled={sweeping}
                 onClick={() => void handleRunSweep()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-violet-600 px-4 py-2 text-xs font-semibold text-white transition hover:from-sky-600 hover:to-violet-700 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${sweeping ? 'animate-spin' : ''}`} />
                 {sweeping ? t.supervisor.runningSlaSweep : t.supervisor.runSlaSweepBtn}
@@ -671,7 +671,7 @@ export function AdminDashboardPage() {
                 }
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                    ? 'bg-gradient-to-r from-sky-500 to-violet-600 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
@@ -685,7 +685,7 @@ export function AdminDashboardPage() {
       {sweepSummary && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
         >
           SLA Sweep complete: scanned {sweepSummary.scanned_count}, warnings{' '}
           {sweepSummary.warning_count}, new escalations {sweepSummary.new_escalations_created}, overdue{' '}
@@ -811,7 +811,7 @@ export function AdminDashboardPage() {
         <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
             <div className="flex items-center gap-2">
-              <UserCheck className="h-4 w-4 text-[#0F766E]" />
+              <UserCheck className="h-4 w-4 text-[#6D28D9]" />
               <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
                 District Grievance Assignment & Reassignment Oversight
               </h2>
@@ -831,7 +831,7 @@ export function AdminDashboardPage() {
                     role={assignFeedback.type === 'err' ? 'alert' : 'status'}
                     className={`rounded-xl border p-3 text-xs font-semibold ${
                       assignFeedback.type === 'ok'
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
                         : 'border-rose-300 bg-rose-50 text-rose-900'
                     }`}
                   >
@@ -934,7 +934,7 @@ export function AdminDashboardPage() {
                   type="button"
                   disabled={assignBusy}
                   onClick={() => setConfirmAssignOpen(true)}
-                  className="rounded-xl bg-[#0F766E] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-50"
+                  className="rounded-xl bg-[#6D28D9] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5B21B6] disabled:opacity-50"
                 >
                   Review & Confirm Assignment
                 </button>
@@ -988,10 +988,10 @@ export function AdminDashboardPage() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
             {[
               { label: 'Total Grievances', value: kpiStats.total, accent: 'border-l-[#0F172A]' },
-              { label: 'Pending', value: kpiStats.pending, accent: 'border-l-amber-600' },
-              { label: 'Under Investigation', value: kpiStats.investigation, accent: 'border-l-[#0F766E]' },
+              { label: 'Pending', value: kpiStats.pending, accent: 'border-l-violet-600' },
+              { label: 'Under Investigation', value: kpiStats.investigation, accent: 'border-l-[#6D28D9]' },
               { label: 'In Progress', value: kpiStats.inProgress, accent: 'border-l-sky-600' },
-              { label: 'Resolved', value: kpiStats.resolved, accent: 'border-l-emerald-600' },
+              { label: 'Resolved', value: kpiStats.resolved, accent: 'border-l-indigo-600' },
               { label: 'Overdue', value: kpiStats.overdue, accent: 'border-l-rose-600' },
               { label: 'Approaching SLA', value: kpiStats.approaching, accent: 'border-l-orange-500' },
               { label: 'Critical Escalations', value: kpiStats.criticalEscalations, accent: 'border-l-rose-700' },
@@ -1021,7 +1021,7 @@ export function AdminDashboardPage() {
                   </p>
                 </div>
                 <div className="flex gap-3 text-xs">
-                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
+                  <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-900 dark:bg-indigo-950/50 dark:text-indigo-200">
                     SLA Compliance: {kpiStats.slaCompliancePct}%
                   </span>
                   <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-[#0F172A] dark:bg-slate-800 dark:text-white">
@@ -1064,7 +1064,7 @@ export function AdminDashboardPage() {
                       onClick={() => setSelectedTaluka(active ? '' : taluka)}
                       className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                         active
-                          ? 'border-[#0F766E] bg-[#0F766E] text-white'
+                          ? 'border-[#6D28D9] bg-[#6D28D9] text-white'
                           : 'border-slate-200 bg-[#F8F7F4] text-[#0F172A] hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
                       }`}
                     >
@@ -1088,12 +1088,12 @@ export function AdminDashboardPage() {
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-[#111C33]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                  <AlertTriangle className="h-4 w-4 text-[#B45309]" />
+                  <AlertTriangle className="h-4 w-4 text-[#6D28D9]" />
                   <span>{t.supervisor.escalationsTitle}</span>
                 </h2>
                 <Link
                   to="/admin/escalations"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] hover:underline"
                 >
                   <span>{t.portals.admin.nav.escalations}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -1112,7 +1112,7 @@ export function AdminDashboardPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <Link
                           to={`/officer/grievance-details/${encodeURIComponent(esc.public_reference)}`}
-                          className="font-mono font-bold text-[#0F766E] hover:underline"
+                          className="font-mono font-bold text-[#6D28D9] hover:underline"
                         >
                           {esc.public_reference}
                         </Link>
@@ -1127,7 +1127,7 @@ export function AdminDashboardPage() {
                           {Math.round(esc.predicted_risk * 100)}% risk · {esc.remaining_hours} hrs remaining
                         </span>
                         {esc.acknowledged ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                          <span className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300">
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             {t.supervisor.acknowledgedBadge}
                           </span>
@@ -1135,7 +1135,7 @@ export function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => void handleAcknowledge(esc.escalation_id)}
-                            className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E293B] dark:bg-teal-700"
+                            className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E293B] dark:bg-violet-600"
                           >
                             {t.supervisor.acknowledgeBtn}
                           </button>
@@ -1164,7 +1164,7 @@ export function AdminDashboardPage() {
                       <div className="min-w-0">
                         <Link
                           to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                          className="font-mono font-bold text-[#0F766E] hover:underline"
+                          className="font-mono font-bold text-[#6D28D9] hover:underline"
                         >
                           {c.public_reference}
                         </Link>
@@ -1187,7 +1187,7 @@ export function AdminDashboardPage() {
                         {departmentsNeedingAttention.map((d) => (
                           <span
                             key={d.department_id}
-                            className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                            className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-900 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
                           >
                             {d.department_name}: {d.overdue} overdue · {d.atRisk} at risk
                           </span>
@@ -1204,12 +1204,12 @@ export function AdminDashboardPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                <Building2 className="h-4 w-4 text-[#0F766E]" />
+                <Building2 className="h-4 w-4 text-[#6D28D9]" />
                 <span>Department Performance Matrix</span>
               </h2>
               <Link
                 to="/admin/departments"
-                className="text-xs font-semibold text-[#0F766E] hover:underline"
+                className="text-xs font-semibold text-[#6D28D9] hover:underline"
               >
                 {t.portals.admin.nav.departments} →
               </Link>
@@ -1238,11 +1238,11 @@ export function AdminDashboardPage() {
                         </td>
                         <td className="px-3 py-2.5 font-semibold">{d.total}</td>
                         <td className="px-3 py-2.5">{d.pending}</td>
-                        <td className="px-3 py-2.5 text-emerald-700 dark:text-emerald-300">{d.resolved}</td>
+                        <td className="px-3 py-2.5 text-indigo-700 dark:text-indigo-300">{d.resolved}</td>
                         <td className="px-3 py-2.5 font-semibold text-rose-700 dark:text-rose-300">
                           {d.overdue}
                         </td>
-                        <td className="py-2.5 pl-3 font-semibold text-[#B45309] dark:text-amber-300">
+                        <td className="py-2.5 pl-3 font-semibold text-[#6D28D9] dark:text-violet-300">
                           {d.atRisk}
                         </td>
                       </tr>
@@ -1259,7 +1259,7 @@ export function AdminDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                    <Sparkles className="h-4 w-4 text-[#0F766E]" />
+                    <Sparkles className="h-4 w-4 text-[#6D28D9]" />
                     <span>{t.adminPortal.briefingTitle}</span>
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">{t.adminPortal.briefingSubtitle}</p>
@@ -1284,7 +1284,7 @@ export function AdminDashboardPage() {
 
               <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
                 <h3 className="mb-2 inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-white">
-                  <GitMerge className="h-3.5 w-3.5 text-[#0F766E]" />
+                  <GitMerge className="h-3.5 w-3.5 text-[#6D28D9]" />
                   <span>{t.supervisor.incidentsTitle}</span>
                 </h3>
                 {incidentsList.length === 0 ? (
@@ -1298,7 +1298,7 @@ export function AdminDashboardPage() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-[#0F172A] dark:text-white">{inc.title}</span>
-                          <span className="font-mono text-[10px] text-[#0F766E]">
+                          <span className="font-mono text-[10px] text-[#6D28D9]">
                             {inc.linked_references.length} linked
                           </span>
                         </div>
@@ -1308,7 +1308,7 @@ export function AdminDashboardPage() {
                             <Link
                               key={ref}
                               to={`/officer/grievance-details/${encodeURIComponent(ref)}`}
-                              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0F766E] hover:underline"
+                              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6D28D9] hover:underline"
                             >
                               {ref}
                             </Link>
@@ -1324,12 +1324,12 @@ export function AdminDashboardPage() {
             <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-6 dark:border-slate-800 dark:bg-[#111C33]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                  <ShieldCheck className="h-4 w-4 text-[#0F766E]" />
+                  <ShieldCheck className="h-4 w-4 text-[#6D28D9]" />
                   <span>Recent District Activity</span>
                 </h2>
                 <Link
                   to="/admin/audit-logs"
-                  className="text-xs font-semibold text-[#0F766E] hover:underline"
+                  className="text-xs font-semibold text-[#6D28D9] hover:underline"
                 >
                   {t.portals.admin.nav.auditLogs} →
                 </Link>
@@ -1345,7 +1345,7 @@ export function AdminDashboardPage() {
                       className="rounded-lg border border-slate-200 bg-[#F8F7F4] p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                        <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                           {ev.action}
                         </span>
                         <span className="text-[10px] text-slate-500">
@@ -1362,7 +1362,7 @@ export function AdminDashboardPage() {
               <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-white">
-                    <Database className="h-3.5 w-3.5 text-[#0F766E]" />
+                    <Database className="h-3.5 w-3.5 text-[#6D28D9]" />
                     <span>{t.adminPortal.readinessTitle}</span>
                   </span>
                   <button
@@ -1420,7 +1420,7 @@ export function AdminDashboardPage() {
                             {n.public_reference || n.grievance_id}
                           </span>
                           {n.event_type && (
-                            <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0F172A] dark:bg-slate-800 dark:text-teal-200">
+                            <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0F172A] dark:bg-slate-800 dark:text-violet-200">
                               {n.event_type}
                             </span>
                           )}

@@ -142,7 +142,7 @@ export function AdminDepartmentsPage() {
       header: 'Dept ID',
       sortValue: (r) => r.department_id,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F766E] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#6554D0] dark:text-violet-300">
           {r.department_id}
         </span>
       ),
@@ -182,14 +182,14 @@ export function AdminDepartmentsPage() {
       key: 'pending',
       header: 'Pending',
       sortValue: (r) => r.pending_cases,
-      render: (r) => <span className="font-semibold text-[#B45309]">{r.pending_cases}</span>,
+      render: (r) => <span className="font-semibold text-[#6D28D9]">{r.pending_cases}</span>,
     },
     {
       key: 'resolved',
       header: 'Resolved',
       sortValue: (r) => r.resolved_cases,
       render: (r) => (
-        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+        <span className="font-semibold text-indigo-700 dark:text-indigo-300">
           {r.resolved_cases}
         </span>
       ),
@@ -243,17 +243,17 @@ export function AdminDepartmentsPage() {
           </p>
           <p className="mt-1 text-2xl font-bold text-[#0F172A] dark:text-white">{departments.length}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
             <FolderKanban className="h-3.5 w-3.5" /> Category Master Rules
           </p>
-          <p className="mt-1 text-2xl font-bold text-[#0F766E]">{categories.length}</p>
+          <p className="mt-1 text-2xl font-bold text-[#6554D0]">{categories.length}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-amber-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-violet-600 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
             <AlertTriangle className="h-3.5 w-3.5" /> Open Backlog
           </p>
-          <p className="mt-1 text-2xl font-bold text-[#B45309]">
+          <p className="mt-1 text-2xl font-bold text-[#6D28D9]">
             {workloads.reduce((s, w) => s + w.open_cases, 0)}
           </p>
         </div>

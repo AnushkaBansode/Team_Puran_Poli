@@ -61,9 +61,9 @@ export const citizenHelpEn: CitizenHelpDictionary = {
   pageTitle: 'Citizen Assistance & Frequently Asked Questions',
   pageSubtitle:
     'Simple step-by-step guidance to submit, track, and understand how civic complaints are handled in Nanded District.',
-  backToHome: 'Back to Sign-In',
+  backToHome: 'Back',
   prototypeBanner:
-    'Transparency Notice: MASTERmind AI is prototype grievance redressal software for Nanded District workflows. Notifications are simulated inside the portal, and automated email verification awaits SMTP setup.',
+    'Transparency Notice: MasterMind AI is prototype grievance redressal software for Nanded District workflows. Notifications are simulated inside the portal, and automated email verification awaits SMTP setup.',
   guideHeading: 'How Citizens Use This Portal',
   guideSubtitle: 'Follow these plain steps from filing a complaint to tracking its progress.',
   steps: [
@@ -150,16 +150,16 @@ export const citizenHelpEn: CitizenHelpDictionary = {
     {
       id: 'faq-what-is',
       category: 'gettingStarted',
-      question: 'What is MASTERmind AI?',
+      question: 'What is MasterMind AI?',
       answer:
-        'MASTERmind AI is a prototype civic grievance redressal web portal built for Nanded District workflows. It helps citizens submit complaints in English, Marathi, or Hindi and helps staff route, track, review, and resolve cases transparently.',
+        'MasterMind AI is a prototype civic grievance redressal web portal built for Nanded District workflows. It helps citizens submit complaints in English, Marathi, or Hindi and helps staff route, track, review, and resolve cases transparently.',
     },
     {
       id: 'faq-official',
       category: 'gettingStarted',
       question: 'Is this an officially deployed government municipal portal?',
       answer:
-        'No. MASTERmind AI is prototype civic software demonstrating Nanded District grievance workflows. Do not treat portal outputs as an officially gazetted government helpline.',
+        'No. MasterMind AI is prototype civic software demonstrating Nanded District grievance workflows. Do not treat portal outputs as an officially gazetted government helpline.',
     },
     {
       id: 'faq-reg-compulsory',
