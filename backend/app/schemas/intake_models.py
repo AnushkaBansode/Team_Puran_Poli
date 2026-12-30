@@ -39,6 +39,7 @@ class IntakeDraftFieldsOut(BaseModel):
     contact_preference: str = "portal"
     missing_fields: list[str] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
+    answers: dict[str, Any] | None = None
 
 
 class IntakeConfirmRequest(BaseModel):
@@ -148,8 +149,11 @@ class IntakeConfirmResponse(BaseModel):
     status_history: list[dict[str, Any]]
     notifications: list[dict[str, Any]]
     audit_events: list[dict[str, Any]]
-    adversarial_detected: bool = False
-    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
+    policy_version_number: int = 1
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 class VoiceTranscriptionResponse(BaseModel):

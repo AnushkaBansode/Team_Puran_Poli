@@ -41,6 +41,7 @@ from app.db.session import SessionLocal
 from app.services.audit_service import write_audit_event
 from app.services.duplicate_service import duplicate_detection_node
 from app.services.grievance_service import create_confirmed_grievance
+from app.services.live_policy_service import sanitize_untrusted_answers
 from app.services.input_security_service import (
     EMPTY_AFTER_FILTER_PLACEHOLDER,
     inspect_untrusted_input,
@@ -308,6 +309,19 @@ def _confirmation_gate_node(
         projected_state["category_id"] = edited_cat_id
         projected_state["grievance_description"] = edited_description or normalised_text
         projected_state["description"] = edited_description or normalised_text
+        projected_state["broad_location_taluka"] = edited_taluka
+        projected_state["broad_location_locality"] = edited_locality
+        raw_draft_answers = draft.get("answers") if isinstance(draft.get("answers"), dict) else None
+        draft_answers, answer_sec_assessments = sanitize_untrusted_answers(
+            raw_draft_answers, source="CONFIRMATION_DRAFT"
+        )
+        for ans_sec in answer_sec_assessments:
+            adv_detected = True
+            draft_assessments.append(ans_sec)
+            sec_warnings = merge_security_warnings(sec_warnings, ans_sec.to_warning_dict())
+            for c in ans_sec.reason_codes:
+                if c not in sec_codes:
+                    sec_codes.append(c)
         # If the citizen explicitly supplied an edited category, clear uncertainty flag so policy re-evaluates it
         if "category_id" in draft and draft.get("category_id") != state.get("category_id"):
             projected_state["classification_uncertain"] = False
@@ -374,6 +388,8 @@ def _confirmation_gate_node(
             ai_summary=ai_summary,
             agent_name="grievance_coordination_agent",
             model_version="langgraph-intake-v1",
+            answers=draft_answers,
+            app_settings=app_settings,
         )
 
         # Harmonize intake-level sensitivity / human-review enforcement if intake detected sensitivity

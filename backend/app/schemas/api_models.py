@@ -300,6 +300,9 @@ class CategoryOut(BaseModel):
     default_priority: str
     auto_resolution_allowed: bool
     policy_note: str
+    required_fields: str | None = None
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 class HistoricalGrievanceOut(BaseModel):
@@ -341,6 +344,7 @@ class CreateGrievanceRequest(BaseModel):
     ai_summary: str | None = None
     agent_name: str | None = None
     model_version: str | None = None
+    answers: dict[str, Any] = Field(default_factory=dict)
 
 
 class AssignGrievanceRequest(BaseModel):
@@ -464,6 +468,12 @@ class GrievanceDetailOut(BaseModel):
     escalation_level: str = "DUTY_OFFICER"
     reopened_count: int = 0
     human_intervention_required: bool = False
+    policy_version_number: int = 1
+    policy_history: list[dict[str, Any]] = Field(default_factory=list)
+    answers: dict[str, Any] = Field(default_factory=dict)
+    missing_required_fields: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
     disputes: list["GrievanceDisputeOut"] = Field(default_factory=list)
     escalation_events: list["EscalationEventOut"] = Field(default_factory=list)
     status_history: list[StatusHistoryOut]

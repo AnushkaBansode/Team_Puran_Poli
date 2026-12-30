@@ -49,6 +49,9 @@ class CategoryMaster(Base):
     default_priority: Mapped[str] = mapped_column(String(32), nullable=False)
     auto_resolution_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     policy_note: Mapped[str] = mapped_column(Text, nullable=False)
+    required_fields: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    escalation_hours: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     department: Mapped[Department] = relationship(back_populates="categories")
 
@@ -154,6 +157,14 @@ class Grievance(Base):
     root_incident_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("incidents.incident_id"), nullable=True, index=True
     )
+    policy_version_number: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    policy_history_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answers_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    missing_required_fields_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    escalation_hours: Mapped[str | None] = mapped_column(String(32), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
@@ -527,3 +538,61 @@ class EscalationEvent(Base):
     actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_id: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class PolicyVersion(Base):
+    """Sequential, auditable policy & schema version snapshots for Extension 01."""
+
+    __tablename__ = "policy_versions"
+    __table_args__ = (
+        Index("ix_policy_versions_status_created", "status", "created_at"),
+    )
+
+    version_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False, unique=True, index=True)
+    version_label: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="DATASET")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE", index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false", index=True)
+    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    re_evaluated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    activated_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class PolicyFieldDefinition(Base):
+    """Dynamic citizen registration form field definitions sourced from active policy."""
+
+    __tablename__ = "policy_field_definitions"
+
+    field_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    prompt: Mapped[str] = mapped_column(String(240), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    constraint_spec: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    active_version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+class PolicyLocalRule(Base):
+    """Taluka-level category policy overrides (department, SLA days, mandatory review)."""
+
+    __tablename__ = "policy_local_rules"
+    __table_args__ = (
+        Index("ix_policy_local_rules_cat_taluka", "category_id", "taluka", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    category_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("categories.category_id"), nullable=False, index=True
+    )
+    taluka: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    department_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("departments.department_id"), nullable=False, index=True
+    )
+    sla_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    require_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

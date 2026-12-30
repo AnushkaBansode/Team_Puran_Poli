@@ -22,12 +22,17 @@ import {
 } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
 import type {
+  ActivePolicySchema,
   CategoryMasterRecord,
   GrievanceCase,
   IntakeDraftFields,
   IntakeDraftResponse,
   UrgencyLevel,
 } from '../types/grievance';
+import {
+  DynamicPolicyFieldsSection,
+  validateDynamicAnswersMap,
+} from '../components/policy/DynamicPolicyFieldsSection';
 import {
   AiRecommendationTag,
   ConfidenceBadge,
@@ -55,6 +60,8 @@ export function CitizenIntakePage() {
   const [capturedAudio, setCapturedAudio] = useState<Blob | null>(null);
 
   const [categories, setCategories] = useState<CategoryMasterRecord[]>([]);
+  const [policySchema, setPolicySchema] = useState<ActivePolicySchema | null>(null);
+  const [dynamicAnswers, setDynamicAnswers] = useState<Record<string, unknown>>({});
   const [draftResponse, setDraftResponse] = useState<IntakeDraftResponse | null>(null);
   const [editableDraft, setEditableDraft] = useState<IntakeDraftFields | null>(null);
   const [explicitlyConfirmed, setExplicitlyConfirmed] = useState(false);
@@ -103,6 +110,10 @@ export function CitizenIntakePage() {
       .listCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
+    grievanceService
+      .getActivePolicySchema()
+      .then((schemaRes) => setPolicySchema(schemaRes))
+      .catch(() => setPolicySchema(null));
 
     const activeRequestId = getActiveIntakeRequestId();
     if (activeRequestId) {
@@ -203,12 +214,18 @@ export function CitizenIntakePage() {
   const handleCategoryChange = (categoryId: string) => {
     if (!editableDraft) return;
     const found = categories.find((c) => c.category_id === categoryId);
+    setDynamicAnswers({});
     setEditableDraft({
       ...editableDraft,
       category_id: categoryId || null,
       category_label: found ? `${found.category} — ${found.subcategory}` : editableDraft.category_label,
     });
   };
+
+  const activeCategorySchema = policySchema?.categories.find(
+    (c) => c.category_id === (editableDraft?.category_id ?? '')
+  );
+  const activeRequiredFieldIds = activeCategorySchema?.required_fields ?? [];
 
   const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -228,16 +245,32 @@ export function CitizenIntakePage() {
       return;
     }
 
+    let cleanedAnswers: Record<string, unknown> | undefined = undefined;
+    if (activeRequiredFieldIds.length > 0 && policySchema) {
+      const check = validateDynamicAnswersMap(
+        activeRequiredFieldIds,
+        policySchema.fields,
+        dynamicAnswers,
+        language
+      );
+      if (!check.valid) {
+        setErrorMessage(check.error ?? 'Please fill all required policy fields.');
+        return;
+      }
+      cleanedAnswers = check.cleaned;
+    }
+
     confirmInFlightRef.current = true;
     setIsLoading(true);
     try {
       const cleanedLandmark = landmarkNote.trim();
+      const baseDraft = cleanedAnswers ? { ...editableDraft, answers: cleanedAnswers } : editableDraft;
       const draftToSubmit = cleanedLandmark
         ? {
-            ...editableDraft,
-            description: `${editableDraft.description.trim()} [Landmark: ${cleanedLandmark}]`,
+            ...baseDraft,
+            description: `${baseDraft.description.trim()} [Landmark: ${cleanedLandmark}]`,
           }
-        : editableDraft;
+        : baseDraft;
       const submitted = await grievanceService.confirmAndSubmitDraft(
         draftResponse.request_id,
         draftToSubmit,
@@ -275,6 +308,7 @@ export function CitizenIntakePage() {
     setSessionNotice(null);
     setExplicitlyConfirmed(false);
     setCreatedCase(null);
+    setDynamicAnswers({});
     setErrorMessage(null);
   };
 
@@ -739,6 +773,19 @@ export function CitizenIntakePage() {
               )}
             </div>
           </div>
+
+          {activeRequiredFieldIds.length > 0 && policySchema ? (
+            <DynamicPolicyFieldsSection
+              requiredFieldIds={activeRequiredFieldIds}
+              fieldDefs={policySchema.fields}
+              answers={dynamicAnswers}
+              onChange={setDynamicAnswers}
+              language={language}
+              policyVersionLabel={policySchema.version_label}
+              evidenceMode={activeCategorySchema?.evidence_mode}
+              escalationHours={activeCategorySchema?.escalation_hours}
+            />
+          ) : null}
 
           <div>
             <label

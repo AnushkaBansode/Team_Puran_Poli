@@ -3,12 +3,14 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from typing import Any
+
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, settings
 from app.core.security import ActorContext
 from app.db.models import (
     CaseLink,
@@ -35,7 +37,8 @@ from app.services.notification_service import (
     emit_department_assignment_notification,
     send_mock_notification,
 )
-from app.services.policy_service import evaluate_category_policy, redact_sensitive_text
+from app.services.live_policy_service import evaluate_effective_category_policy, sanitize_untrusted_answers
+from app.services.policy_service import redact_sensitive_text
 
 ALLOWED_STATUS_TRANSITIONS: dict[str, set[str]] = {
     "DRAFT": {"SUBMITTED"},
@@ -102,6 +105,8 @@ def create_confirmed_grievance(
     ai_summary: str | None = None,
     agent_name: str | None = None,
     model_version: str | None = None,
+    answers: dict[str, Any] | None = None,
+    app_settings: Settings = settings,
 ) -> Grievance:
     """Create a grievance after explicit citizen confirmation and deterministic policy evaluation."""
     if not citizen_confirmed:
@@ -115,7 +120,24 @@ def create_confirmed_grievance(
         if existing is not None:
             return existing
 
-    policy = evaluate_category_policy(db, category_id=category_id, confidence=confidence)
+    sanitized_answers, _ans_sec = sanitize_untrusted_answers(answers, source="CONFIRMATION_DRAFT")
+    policy, missing_items = evaluate_effective_category_policy(
+        db,
+        category_id=category_id,
+        taluka=broad_location_taluka,
+        confidence=confidence,
+        answers=sanitized_answers,
+        app_settings=app_settings,
+    )
+    if sanitized_answers is not None and missing_items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "POLICY_REQUIRED_FIELDS_INVALID: Additional required policy fields are missing or invalid "
+                f"({', '.join(str(m.get('field_id') or '') for m in missing_items)})."
+            ),
+        )
+    clean_answers = {str(k).strip(): v for k, v in (sanitized_answers or {}).items() if v is not None}
     now = datetime.now(timezone.utc)
     due_at = now + timedelta(days=policy.sla_days) if policy.sla_days else None
     initial_status = "HUMAN_REVIEW" if policy.human_review_required else "ASSIGNED"
@@ -141,6 +163,12 @@ def create_confirmed_grievance(
         identity_hiding=policy.identity_hiding,
         policy_decision=policy.decision,
         policy_reason_codes_json=json.dumps(policy.reason_codes),
+        policy_version_number=policy.policy_version_number,
+        policy_history_json="[]",
+        answers_json=json.dumps(clean_answers),
+        missing_required_fields_json=json.dumps(missing_items),
+        evidence_mode=policy.evidence_mode,
+        escalation_hours=policy.escalation_hours,
         citizen_confirmed_at=now,
         created_at=now,
         due_at=due_at,

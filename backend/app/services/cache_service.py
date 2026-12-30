@@ -41,6 +41,9 @@ class CachedCategoryInfo:
     default_priority: str
     auto_resolution_allowed: bool
     policy_note: str
+    required_fields: str | None = None
+    evidence_mode: str | None = None
+    escalation_hours: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,9 @@ def _load_categories(db: Session) -> tuple[CachedCategoryInfo, ...]:
             default_priority=r.default_priority,
             auto_resolution_allowed=bool(r.auto_resolution_allowed),
             policy_note=r.policy_note,
+            required_fields=r.required_fields,
+            evidence_mode=r.evidence_mode,
+            escalation_hours=r.escalation_hours,
         )
         for r in rows
     )
