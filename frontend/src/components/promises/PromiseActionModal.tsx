@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type { ActorType } from '../../types/grievance';
 import type { CivicPromise } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
-import type { PromiseCopy } from './promiseCopy';
+import { formatIstDateTime, type PromiseCopy } from './promiseCopy';
 
 export type PromiseActionMode = 'revise' | 'fulfill' | 'cancel';
 
@@ -187,7 +187,7 @@ export function PromiseActionModal({
               <div className="rounded-xl border border-slate-200 bg-[#F8F7F4] p-2.5 text-[11px] dark:border-slate-800 dark:bg-slate-900">
                 <span className="text-slate-500 dark:text-slate-400">{copy.originalDeadline}: </span>
                 <strong className="text-[#0F172A] dark:text-white">
-                  {new Date(promise.original_due_at).toLocaleString()}
+                  {formatIstDateTime(promise.original_due_at)}
                 </strong>
               </div>
               <div>

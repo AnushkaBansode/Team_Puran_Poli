@@ -16,7 +16,7 @@ import type { ActorType } from '../../types/grievance';
 import type { CivicPromise, GrievancePromisesListResponse } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
 import { PromiseActionModal, type PromiseActionMode } from './PromiseActionModal';
-import { getPromiseCopy } from './promiseCopy';
+import { formatIstDateTime, getPromiseCopy } from './promiseCopy';
 import { PromiseExtractionModal } from './PromiseExtractionModal';
 import { PromiseStatusBadge } from './PromiseStatusBadge';
 
@@ -231,7 +231,7 @@ export function PromiseListPanel({
                           {copy.originalDeadline}:{' '}
                         </span>
                         <span className="font-semibold text-[#0F172A] dark:text-white">
-                          {new Date(p.original_due_at).toLocaleString()}
+                          {formatIstDateTime(p.original_due_at)}
                         </span>
                       </p>
                       {isRevised && (
@@ -240,7 +240,7 @@ export function PromiseListPanel({
                             {copy.currentDeadline}:{' '}
                           </span>
                           <span className="font-semibold text-[#0F766E] dark:text-teal-300">
-                            {new Date(p.due_at).toLocaleString()}
+                            {formatIstDateTime(p.due_at)}
                           </span>
                         </p>
                       )}
@@ -360,14 +360,14 @@ export function PromiseListPanel({
                                 {copy.eventLabels[ev.event_type] ?? ev.event_type}
                               </span>
                               <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                {new Date(ev.created_at).toLocaleString()}
+                                {formatIstDateTime(ev.created_at)}
                               </span>
                             </div>
                             <p className="mt-0.5 text-slate-600 dark:text-slate-300">{ev.reason}</p>
                             {ev.previous_due_at && ev.new_due_at && ev.previous_due_at !== ev.new_due_at && (
                               <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                                {new Date(ev.previous_due_at).toLocaleString()} →{' '}
-                                {new Date(ev.new_due_at).toLocaleString()}
+                                {formatIstDateTime(ev.previous_due_at)} →{' '}
+                                {formatIstDateTime(ev.new_due_at)}
                               </p>
                             )}
                           </div>

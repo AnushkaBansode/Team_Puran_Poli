@@ -974,11 +974,22 @@ def run_promise_deadline_sweep(
     *,
     now: datetime | None = None,
     approaching_hours: float = PROMISE_APPROACHING_WINDOW_HOURS,
+    lease_fence: Any = None,
 ) -> PromiseSweepSummaryOut:
     """Scan open promises for approaching/overdue deadlines and emit deduplicated simulated alerts.
 
     Uses SAVEPOINT + unique `dedup_key` so repeated/concurrent runs never create duplicate alerts.
+    When ``lease_fence`` is supplied (from SlaSweepScheduler), verifies distributed lease ownership
+    before committing alerts so overlapping workers cannot emit duplicate work.
     """
+    from app.services.scheduler_lease_service import (
+        SchedulerLeaseLostError,
+        assert_scheduler_lease_valid,
+    )
+
+    if lease_fence is not None and lease_fence.lease_lost_event is not None and lease_fence.lease_lost_event.is_set():
+        raise SchedulerLeaseLostError("Promise sweep aborted: scheduler lease ownership was lost.")
+
     now_utc = ensure_utc(now) if now is not None else datetime.now(timezone.utc)
     open_promises = list(
         db.scalars(
@@ -1092,12 +1103,17 @@ def run_promise_deadline_sweep(
                 overdue_created += 1
             else:
                 approaching_created += 1
+        except SchedulerLeaseLostError:
+            db.rollback()
+            raise
         except IntegrityError:
             skipped += 1
         except Exception as exc:
             errors += 1
             logger.warning("Promise sweep skipped promise safely (%s).", type(exc).__name__)
 
+    if lease_fence is not None:
+        assert_scheduler_lease_valid(db, fence=lease_fence)
     db.commit()
     return PromiseSweepSummaryOut(
         scanned_count=scanned,

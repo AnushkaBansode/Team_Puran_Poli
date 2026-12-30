@@ -42,6 +42,7 @@ from app.services.grievance_service import (
     get_grievance_by_id_or_ref,
 )
 from app.services.input_security_service import record_security_audit_event
+from app.services.live_policy_service import evaluate_effective_category_policy
 from app.services.llm_client import GeminiStructuredClient
 from app.services.promise_extraction_service import (
     build_extraction_response,
@@ -97,6 +98,23 @@ async def extract_grievance_promises(
     dept_name = dept.department_name if dept is not None else "Assigned Department"
     category = db.get(CategoryMaster, grievance.category_id) if grievance.category_id else None
     category_protected = bool(category is not None and (category.sensitive or category.identity_hiding))
+    # Also consult Extension 01 effective policy resolution (including local overrides & auto_close_blocked).
+    if grievance.category_id:
+        try:
+            eff_policy, _missing = evaluate_effective_category_policy(
+                db,
+                category_id=grievance.category_id,
+                taluka=grievance.broad_location_taluka,
+                confidence=float(grievance.confidence or 1.0),
+                app_settings=active_settings,
+            )
+            category_protected = category_protected or bool(
+                eff_policy.sensitive or eff_policy.identity_hiding or eff_policy.auto_close_blocked
+            )
+        except Exception as exc:
+            # Fail closed on unexpected policy resolution error to protect potentially sensitive complaints.
+            logger.warning("Effective policy check failed safely (%s); enforcing local-only extraction.", type(exc).__name__)
+            category_protected = True
     grievance_id = grievance.grievance_id
 
     assessment, masked_for_llm, ref_utc, privacy_local_only = prepare_extraction_input(

@@ -10,7 +10,7 @@ import type {
 } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
 import { PromiseActionModal } from './PromiseActionModal';
-import { getPromiseCopy } from './promiseCopy';
+import { formatIstDateTime, getPromiseCopy } from './promiseCopy';
 import { PromiseStatusBadge } from './PromiseStatusBadge';
 
 interface PromiseMonitoringPanelProps {
@@ -279,7 +279,7 @@ export function PromiseMonitoringPanel({
                           <PromiseStatusBadge status={p.display_status} copy={copy} />
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap text-[11px]">
-                          {new Date(p.due_at).toLocaleString()}
+                          {formatIstDateTime(p.due_at)}
                         </td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap items-center gap-1.5">

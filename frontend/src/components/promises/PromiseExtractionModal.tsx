@@ -195,13 +195,15 @@ export function PromiseExtractionModal({
               >
                 {copy.responseLabel}
               </label>
-              <button
-                type="button"
-                onClick={() => setResponseText(copy.sampleResponse)}
-                className="text-[11px] font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
-              >
-                {copy.loadSampleBtn}
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={() => setResponseText(copy.sampleResponse)}
+                  className="text-[11px] font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+                >
+                  {copy.loadSampleBtn}
+                </button>
+              )}
             </div>
             <textarea
               id="promise-extract-textarea"

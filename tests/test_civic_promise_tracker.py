@@ -750,3 +750,104 @@ def test_08_alembic_migration_0016_upgrade_and_downgrade(tmp_path: Path, monkeyp
         assert "grievance_evidence" in tables_after
     finally:
         eng2.dispose()
+
+
+def test_09_scheduler_integration_dedup_exclusions_and_failure_isolation(promise_env, monkeypatch):
+    """Phase 5: SLA sweep runs promise sweep, excludes terminal rows, handles revisions & isolates errors."""
+    from app.services import promise_service as ps_mod
+    from app.services.sla_service import run_periodic_sla_sweep
+
+    client = promise_env["client"]
+    ref = promise_env["ids"]["g_water_ref"]
+    now = datetime.now(timezone.utc)
+
+    created = client.post(
+        f"/api/grievances/{ref}/promises/confirm",
+        headers=promise_env["headers"]["officer_d01"],
+        json={
+            "officer_confirmed": True,
+            "items": [
+                {
+                    "action_text": "Open overdue tanker",
+                    "source_quote": "arrange tanker tomorrow",
+                    "due_at": (now + timedelta(hours=10)).isoformat(),
+                },
+                {
+                    "action_text": "Already fulfilled check",
+                    "source_quote": "check valve tomorrow",
+                    "due_at": (now + timedelta(hours=12)).isoformat(),
+                },
+                {
+                    "action_text": "Cancelled repair item",
+                    "source_quote": "repair pipe within 2 days",
+                    "due_at": (now + timedelta(days=2)).isoformat(),
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201
+    p_open, p_fulf, p_canc = created.json()["promises"]
+
+    # Fulfill & cancel before pushing dates into the past
+    assert client.patch(
+        f"/api/promises/{p_fulf['promise_id']}/fulfill",
+        headers=promise_env["headers"]["officer_d01"],
+        json={"completion_note": "Checked and verified pressure."},
+    ).status_code == 200
+    assert client.patch(
+        f"/api/promises/{p_canc['promise_id']}/cancel",
+        headers=promise_env["headers"]["sup_d01"],
+        json={"reason": "Superseded by full main-line replacement."},
+    ).status_code == 200
+
+    with promise_env["session_factory"]() as db:
+        past = now - timedelta(hours=4)
+        for pid in (p_open["promise_id"], p_fulf["promise_id"], p_canc["promise_id"]):
+            r = db.get(CivicPromise, pid)
+            assert r is not None
+            r.original_due_at = past
+            r.due_at = past
+        db.commit()
+
+    # Run SLA sweep twice -> only p_open generates 1 ALERT_OVERDUE event (fulfilled/cancelled excluded)
+    with promise_env["session_factory"]() as db:
+        s1 = run_periodic_sla_sweep(db, now=now)
+        s2 = run_periodic_sla_sweep(db, now=now)
+        assert s1["errors_count"] == 0 and s2["errors_count"] == 0
+        overdue_evs = list(
+            db.scalars(
+                select(CivicPromiseEvent).where(CivicPromiseEvent.event_type == "ALERT_OVERDUE")
+            ).all()
+        )
+        assert len(overdue_evs) == 1
+        assert overdue_evs[0].promise_id == p_open["promise_id"]
+
+    # Revise p_open deadline to another past date (simulating second missed revision) -> alerts once for new due_at
+    new_past = now - timedelta(hours=1)
+    rev = client.patch(
+        f"/api/promises/{p_open['promise_id']}/revise-deadline",
+        headers=promise_env["headers"]["officer_d01"],
+        json={
+            "new_due_at": new_past.isoformat(),
+            "reason": "Secondary tanker delayed due to pump fault.",
+        },
+    )
+    assert rev.status_code == 200
+    with promise_env["session_factory"]() as db:
+        run_periodic_sla_sweep(db, now=now)
+        overdue_evs2 = list(
+            db.scalars(
+                select(CivicPromiseEvent).where(CivicPromiseEvent.event_type == "ALERT_OVERDUE")
+            ).all()
+        )
+        assert len(overdue_evs2) == 2
+
+    # Failure isolation: raising inside promise sweep must NOT break run_periodic_sla_sweep
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("simulated promise sweep failure")
+
+    monkeypatch.setattr(ps_mod, "run_promise_deadline_sweep", _boom)
+    with promise_env["session_factory"]() as db:
+        s3 = run_periodic_sla_sweep(db, now=now)
+        assert s3["scanned_count"] >= 1
+        assert s3["errors_count"] == 0
