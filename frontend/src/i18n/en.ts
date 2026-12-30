@@ -173,6 +173,36 @@ export const en = {
     emptyGuideBody:
       'Enter your unique Reference ID above to inspect assigned department details, expected SLA deadline, official status timeline, escalation alerts, and notifications.',
     emptyGuideHistoryLink: 'Browse Reference IDs in Grievance History',
+    escalationLevelLabel: 'Escalation Level',
+    originalDeadlineLabel: 'Original SLA Deadline',
+    reopenedCountLabel: 'Reopened',
+    humanInterventionNotice:
+      'This grievance requires senior administrative intervention and has been routed to authorized human review.',
+    disputeButton: 'Dispute Resolution & Request Reopening',
+    disputeFormTitle: 'Dispute Resolution — Request Grievance Reopening',
+    disputeReasonLabel: 'Dispute Reason',
+    disputeExplanationLabel: 'Why does the issue remain unresolved?',
+    disputeExplanationPlaceholder: 'Provide clear details on what was not fixed or has returned...',
+    disputeEvidenceLabel: 'Supporting Evidence Reference (Optional)',
+    disputeEvidencePlaceholder: 'e.g., Photo filename, inspection ref, or field note',
+    disputeConfirmLabel:
+      'I confirm this resolution is incomplete or inaccurate and request authorized departmental review.',
+    disputeConfirmError: 'Please confirm your dispute statement before submitting.',
+    disputeExplanationError: 'Please enter at least 5 characters explaining why the issue persists.',
+    disputeSubmitBtn: 'Submit Dispute Request',
+    disputeSubmittingBtn: 'Submitting Dispute...',
+    disputeCancelBtn: 'Cancel',
+    disputePendingNotice:
+      'Your resolution dispute has been recorded and is awaiting authorized review. Status remains unchanged until reviewed.',
+    disputeHistoryTitle: 'Dispute & Escalation Progression',
+    disputeReasons: {
+      PROBLEM_NOT_FIXED: 'Problem not fixed',
+      PROBLEM_PARTIALLY_FIXED: 'Problem partially fixed',
+      PROBLEM_RETURNED: 'Problem returned after resolution',
+      INCORRECT_RESOLUTION: 'Incorrect resolution recorded',
+      INSUFFICIENT_EVIDENCE: 'Supporting evidence insufficient',
+      OTHER: 'Other unresolved concern',
+    },
   },
   explainability: {
     categoryReason: 'Category Classification Reason',

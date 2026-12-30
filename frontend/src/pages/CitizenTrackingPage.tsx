@@ -1,19 +1,25 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Bell,
   FileSearch,
   History,
   Lock,
   Search,
+  ShieldAlert,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getLastPublicReference, isDemoPreviewEnabled } from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
 import type { GrievanceCase } from '../types/grievance';
 import { SensitiveLockBadge, StatusChip } from '../components/common/StatusBadges';
+import {
+  EscalationHistorySection,
+  EscalationLevelBadge,
+} from '../components/escalation/Extension07Widgets';
 import {
   DuplicateClusterCard,
   ExplainabilityPanel,
@@ -37,6 +43,16 @@ export function CitizenTrackingPage() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('PROBLEM_NOT_FIXED');
+  const [disputeExplanation, setDisputeExplanation] = useState('');
+  const [disputeEvidence, setDisputeEvidence] = useState('');
+  const [disputeConfirmed, setDisputeConfirmed] = useState(false);
+  const [disputeBusy, setDisputeBusy] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+  const [disputeSuccess, setDisputeSuccess] = useState<string | null>(null);
+  const disputeInFlightRef = useRef(false);
+  const disputeIdempotencyRef = useRef<string | null>(null);
 
   const fetchCase = async (ref: string) => {
     if (!ref.trim()) return;
@@ -71,6 +87,52 @@ export function CitizenTrackingPage() {
     if (!query.trim()) return;
     navigate(`/citizen/track-grievance/${encodeURIComponent(query.trim())}`);
   };
+
+  const handleDisputeSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!grievance || disputeInFlightRef.current || disputeBusy) return;
+    const cleaned = disputeExplanation.trim();
+    if (cleaned.length < 5) {
+      setDisputeError(t.tracking.disputeExplanationError);
+      return;
+    }
+    if (!disputeConfirmed) {
+      setDisputeError(t.tracking.disputeConfirmError);
+      return;
+    }
+    disputeInFlightRef.current = true;
+    setDisputeBusy(true);
+    setDisputeError(null);
+    setDisputeSuccess(null);
+    if (!disputeIdempotencyRef.current) {
+      disputeIdempotencyRef.current = `disp-${grievance.grievance_id}-${Date.now()}`;
+    }
+    try {
+      const updated = await grievanceService.disputeGrievanceResolution(
+        grievance.public_reference,
+        {
+          dispute_reason: disputeReason,
+          explanation: cleaned,
+          evidence_reference: disputeEvidence.trim() || undefined,
+        },
+        disputeIdempotencyRef.current
+      );
+      setGrievance(updated);
+      setDisputeOpen(false);
+      setDisputeExplanation('');
+      setDisputeEvidence('');
+      setDisputeConfirmed(false);
+      disputeIdempotencyRef.current = null;
+      setDisputeSuccess(t.tracking.disputePendingNotice);
+    } catch (err) {
+      setDisputeError(err instanceof Error ? err.message : 'Unable to submit dispute.');
+    } finally {
+      disputeInFlightRef.current = false;
+      setDisputeBusy(false);
+    }
+  };
+
+  const hasPendingDispute = Boolean(grievance?.disputes?.some((d) => d.status === 'PENDING'));
 
   return (
     <div className="space-y-6">
@@ -201,13 +263,14 @@ export function CitizenTrackingPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusChip status={grievance.status} />
+                <EscalationLevelBadge level={grievance.escalation_level} />
                 {grievance.identity_hiding ? (
                   <SensitiveLockBadge label={t.tracking.privacyMaskBadge} />
                 ) : null}
               </div>
             </div>
 
-            <dl className="mt-5 grid gap-3 rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 text-xs sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
+            <dl className="mt-5 grid gap-3 rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 text-xs sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">{t.tracking.summaryDepartment}</dt>
                 <dd className="mt-1 font-semibold text-[#0F172A] dark:text-white">
@@ -238,7 +301,147 @@ export function CitizenTrackingPage() {
                   {grievance.root_incident_id ?? '—'}
                 </dd>
               </div>
+              <div>
+                <dt className="text-slate-500 dark:text-slate-400">{t.tracking.escalationLevelLabel}</dt>
+                <dd className="mt-1 font-semibold text-[#0F172A] dark:text-white">
+                  {(grievance.escalation_level ?? 'DUTY_OFFICER').replace(/_/g, ' ')}
+                  {grievance.reopened_count
+                    ? ` · ${t.tracking.reopenedCountLabel} (${grievance.reopened_count})`
+                    : ''}
+                </dd>
+              </div>
+              {grievance.original_due_at && (
+                <div>
+                  <dt className="text-slate-500 dark:text-slate-400">
+                    {t.tracking.originalDeadlineLabel}
+                  </dt>
+                  <dd className="mt-1 font-semibold text-[#0F172A] dark:text-white">
+                    {new Date(grievance.original_due_at).toLocaleString()}
+                  </dd>
+                </div>
+              )}
             </dl>
+
+            {grievance.human_intervention_required && (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900 dark:border-rose-500/45 dark:bg-rose-950/50 dark:text-rose-200"
+              >
+                <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{t.tracking.humanInterventionNotice}</span>
+              </div>
+            )}
+
+            {disputeSuccess && (
+              <div
+                role="status"
+                className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/50 dark:text-emerald-200"
+              >
+                {disputeSuccess}
+              </div>
+            )}
+
+            {(grievance.status === 'RESOLVED' || grievance.status === 'CLOSED') && !hasPendingDispute && (
+              <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+                {!disputeOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisputeOpen(true);
+                      setDisputeError(null);
+                      setDisputeSuccess(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 dark:border-amber-500/45 dark:bg-amber-950/40 dark:text-amber-200"
+                  >
+                    <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                    <span>{t.tracking.disputeButton}</span>
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={handleDisputeSubmit}
+                    className="space-y-3 rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                      {t.tracking.disputeFormTitle} — {grievance.public_reference}
+                    </h3>
+                    {disputeError && (
+                      <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                        {disputeError}
+                      </p>
+                    )}
+                    <div>
+                      <label htmlFor="dispute-reason" className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
+                        {t.tracking.disputeReasonLabel} *
+                      </label>
+                      <select
+                        id="dispute-reason"
+                        value={disputeReason}
+                        onChange={(e) => setDisputeReason(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        <option value="PROBLEM_NOT_FIXED">{t.tracking.disputeReasons.PROBLEM_NOT_FIXED}</option>
+                        <option value="PROBLEM_PARTIALLY_FIXED">{t.tracking.disputeReasons.PROBLEM_PARTIALLY_FIXED}</option>
+                        <option value="PROBLEM_RETURNED">{t.tracking.disputeReasons.PROBLEM_RETURNED}</option>
+                        <option value="INCORRECT_RESOLUTION">{t.tracking.disputeReasons.INCORRECT_RESOLUTION}</option>
+                        <option value="INSUFFICIENT_EVIDENCE">{t.tracking.disputeReasons.INSUFFICIENT_EVIDENCE}</option>
+                        <option value="OTHER">{t.tracking.disputeReasons.OTHER}</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="dispute-explanation" className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
+                        {t.tracking.disputeExplanationLabel} *
+                      </label>
+                      <textarea
+                        id="dispute-explanation"
+                        rows={3}
+                        value={disputeExplanation}
+                        onChange={(e) => setDisputeExplanation(e.target.value)}
+                        placeholder={t.tracking.disputeExplanationPlaceholder}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="dispute-evidence" className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-slate-200">
+                        {t.tracking.disputeEvidenceLabel}
+                      </label>
+                      <input
+                        id="dispute-evidence"
+                        type="text"
+                        value={disputeEvidence}
+                        onChange={(e) => setDisputeEvidence(e.target.value)}
+                        placeholder={t.tracking.disputeEvidencePlaceholder}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={disputeConfirmed}
+                        onChange={(e) => setDisputeConfirmed(e.target.checked)}
+                        className="mt-0.5 rounded accent-[#0F766E]"
+                      />
+                      <span>{t.tracking.disputeConfirmLabel}</span>
+                    </label>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="submit"
+                        disabled={disputeBusy}
+                        className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-60"
+                      >
+                        {disputeBusy ? t.tracking.disputeSubmittingBtn : t.tracking.disputeSubmitBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDisputeOpen(false)}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        {t.tracking.disputeCancelBtn}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
           </section>
 
           {/* SLA Deadline & Escalation Card */}
@@ -318,6 +521,12 @@ export function CitizenTrackingPage() {
               )}
             </section>
           </div>
+
+          <EscalationHistorySection
+            disputes={grievance.disputes}
+            events={grievance.escalation_events}
+            title={t.tracking.disputeHistoryTitle}
+          />
 
           <ExplainabilityPanel data={grievance.explainability} />
 

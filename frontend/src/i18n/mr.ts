@@ -174,6 +174,36 @@ export const mr: TranslationDictionary = {
     emptyGuideBody:
       'नेमलेला विभाग, अपेक्षित SLA मुदत, अधिकृत स्थिती इतिहास, प्राधान्य सूचना आणि अद्यतने पाहण्यासाठी वरील रकान्यात संदर्भ क्रमांक प्रविष्ट करा.',
     emptyGuideHistoryLink: 'तक्रार इतिहासात संदर्भ क्रमांक पहा',
+    escalationLevelLabel: 'एस्केलेशन स्तर',
+    originalDeadlineLabel: 'मूळ SLA मुदत',
+    reopenedCountLabel: 'पुन्हा उघडली',
+    humanInterventionNotice:
+      'या तक्रारीसाठी वरिष्ठ प्रशासकीय हस्तक्षेप आवश्यक असून ती अधिकृत मानवी पुनरावलोकनाकडे पाठवली आहे.',
+    disputeButton: 'निवारणावर आक्षेप नोंदवा / पुन्हा उघडण्याची विनंती करा',
+    disputeFormTitle: 'निवारण आक्षेप — तक्रार पुन्हा उघडण्याची विनंती',
+    disputeReasonLabel: 'आक्षेपाचे कारण',
+    disputeExplanationLabel: 'समस्या अद्याप का सुटली नाही?',
+    disputeExplanationPlaceholder: 'काय दुरुस्त झाले नाही किंवा समस्या पुन्हा कशी उद्भवली ते स्पष्ट लिहा...',
+    disputeEvidenceLabel: 'सहाय्यक पुरावा संदर्भ (ऐच्छिक)',
+    disputeEvidencePlaceholder: 'उदा. फोटो फाइल नाव किंवा तपासणी संदर्भ',
+    disputeConfirmLabel:
+      'मी पुष्टी करतो/करते की निवारण अपूर्ण किंवा चुकीचे आहे आणि अधिकृत विभागीय पुनरावलोकनाची विनंती करतो/करते.',
+    disputeConfirmError: 'सबमिट करण्यापूर्वी कृपया तुमच्या आक्षेपाची पुष्टी करा.',
+    disputeExplanationError: 'कृपया किमान 5 अक्षरांत स्पष्ट कारण नोंदवा.',
+    disputeSubmitBtn: 'आक्षेप विनंती पाठवा',
+    disputeSubmittingBtn: 'पाठवत आहे...',
+    disputeCancelBtn: 'रद्द करा',
+    disputePendingNotice:
+      'तुमचा निवारण आक्षेप नोंदवला गेला असून अधिकृत पुनरावलोकनाच्या प्रतीक्षेत आहे. पुनरावलोकनापर्यंत सद्यस्थिती कायम राहील.',
+    disputeHistoryTitle: 'आक्षेप व एस्केलेशन प्रगती इतिहास',
+    disputeReasons: {
+      PROBLEM_NOT_FIXED: 'समस्या सुटलेली नाही',
+      PROBLEM_PARTIALLY_FIXED: 'समस्या अंशतः सुटली आहे',
+      PROBLEM_RETURNED: 'निवारणानंतर समस्या पुन्हा उद्भवली',
+      INCORRECT_RESOLUTION: 'चुकीचे निवारण नोंदवले आहे',
+      INSUFFICIENT_EVIDENCE: 'सहाय्यक पुरावे अपुरे आहेत',
+      OTHER: 'इतर प्रलंबित कारण',
+    },
   },
   explainability: {
     categoryReason: 'प्रकार वर्गीकरणाचे कारण',

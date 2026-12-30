@@ -25,7 +25,10 @@ import type {
   CategoryMasterRecord,
   DepartmentRecord,
   DuplicateCandidate,
+  EscalationEvent,
+  EscalationOverview,
   GrievanceCase,
+  GrievanceDispute,
   GrievanceStatus,
   HistoricalGrievanceRecord,
   HumanReviewTask,
@@ -173,6 +176,15 @@ function normalizeGrievanceCase(
   if (hasFullNested) {
     return {
       ...(raw as GrievanceCase),
+      original_due_at: raw.original_due_at ?? null,
+      resolution_note: raw.resolution_note ?? null,
+      escalation_level: raw.escalation_level ?? 'DUTY_OFFICER',
+      reopened_count: Number(raw.reopened_count ?? 0),
+      human_intervention_required: Boolean(raw.human_intervention_required),
+      disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
+      escalation_events: Array.isArray(raw.escalation_events)
+        ? (raw.escalation_events as EscalationEvent[])
+        : [],
       resolved_at: raw.resolved_at ?? null,
       status_history: statusHistory,
       notifications,
@@ -297,6 +309,15 @@ function normalizeGrievanceCase(
     status,
     created_at: String(raw.created_at ?? new Date().toISOString()),
     due_at: raw.due_at ?? null,
+    original_due_at: raw.original_due_at ?? null,
+    resolution_note: raw.resolution_note ?? null,
+    escalation_level: String(raw.escalation_level ?? 'DUTY_OFFICER'),
+    reopened_count: Number(raw.reopened_count ?? 0),
+    human_intervention_required: Boolean(raw.human_intervention_required),
+    disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
+    escalation_events: Array.isArray(raw.escalation_events)
+      ? (raw.escalation_events as EscalationEvent[])
+      : [],
     resolved_at: raw.resolved_at ?? null,
     sensitive,
     identity_hiding: identityHiding,
@@ -1298,5 +1319,151 @@ export const grievanceService = {
       requiresAuth: true,
       authRole: 'SUPERVISOR',
     });
+  },
+
+  async disputeGrievanceResolution(
+    idOrRef: string,
+    payload: { dispute_reason: string; explanation: string; evidence_reference?: string },
+    idempotencyKey?: string
+  ): Promise<GrievanceCase> {
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/dispute`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: 'CITIZEN',
+        idempotencyKey: idempotencyKey || `disp-${idOrRef}-${Date.now()}`,
+        body: JSON.stringify(payload),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async approveGrievanceDispute(
+    idOrRef: string,
+    disputeId: string,
+    payload: { reason: string; allow_policy_exception?: boolean },
+    roleOverride?: ActorType
+  ): Promise<GrievanceCase> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/disputes/${encodeURIComponent(disputeId)}/approve`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: role,
+        body: JSON.stringify({
+          reason: payload.reason,
+          allow_policy_exception: Boolean(payload.allow_policy_exception),
+        }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async rejectGrievanceDispute(
+    idOrRef: string,
+    disputeId: string,
+    payload: { reason: string },
+    roleOverride?: ActorType
+  ): Promise<GrievanceCase> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const raw = await apiRequest<RawBackendRecord>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/disputes/${encodeURIComponent(disputeId)}/reject`,
+      {
+        method: 'POST',
+        requiresAuth: true,
+        authRole: role,
+        body: JSON.stringify({ reason: payload.reason }),
+      }
+    );
+    return normalizeGrievanceCase(raw);
+  },
+
+  async listDisputes(
+    params: { status?: string; department_id?: string; limit?: number } = {},
+    roleOverride?: ActorType
+  ): Promise<GrievanceDispute[]> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.department_id) qs.set('department_id', params.department_id);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    try {
+      return await apiRequest<GrievanceDispute[]>(`/api/disputes${suffix}`, {
+        requiresAuth: true,
+        authRole: role,
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) return [];
+      throw error;
+    }
+  },
+
+  async getGrievanceEscalations(
+    idOrRef: string,
+    roleOverride?: ActorType
+  ): Promise<EscalationEvent[]> {
+    return apiRequest<EscalationEvent[]>(
+      `/api/grievances/${encodeURIComponent(idOrRef)}/escalations`,
+      {
+        requiresAuth: true,
+        authRole: roleOverride ?? 'CITIZEN',
+      }
+    );
+  },
+
+  async getAdminEscalationOverview(): Promise<EscalationOverview> {
+    try {
+      return await apiRequest<EscalationOverview>('/api/admin/escalations/overview', {
+        requiresAuth: true,
+        authRole: 'SUPERVISOR',
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) {
+        return {
+          reopened_count: 0,
+          active_escalations_count: 0,
+          duty_officer_pending: 0,
+          supervisor_pending: 0,
+          senior_officer_pending: 0,
+          human_intervention_required_count: 0,
+          overdue_count: 0,
+          pending_disputes_count: 0,
+          recent_escalation_events: [],
+        };
+      }
+      throw error;
+    }
+  },
+
+  async getDepartmentEscalationOverview(
+    departmentId?: string,
+    roleOverride?: ActorType
+  ): Promise<EscalationOverview> {
+    const role = roleOverride ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
+    const suffix = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : '';
+    try {
+      return await apiRequest<EscalationOverview>(`/api/department/escalations/overview${suffix}`, {
+        requiresAuth: true,
+        authRole: role,
+      });
+    } catch (error) {
+      if (shouldFallbackToPreview(error)) {
+        return {
+          reopened_count: 0,
+          active_escalations_count: 0,
+          duty_officer_pending: 0,
+          supervisor_pending: 0,
+          senior_officer_pending: 0,
+          human_intervention_required_count: 0,
+          overdue_count: 0,
+          pending_disputes_count: 0,
+          recent_escalation_events: [],
+        };
+      }
+      throw error;
+    }
   },
 };

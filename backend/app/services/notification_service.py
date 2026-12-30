@@ -34,6 +34,10 @@ NotificationEventType = Literal[
     "CLARIFICATION_REQUESTED",
     "SLA_WARNING",
     "SLA_ESCALATED",
+    "GRIEVANCE_REOPENED",
+    "SUPERVISOR_ESCALATION",
+    "SENIOR_OFFICER_ESCALATION",
+    "HUMAN_INTERVENTION_REQUIRED",
 ]
 
 NotificationRecipientRole = Literal[

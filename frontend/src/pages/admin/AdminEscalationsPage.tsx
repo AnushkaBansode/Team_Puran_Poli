@@ -13,10 +13,17 @@ import { grievanceService } from '../../services/grievanceService';
 import type {
   DepartmentWorkloadStat,
   EscalationAlertItem,
+  EscalationOverview,
   GrievanceCase,
+  GrievanceDispute,
   SlaSweepSummary,
 } from '../../types/grievance';
 import { RiskBadge, SlaStateBadge } from '../../components/common/StatusBadges';
+import {
+  EscalationHistorySection,
+  EscalationOverviewStrip,
+  PendingDisputesReviewPanel,
+} from '../../components/escalation/Extension07Widgets';
 import {
   Breadcrumbs,
   DataTable,
@@ -50,19 +57,25 @@ export function AdminEscalationsPage() {
   const [sweeping, setSweeping] = useState(false);
   const [sweepSummary, setSweepSummary] = useState<SlaSweepSummary | null>(null);
   const [sweepError, setSweepError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<EscalationOverview | null>(null);
+  const [pendingDisputes, setPendingDisputes] = useState<GrievanceDispute[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setIsAuthError(false);
     try {
-      const [dash, liveCases] = await Promise.all([
+      const [dash, liveCases, escOverview, disputesList] = await Promise.all([
         grievanceService.getSupervisorDashboard(),
         grievanceService.listGrievances({ limit: 100 }, 'SUPERVISOR').catch(() => [] as GrievanceCase[]),
+        grievanceService.getAdminEscalationOverview().catch(() => null),
+        grievanceService.listDisputes({ status: 'PENDING', limit: 50 }, 'SUPERVISOR').catch(() => [] as GrievanceDispute[]),
       ]);
       setEscalations(Array.isArray(dash?.escalations) ? dash.escalations : []);
       setWorkloads(Array.isArray(dash?.workloads) ? dash.workloads : []);
       setCases(liveCases);
+      setOverview(escOverview);
+      setPendingDisputes(disputesList);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setIsAuthError(true);
@@ -439,6 +452,38 @@ export function AdminEscalationsPage() {
         </div>
       </div>
 
+      {overview && (
+        <EscalationOverviewStrip
+          overview={overview}
+          title="Post-Deadline Escalation Hierarchy & Reopened Cases"
+        />
+      )}
+
+      {isDistrictAdmin && (
+        <PendingDisputesReviewPanel
+          disputes={pendingDisputes}
+          canApproveException
+          onApprove={async (dispute, rationale, allowException) => {
+            await grievanceService.approveGrievanceDispute(
+              dispute.public_reference || dispute.grievance_id,
+              dispute.dispute_id,
+              { reason: rationale, allow_policy_exception: allowException },
+              'SUPERVISOR'
+            );
+            await load();
+          }}
+          onReject={async (dispute, rationale) => {
+            await grievanceService.rejectGrievanceDispute(
+              dispute.public_reference || dispute.grievance_id,
+              dispute.dispute_id,
+              { reason: rationale },
+              'SUPERVISOR'
+            );
+            await load();
+          }}
+        />
+      )}
+
       {sweepSummary && (
         <div
           role="status"
@@ -490,6 +535,13 @@ export function AdminEscalationsPage() {
               emptyTitle={t.supervisor.escalationsEmpty}
             />
           </section>
+
+          {overview?.recent_escalation_events && overview.recent_escalation_events.length > 0 && (
+            <EscalationHistorySection
+              events={overview.recent_escalation_events}
+              title="Recent 3-Level Escalation Progression Events"
+            />
+          )}
 
           {workloads.length > 0 && (
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
