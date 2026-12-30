@@ -210,12 +210,12 @@ export function CitizenTrackingPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.tracking.searchPlaceholder}
-            className="flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 font-mono text-sm text-[#0F172A] placeholder:font-sans placeholder:text-slate-400 transition focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            className="flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 font-mono text-sm text-[#0F172A] placeholder:font-sans placeholder:text-slate-400 transition focus:border-violet-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-600/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#6554D0] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#5141B8] disabled:opacity-60"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
             <span>{t.tracking.searchButton}</span>
@@ -234,7 +234,7 @@ export function CitizenTrackingPage() {
                 key={ref}
                 type="button"
                 onClick={() => navigate(`/track/${ref}`)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-[#0F172A] transition hover:border-violet-600 hover:text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
                 {ref}
               </button>
@@ -259,7 +259,7 @@ export function CitizenTrackingPage() {
       {!loading && !errorMessage && !searched && !grievance ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8 dark:border-slate-800 dark:bg-[#111C33]">
           <div className="mx-auto max-w-2xl text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-[#0F766E] dark:bg-teal-950/50 dark:text-teal-300">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-50 text-[#6554D0] dark:bg-violet-950/50 dark:text-violet-300">
               <FileSearch className="h-6 w-6" aria-hidden="true" />
             </div>
             <h2 className="mt-4 text-lg font-bold text-[#0F172A] dark:text-white">
@@ -278,7 +278,7 @@ export function CitizenTrackingPage() {
               </Link>
               <Link
                 to="/citizen/register-grievance"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8]"
               >
                 <span>{t.citizenPortal.quickRegisterTitle}</span>
               </Link>
@@ -297,7 +297,7 @@ export function CitizenTrackingPage() {
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <span className="text-xs font-semibold uppercase tracking-wide text-[#0F766E] dark:text-teal-300">
+                <span className="text-xs font-semibold uppercase tracking-wide text-[#6554D0] dark:text-violet-300">
                   {t.tracking.summaryReference}
                 </span>
                 <h2 className="mt-0.5 font-mono text-xl font-bold text-[#0F172A] dark:text-white">
@@ -343,7 +343,7 @@ export function CitizenTrackingPage() {
               </div>
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">{t.tracking.summaryIncident}</dt>
-                <dd className="mt-1 font-mono font-semibold text-[#0F766E] dark:text-teal-300">
+                <dd className="mt-1 font-mono font-semibold text-[#6554D0] dark:text-violet-300">
                   {grievance.root_incident_id ?? '—'}
                 </dd>
               </div>
@@ -369,7 +369,7 @@ export function CitizenTrackingPage() {
               {grievance.policy_version_number ? (
                 <div>
                   <dt className="text-slate-500 dark:text-slate-400">Active Policy Version</dt>
-                  <dd className="mt-1 font-mono font-semibold text-[#0F766E] dark:text-teal-300">
+                  <dd className="mt-1 font-mono font-semibold text-[#6554D0] dark:text-violet-300">
                     V{grievance.policy_version_number}
                     {grievance.evidence_mode && grievance.evidence_mode !== 'standard'
                       ? ` · Evidence: ${grievance.evidence_mode}`
@@ -382,7 +382,7 @@ export function CitizenTrackingPage() {
             {supplementSuccess ? (
               <div
                 role="status"
-                className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+                className="mt-4 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-900 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200"
               >
                 {supplementSuccess}
               </div>
@@ -428,7 +428,7 @@ export function CitizenTrackingPage() {
                 <button
                   type="submit"
                   disabled={supplementBusy}
-                  className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-60"
+                  className="rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-60"
                 >
                   {supplementBusy ? 'Saving...' : 'Submit Missing Details'}
                 </button>
@@ -470,7 +470,7 @@ export function CitizenTrackingPage() {
             {disputeSuccess && (
               <div
                 role="status"
-                className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/50 dark:text-emerald-200"
+                className="mt-4 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-900 dark:border-indigo-500/45 dark:bg-indigo-950/50 dark:text-indigo-200"
               >
                 {disputeSuccess}
               </div>
@@ -553,7 +553,7 @@ export function CitizenTrackingPage() {
                         type="checkbox"
                         checked={disputeConfirmed}
                         onChange={(e) => setDisputeConfirmed(e.target.checked)}
-                        className="mt-0.5 rounded accent-[#0F766E]"
+                        className="mt-0.5 rounded accent-[#6554D0]"
                       />
                       <span>{t.tracking.disputeConfirmLabel}</span>
                     </label>
@@ -561,7 +561,7 @@ export function CitizenTrackingPage() {
                       <button
                         type="submit"
                         disabled={disputeBusy}
-                        className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-60"
+                        className="rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-60"
                       >
                         {disputeBusy ? t.tracking.disputeSubmittingBtn : t.tracking.disputeSubmitBtn}
                       </button>
@@ -586,7 +586,7 @@ export function CitizenTrackingPage() {
           <div className="grid gap-6 lg:grid-cols-2">
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
               <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <History className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+                <History className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
                   {t.tracking.timelineTitle}
                 </h3>
@@ -599,7 +599,7 @@ export function CitizenTrackingPage() {
                     <li key={`${entry.status}-${idx}`} className="relative">
                       <span
                         aria-hidden="true"
-                        className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#0F766E] dark:border-[#111C33]"
+                        className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#6554D0] dark:border-[#111C33]"
                       />
                       <div className="rounded-xl border border-slate-200/80 bg-[#F8F7F4] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -638,7 +638,7 @@ export function CitizenTrackingPage() {
                             {notif.channel}
                           </span>
                           {notif.event_type ? (
-                            <span className="rounded border border-teal-200 bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-medium text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
+                            <span className="rounded border border-violet-200 bg-violet-50 px-2 py-0.5 font-mono text-[10px] font-medium text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200">
                               {notif.event_type}
                             </span>
                           ) : null}
@@ -680,8 +680,8 @@ export function CitizenTrackingPage() {
             />
           ) : null}
 
-          <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs text-teal-950 dark:border-teal-800/50 dark:bg-teal-950/30 dark:text-teal-100">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+          <div className="flex items-start gap-2.5 rounded-2xl border border-violet-200 bg-violet-50/70 p-4 text-xs text-violet-950 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
             <span>{t.portalHeroes.citizenPrivacyNote}</span>
           </div>
 

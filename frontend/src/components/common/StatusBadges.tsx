@@ -1,35 +1,26 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Bot, Info, ShieldAlert, Sparkles } from 'lucide-react';
+import { Bot, Info, ShieldAlert, Sparkles } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { checkBackendHealth, isDemoPreviewEnabled } from '../../services/apiClient';
 import type { GrievanceStatus, RiskBand } from '../../types/grievance';
 
 const STATUS_STYLES: Record<GrievanceStatus, string> = {
-  DRAFT:
-    'bg-[#D8DCEB]/60 text-[#171B3D] border-[#818CF8]/30 dark:bg-[#171B3D] dark:text-[#D8DCEB] dark:border-[#A78BFA]/25',
-  SUBMITTED:
-    'bg-indigo-50 text-[#171B3D] border-[#818CF8]/45 dark:bg-[#1E2554] dark:text-[#D8DCEB] dark:border-[#818CF8]/45',
-  TRIAGED:
-    'bg-[#F5F3FF] text-[#4C1D95] border-[#A78BFA]/60 dark:bg-[#291F57] dark:text-[#E9D5FF] dark:border-[#A78BFA]/50',
-  ASSIGNED:
-    'bg-indigo-100/70 text-[#171B3D] border-[#818CF8]/50 dark:bg-[#1B2552] dark:text-[#C7D2FE] dark:border-[#818CF8]/45',
-  IN_PROGRESS:
-    'bg-[#EEF2FF] text-[#1E1B4B] border-[#818CF8]/60 dark:bg-[#1D285E] dark:text-[#E0E7FF] dark:border-[#818CF8]/55',
-  WAITING_FOR_CITIZEN:
-    'bg-amber-50 text-amber-900 border-amber-300/80 dark:bg-amber-950/55 dark:text-amber-200 dark:border-amber-600/50',
-  HUMAN_REVIEW:
-    'bg-rose-50 text-rose-900 border-rose-300/90 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-500/50',
-  RESOLVED:
-    'bg-emerald-50 text-emerald-900 border-emerald-300/80 dark:bg-emerald-950/55 dark:text-emerald-200 dark:border-emerald-600/50',
-  CLOSED:
-    'bg-slate-200/80 text-[#0B1026] border-slate-300 dark:bg-slate-800/80 dark:text-[#D8DCEB] dark:border-slate-700',
+  DRAFT: 'text-slate-600 dark:text-slate-400',
+  SUBMITTED: 'text-indigo-700 dark:text-indigo-300',
+  TRIAGED: 'text-violet-700 dark:text-violet-300',
+  ASSIGNED: 'text-indigo-800 dark:text-indigo-200',
+  IN_PROGRESS: 'text-violet-800 dark:text-violet-200',
+  WAITING_FOR_CITIZEN: 'text-violet-700 dark:text-violet-300',
+  HUMAN_REVIEW: 'text-violet-800 dark:text-violet-200',
+  RESOLVED: 'text-indigo-700 dark:text-indigo-300',
+  CLOSED: 'text-slate-600 dark:text-slate-400',
 };
 
 export function StatusChip({ status }: { status: GrievanceStatus }) {
   const { t } = useLanguage();
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-tight ${STATUS_STYLES[status]}`}
+      className={`inline-flex items-center text-xs font-semibold tracking-tight ${STATUS_STYLES[status]}`}
     >
       {t.statuses[status]}
     </span>
@@ -37,23 +28,18 @@ export function StatusChip({ status }: { status: GrievanceStatus }) {
 }
 
 const RISK_STYLES: Record<RiskBand, string> = {
-  LOW: 'bg-emerald-50 text-emerald-900 border-emerald-300/80 dark:bg-emerald-950/55 dark:text-emerald-200 dark:border-emerald-600/50',
-  MEDIUM:
-    'bg-amber-50 text-amber-900 border-amber-300/80 dark:bg-amber-950/55 dark:text-amber-200 dark:border-amber-600/50',
-  HIGH: 'bg-orange-50 text-orange-900 border-orange-300/80 dark:bg-orange-950/55 dark:text-orange-200 dark:border-orange-500/50',
-  CRITICAL:
-    'bg-rose-50 text-rose-900 border-rose-400/80 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-500/60',
+  LOW: 'text-indigo-700 dark:text-indigo-300',
+  MEDIUM: 'text-violet-700 dark:text-violet-300',
+  HIGH: 'text-violet-800 dark:text-violet-200',
+  CRITICAL: 'font-bold text-violet-900 dark:text-violet-100',
 };
 
 export function RiskBadge({ band }: { band: RiskBand }) {
   const { t } = useLanguage();
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${RISK_STYLES[band]}`}
+      className={`inline-flex items-center text-xs font-semibold ${RISK_STYLES[band]}`}
     >
-      {band === 'CRITICAL' || band === 'HIGH' ? (
-        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-      ) : null}
       {t.riskBands[band]}
     </span>
   );
@@ -75,20 +61,20 @@ export function SlaStateBadge({
 
   if (isOverdue) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/70 bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-rose-900 dark:border-rose-400/55 dark:bg-rose-950/75 dark:text-rose-200">
+      <span className="inline-flex items-center text-[11px] font-bold uppercase tracking-wide text-violet-900 dark:text-violet-100">
         OVERDUE ({Math.abs(remainingHours!).toFixed(1)}h)
       </span>
     );
   }
   if (isApproaching) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/70 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/60 dark:text-amber-200">
+      <span className="inline-flex items-center text-[11px] font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-200">
         APPROACHING DEADLINE
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/70 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-900 dark:border-emerald-400/45 dark:bg-emerald-950/55 dark:text-emerald-200">
+    <span className="inline-flex items-center text-[11px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
       WITHIN SLA
     </span>
   );

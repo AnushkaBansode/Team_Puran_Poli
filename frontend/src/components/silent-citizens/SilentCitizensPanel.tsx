@@ -168,7 +168,7 @@ export function SilentCitizensPanel({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <BellRing className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+            <BellRing className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
             <h2 className="text-base font-bold text-[#0F172A] dark:text-white">{copy.title}</h2>
           </div>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{copy.subtitle}</p>
@@ -190,7 +190,7 @@ export function SilentCitizensPanel({
               type="button"
               disabled={sweeping}
               onClick={() => void handleRunSweep()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6554D0] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-60"
             >
               {sweeping ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -206,7 +206,7 @@ export function SilentCitizensPanel({
       {sweepSummary ? (
         <div
           role="status"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-900 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="font-bold">{copy.sweepSummaryPrefix}</span>
@@ -253,7 +253,7 @@ export function SilentCitizensPanel({
         </div>
         <div className="rounded-xl border border-slate-200 bg-[#F8F7F4] px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
           <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{copy.kpiReminders}</p>
-          <p className="mt-1 text-lg font-bold text-[#0F766E] dark:text-teal-300">{kpis.reminders}</p>
+          <p className="mt-1 text-lg font-bold text-[#6554D0] dark:text-violet-300">{kpis.reminders}</p>
         </div>
         <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2.5 dark:border-rose-900/50 dark:bg-rose-950/30">
           <p className="text-[11px] font-semibold text-rose-800 dark:text-rose-300">{copy.kpiProlonged}</p>
@@ -331,7 +331,7 @@ export function SilentCitizensPanel({
         </div>
       ) : loading ? (
         <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-          <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#0F766E]" aria-hidden="true" />
+          <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#6554D0]" aria-hidden="true" />
         </div>
       ) : filteredCases.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-[#F8F7F4] px-4 py-8 text-center text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
@@ -363,7 +363,7 @@ export function SilentCitizensPanel({
                       isProlonged ? 'bg-rose-50/45 dark:bg-rose-950/15' : undefined
                     }
                   >
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-bold text-[#0F766E] dark:text-teal-300">
+                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-bold text-[#6554D0] dark:text-violet-300">
                       {item.public_reference}
                     </td>
                     <td className="px-3.5 py-2.5">

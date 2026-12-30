@@ -44,7 +44,7 @@ export function DisputeStatusBadge({ status }: { status: string }) {
   const norm = status.toUpperCase();
   const styles =
     norm === 'APPROVED'
-      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-600/50 dark:bg-emerald-950/45 dark:text-emerald-200'
+      ? 'border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-600/50 dark:bg-indigo-950/45 dark:text-indigo-200'
       : norm === 'REJECTED'
         ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-200'
         : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-950/45 dark:text-amber-200';
@@ -82,12 +82,12 @@ export function EscalationOverviewStrip({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+        <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <RotateCcw className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+            <RotateCcw className="h-3.5 w-3.5 text-[#6554D0]" aria-hidden="true" />
             <span>Reopened Cases</span>
           </p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-[#0F766E] dark:text-teal-300">
+          <p className="mt-1 text-xl font-bold tabular-nums text-[#6554D0] dark:text-violet-300">
             {overview.reopened_count}
           </p>
         </div>
@@ -150,7 +150,7 @@ export function EscalationHistorySection({
       className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4 dark:border-slate-800 dark:bg-[#111C33]"
     >
       <div className="flex items-center gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-        <GitBranch className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+        <GitBranch className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
         <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">{title}</h3>
       </div>
 
@@ -196,7 +196,7 @@ export function EscalationHistorySection({
               className="rounded-xl border border-slate-200/90 bg-[#F8F7F4] p-3.5 text-xs space-y-1.5 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F766E] dark:text-teal-300">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#6554D0] dark:text-violet-300">
                   <span>{formatEscalationLevel(ev.from_level)}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{formatEscalationLevel(ev.to_level)}</span>
@@ -296,7 +296,7 @@ export function PendingDisputesReviewPanel({
           role={feedback.type === 'err' ? 'alert' : 'status'}
           className={`rounded-lg px-3 py-2 text-xs font-semibold ${
             feedback.type === 'ok'
-              ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+              ? 'bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200'
               : 'bg-rose-50 text-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
           }`}
         >
@@ -323,7 +323,7 @@ export function PendingDisputesReviewPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       <Link
                         to={`/officer/grievance-details/${encodeURIComponent(refLabel)}`}
-                        className="font-mono text-xs font-bold text-[#0F766E] hover:underline dark:text-teal-300"
+                        className="font-mono text-xs font-bold text-[#6554D0] hover:underline dark:text-violet-300"
                       >
                         {refLabel}
                       </Link>
@@ -374,7 +374,7 @@ export function PendingDisputesReviewPanel({
                             [d.dispute_id]: e.target.checked,
                           }))
                         }
-                        className="rounded accent-[#0F766E]"
+                        className="rounded accent-[#6554D0]"
                       />
                       <span>Allow policy window/limit exception (Human Reviewer / District Admin only)</span>
                     </label>
@@ -384,7 +384,7 @@ export function PendingDisputesReviewPanel({
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDecision(d, 'approve')}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Approve & Reopen</span>

@@ -288,7 +288,7 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
 
     renderAt('/');
     expect(screen.queryByRole('button', { name: /^continue as citizen$/i })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'citizen@nanded.example.in' },
     });
     fireEvent.change(screen.getByLabelText(/^password$/i), {
@@ -1015,7 +1015,7 @@ describe('Layer 3.9 Frontend Intake Workflow Integration', () => {
     fireEvent.change(screen.getByLabelText(/select portal role/i), {
       target: { value: 'DEPARTMENT_OFFICER' },
     });
-    fireEvent.change(screen.getByLabelText(/email address \/ staff actor id/i), {
+    fireEvent.change(screen.getByLabelText(/email address \/ username/i), {
       target: { value: 'officer_nanded' },
     });
     fireEvent.change(screen.getByLabelText(/^password$/i), {

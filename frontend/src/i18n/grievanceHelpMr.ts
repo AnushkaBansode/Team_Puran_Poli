@@ -3,8 +3,8 @@ import type { GrievanceHelpDictionary } from './grievanceHelpEn';
 export const grievanceHelpMr: GrievanceHelpDictionary = {
   pageTitle: 'तक्रार नोंदणी मदत आणि मार्गदर्शक',
   pageSubtitle:
-    'MASTERmind AI वर नागरी तक्रार नोंदवण्यापूर्वी जाणून घेण्याची सोपी व व्यावहारिक माहिती.',
-  backToHome: 'लॉगिन पृष्ठावर परत जा',
+    'MasterMind AI वर नागरी तक्रार नोंदवण्यापूर्वी जाणून घेण्याची सोपी व व्यावहारिक माहिती.',
+  backToHome: 'मागे',
   startSubmissionCta: 'तक्रार नोंदणी सुरू करा',
   startSubmissionNote:
     'टीप: अद्याप सत्र सुरू केले नसल्यास, प्रथम साइन-इन पृष्ठावर "नागरिक म्हणून पुढे जा" निवडा आणि नंतर तक्रार नोंदणी उघडा.',
@@ -105,7 +105,7 @@ export const grievanceHelpMr: GrievanceHelpDictionary = {
         '"तक्रार तपासा" पृष्ठावर GRV क्रमांक वापरून स्थिती, कारणे व वेळेची माहिती पहा.',
     },
   ],
-  processingHeading: 'क. MASTERmind AI तुमची तक्रार कशी हाताळते',
+  processingHeading: 'क. MasterMind AI तुमची तक्रार कशी हाताळते',
   processingSubtitle:
     'तुमच्या तक्रारीवर कार्यप्रवाहात खालील टप्पे कार्य करतात (संवेदनशील प्रकरणे AI स्वतः बंद करत नाही):',
   processingItems: [

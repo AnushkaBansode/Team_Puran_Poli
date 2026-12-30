@@ -57,12 +57,12 @@ export function OfflineStatusIndicator({
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${
               isOnline
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-700/60 dark:bg-indigo-950/40 dark:text-indigo-200'
                 : 'border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-600 dark:bg-amber-900/50 dark:text-amber-100'
             }`}
           >
             {isOnline ? (
-              <Wifi className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-300" aria-hidden="true" />
+              <Wifi className="h-3.5 w-3.5 text-[#6554D0] dark:text-indigo-300" aria-hidden="true" />
             ) : (
               <CloudOff className="h-3.5 w-3.5 text-amber-700 dark:text-amber-300" aria-hidden="true" />
             )}
@@ -99,7 +99,7 @@ export function OfflineStatusIndicator({
               type="button"
               disabled={syncing}
               onClick={onSyncNow}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1 font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6554D0] px-3 py-1 font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-60"
             >
               {syncing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -115,7 +115,7 @@ export function OfflineStatusIndicator({
       {lastSyncMessage ? (
         <div
           role="status"
-          className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="mt-2.5 flex items-center gap-2 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 font-medium text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
         >
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{lastSyncMessage}</span>
