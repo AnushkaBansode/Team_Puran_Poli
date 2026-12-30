@@ -56,6 +56,12 @@ from app.schemas.policy_models import (
 )
 from app.services.audit_service import write_audit_event
 from app.services.cache_service import invalidate_master_cache
+from app.services.input_security_service import (
+    InputSecurityAssessment,
+    SecuritySource,
+    inspect_untrusted_input,
+    record_security_audit_event,
+)
 from app.services.notification_service import emit_department_assignment_notification, send_mock_notification
 
 _COMPLETED_GRIEVANCE_STATUSES = frozenset({"RESOLVED", "CLOSED"})
@@ -501,6 +507,29 @@ def parse_escalation_hours_pair(raw: str | None) -> tuple[float, float] | None:
         return (sup_h, sen_h) if sup_h > 0 and sen_h > 0 else None
     except Exception:
         return None
+
+
+def sanitize_untrusted_answers(
+    answers: dict[str, Any] | None,
+    *,
+    source: SecuritySource = "CONFIRMATION_DRAFT",
+) -> tuple[dict[str, Any] | None, list[InputSecurityAssessment]]:
+    """Screen string values in dynamic policy answers through Extension 02 guard."""
+    if answers is None:
+        return None, []
+    sanitized: dict[str, Any] = {}
+    assessments: list[InputSecurityAssessment] = []
+    for k, v in answers.items():
+        if isinstance(v, str):
+            sec = inspect_untrusted_input(v, source=source)
+            if sec.adversarial_detected:
+                assessments.append(sec)
+                sanitized[k] = sec.sanitized_text.strip() if sec.preserved_genuine_content else ""
+            else:
+                sanitized[k] = v
+        else:
+            sanitized[k] = v
+    return sanitized, assessments
 
 
 def validate_dynamic_answers(
@@ -1671,7 +1700,8 @@ def supplement_grievance_missing_fields(
     except Exception:
         merged_answers = {}
 
-    for k, v in (answers or {}).items():
+    sanitized_incoming, sec_assessments = sanitize_untrusted_answers(answers, source="CONFIRMATION_DRAFT")
+    for k, v in (sanitized_incoming or {}).items():
         if v is not None:
             merged_answers[str(k).strip()] = v
 
@@ -1730,6 +1760,17 @@ def supplement_grievance_missing_fields(
         output_ref=f"remaining_missing={len(remaining_missing)}",
         result="SUCCESS",
     )
+    for sec_ev in sec_assessments:
+        record_security_audit_event(
+            db,
+            assessment=sec_ev,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            entity_type="grievance",
+            entity_id=grievance.grievance_id,
+            agent_name="supplement_policy_security_guard",
+            output_ref=grievance.public_reference,
+        )
     db.commit()
     db.refresh(grievance)
     return grievance

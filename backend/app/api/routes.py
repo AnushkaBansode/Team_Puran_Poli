@@ -111,6 +111,10 @@ from app.services.grievance_service import (
     record_human_review_decision_tx,
     update_grievance_status,
 )
+from app.services.input_security_service import (
+    inspect_untrusted_input,
+    record_security_audit_event,
+)
 from app.services.llm_client import get_ai_telemetry_snapshot
 from app.services.notification_service import (
     list_authorized_notifications,
@@ -296,7 +300,11 @@ def _serialize_grievances_batch(
                         from_status=r.from_status,
                         to_status=r.to_status,
                         actor_type=r.actor_type,
-                        actor_id=r.actor_id,
+                        actor_id=(
+                            "Identity Masked (Policy Protected)"
+                            if (should_mask and r.actor_type == "CITIZEN")
+                            else r.actor_id
+                        ),
                         note=redact_sensitive_text(should_mask, r.note),
                         created_at=r.created_at,
                     )
@@ -2066,14 +2074,29 @@ def query_rag_precedents(
 ) -> list[dict[str, object]]:
     """Retrieve local TF-IDF ChromaDB advisory precedents with strict citizen privacy filtering."""
     active_settings = _resolve_runtime_settings(request)
+    query_sec = inspect_untrusted_input(query, source="CITIZEN_TEXT")
+    safe_query = query_sec.sanitized_text.strip() or query
+    if query_sec.adversarial_detected:
+        record_security_audit_event(
+            db,
+            assessment=query_sec,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            entity_type="rag_query",
+            entity_id=actor.session_id or actor.actor_id,
+            agent_name="rag_security_guard",
+            output_ref="QUERY_SANITIZED",
+        )
     items = retrieve_historical_precedents(
-        query_text=query,
+        query_text=safe_query,
         db=db,
         category_id=category_id,
         top_k=top_k,
         redact_for_citizen=(actor.actor_type == "CITIZEN"),
         persist_directory=active_settings.chroma_persist_directory,
     )
+    if query_sec.adversarial_detected or any(item.injection_filtered for item in items):
+        db.commit()
     return [item.model_dump() for item in items]
 
 

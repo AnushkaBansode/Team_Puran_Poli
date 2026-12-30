@@ -1,6 +1,7 @@
 import { Bot, Shield, User } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { AuditEvent } from '../../types/grievance';
+import { getAuditResultBadgeClasses } from '../security/SecurityWarningPanel';
 
 export function AuditTrailTimeline({ events }: { events: AuditEvent[] }) {
   const { t } = useLanguage();
@@ -32,6 +33,13 @@ export function AuditTrailTimeline({ events }: { events: AuditEvent[] }) {
                     <span>{evt.action}</span>
                     <span className="rounded border border-[#818CF8]/30 bg-[#F5F3FF] px-1.5 py-0.5 font-mono text-[10px] text-[#171B3D] dark:border-[#A78BFA]/25 dark:bg-[#171B3D] dark:text-[#D8DCEB]">
                       {evt.actor_type}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${getAuditResultBadgeClasses(
+                        evt.result
+                      )}`}
+                    >
+                      {evt.result}
                     </span>
                   </div>
                   <span className="text-[11px] text-[#171B3D]/60 dark:text-[#D8DCEB]/70">
