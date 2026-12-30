@@ -590,3 +590,30 @@ export function createDepartmentTaskApiProvider(
     },
   };
 }
+
+/**
+ * Narrow, read-only citizen provider exposing ONLY GET /citizen-progress.
+ * Prevents citizen pages from referencing staff task mutation helpers.
+ */
+export function createCitizenTaskProgressProvider(): Pick<
+  DepartmentTaskDataProvider,
+  'getCitizenProgress'
+> {
+  return {
+    async getCitizenProgress(
+      idOrRef: string,
+      signal?: AbortSignal
+    ): Promise<CitizenGrievanceTaskProgressOut> {
+      const data = await apiRequest<unknown>(
+        DEPARTMENT_TASK_API_PATHS.citizenProgress(idOrRef),
+        {
+          method: 'GET',
+          requiresAuth: true,
+          authRole: 'CITIZEN',
+          signal,
+        }
+      );
+      return assertCitizenProgressOut(data);
+    },
+  };
+}

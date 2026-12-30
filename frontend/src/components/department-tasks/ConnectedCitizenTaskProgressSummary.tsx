@@ -15,7 +15,7 @@ import { CitizenTaskProgressSummary } from './CitizenTaskProgressSummary';
 export interface ConnectedCitizenTaskProgressSummaryProps {
   grievanceIdOrRef: string;
   grievanceStatus?: string;
-  provider: DepartmentTaskDataProvider;
+  provider: Pick<DepartmentTaskDataProvider, 'getCitizenProgress'>;
 }
 
 /**
