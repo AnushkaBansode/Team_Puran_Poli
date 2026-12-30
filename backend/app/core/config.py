@@ -76,6 +76,11 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_evidence_bucket: str = ""
+    evidence_storage_backend: Literal["local", "supabase"] = "local"
+    evidence_require_durable_storage: bool = False
+    evidence_storage_dir: str | None = None
     chroma_persist_directory: str = "./data/chroma"
     sla_model_path: str = "./data/models/sla_breach_model_v1.joblib"
     auto_build_local_artifacts: bool | None = None

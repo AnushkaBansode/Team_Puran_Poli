@@ -30,6 +30,7 @@ import {
   PrecedentEvidenceList,
 } from '../components/explainability/ExplainabilityWidgets';
 import { SlaRiskCard } from '../components/sla/SlaRiskCard';
+import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
 import { Breadcrumbs, EmptyState, LoadingSkeleton, UnavailableBanner } from '../components/ui';
 
 const PREVIEW_REFERENCES = ['GRV-PREVIEW-001', 'GRV-PREVIEW-002', 'GRV-PREVIEW-003'];
@@ -653,6 +654,11 @@ export function CitizenTrackingPage() {
             disputes={grievance.disputes}
             events={grievance.escalation_events}
             title={t.tracking.disputeHistoryTitle}
+          />
+
+          <CitizenEvidenceUpload
+            mode="track"
+            grievanceIdOrRef={grievance.public_reference || grievance.grievance_id}
           />
 
           <ExplainabilityPanel data={grievance.explainability} />

@@ -138,7 +138,8 @@ describe('MASTERmind AI Five Role-Based Government Portals', () => {
     dashView.unmount();
 
     const intakeView = renderAt('/citizen/register-grievance');
-    expect(screen.getByText(/document & image attachment storage is not yet enabled/i)).toBeInTheDocument();
+    expect(screen.getByText(/Original Issue Photograph \(BEFORE Evidence\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Select Photo/i })).toBeInTheDocument();
     intakeView.unmount();
 
     vi.stubEnv('VITE_DEMO_PREVIEW_MODE', 'false');
