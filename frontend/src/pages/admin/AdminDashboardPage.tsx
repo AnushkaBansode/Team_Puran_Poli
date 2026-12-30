@@ -41,6 +41,7 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import { PromiseMonitoringPanel } from '../../components/promises/PromiseMonitoringPanel';
 import {
   Breadcrumbs,
   ChartCard,
@@ -1433,6 +1434,13 @@ export function AdminDashboardPage() {
               )}
             </section>
           </div>
+
+          <PromiseMonitoringPanel
+            scope="district"
+            authRole="SUPERVISOR"
+            canRunSweep={isDistrictAdmin}
+            canCancel={isDistrictAdmin}
+          />
         </>
       )}
     </div>

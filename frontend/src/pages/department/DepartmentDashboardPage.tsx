@@ -38,6 +38,7 @@ import {
   EscalationOverviewStrip,
   PendingDisputesReviewPanel,
 } from '../../components/escalation/Extension07Widgets';
+import { PromiseMonitoringPanel } from '../../components/promises/PromiseMonitoringPanel';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -907,6 +908,13 @@ export function DepartmentDashboardPage() {
               </section>
             </div>
           </div>
+
+          <PromiseMonitoringPanel
+            scope="department"
+            departmentId={lockedDeptId || selectedDeptId || undefined}
+            authRole={getEffectiveStaffRole(['SUPERVISOR', 'OFFICER'])}
+            canCancel={Boolean(supervisorSession)}
+          />
         </>
       ) : activeView === 'grievances' ? (
         <section className="space-y-4">

@@ -48,6 +48,7 @@ import {
   PrecedentEvidenceList,
 } from '../../components/explainability/ExplainabilityWidgets';
 import { SlaRiskCard } from '../../components/sla/SlaRiskCard';
+import { PromiseListPanel } from '../../components/promises/PromiseListPanel';
 import { FieldVerificationPanel } from '../../components/field-verification/FieldVerificationPanel';
 import type { ResolutionGateEvaluation } from '../../types/fieldVerification';
 import {
@@ -523,6 +524,13 @@ export function OfficerGrievanceDetailPage() {
             </div>
             <SlaRiskCard prediction={item.sla_prediction} />
           </section>
+
+          <PromiseListPanel
+            grievanceId={item.grievance_id}
+            grievanceRef={item.public_reference}
+            mode="officer"
+            authRole={activeStaffRole}
+          />
 
           {item.disputes && item.disputes.some((d) => d.status === 'PENDING') && (
             <PendingDisputesReviewPanel
