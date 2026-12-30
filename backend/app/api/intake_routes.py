@@ -44,6 +44,12 @@ from app.schemas.intake_models import (
     WorkflowStepTraceOut,
 )
 from app.services.audit_service import write_audit_event
+from app.services.input_security_service import (
+    SecurityWarningOut,
+    inspect_untrusted_input,
+    merge_security_warnings,
+    record_security_audit_event,
+)
 from app.services.intake_session_service import (
     IntakeLeaseHeartbeat,
     IntakeLeaseLostError,
@@ -202,6 +208,19 @@ def _sanitize_workflow_trace(
     return items
 
 
+def _coerce_security_warnings(raw_warnings: Any) -> list[SecurityWarningOut]:
+    items: list[SecurityWarningOut] = []
+    for entry in raw_warnings or []:
+        if isinstance(entry, SecurityWarningOut):
+            items.append(entry)
+        elif isinstance(entry, dict):
+            try:
+                items.append(SecurityWarningOut.model_validate(entry))
+            except Exception:
+                continue
+    return items
+
+
 def _serialize_draft_response(
     *,
     session_row: IntakeSession,
@@ -210,6 +229,8 @@ def _serialize_draft_response(
 ) -> IntakeDraftResponse:
     sensitive = bool(state.get("sensitive", session_row.sensitive))
     identity_hiding = bool(state.get("identity_hiding", session_row.identity_hiding))
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     raw_lang = state.get("detected_language") or state.get("language_hint") or session_row.language_hint
     lang: SupportedLanguage = raw_lang if raw_lang in ("en", "mr", "hi") else "en"
 
@@ -231,9 +252,14 @@ def _serialize_draft_response(
     missing = [str(m) for m in (state.get("missing_information") or state.get("missing_fields") or [])]
     description = str(state.get("grievance_description") or state.get("description") or "")
     normalised_text = str(state.get("normalised_text") or "")
+    raw_original_text = str(state.get("original_text") or "")
+    raw_transcript = state.get("transcript")
     if sensitive or identity_hiding:
-        normalised_text = mask_pii_text(normalised_text, sensitive=False, identity_hiding=False)
-        description = mask_pii_text(description, sensitive=False, identity_hiding=False)
+        normalised_text = redact_sensitive_text(True, normalised_text)
+        description = redact_sensitive_text(True, description)
+        raw_original_text = redact_sensitive_text(True, raw_original_text)
+        if raw_transcript is not None:
+            raw_transcript = redact_sensitive_text(True, str(raw_transcript))
 
     conf = float(
         state.get("classification_confidence")
@@ -283,9 +309,9 @@ def _serialize_draft_response(
         language=lang,
         is_code_mixed=bool(state.get("is_code_mixed", False)),
         detected_languages=list(state.get("detected_languages") or [lang]),
-        original_text=str(state.get("original_text") or ""),
+        original_text=raw_original_text,
         normalised_text=normalised_text,
-        transcript=state.get("transcript"),
+        transcript=raw_transcript,
         draft=draft,
         confidence=round(conf, 4),
         requires_confirmation=(session_row.status != "SUBMITTED"),
@@ -300,12 +326,14 @@ def _serialize_draft_response(
             sensitive=sensitive,
             identity_hiding=identity_hiding,
         ),
-        langsmith_trace_url=None if (sensitive or identity_hiding) else trace_url,
+        langsmith_trace_url=None if (sensitive or identity_hiding or adversarial_detected) else trace_url,
         simulated_notification=(
             "[SIMULATED | CLARIFICATION_REQUESTED | TO:CITIZEN] Additional details requested before submission."
             if bool(state.get("clarification_required", False))
             else None
         ),
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
     )
 
 
@@ -360,8 +388,17 @@ def _serialize_confirm_response(
     ).all()
 
     should_mask = grievance.identity_hiding
+    mask_protected_text = grievance.identity_hiding or grievance.sensitive
+    adversarial_detected = bool(state.get("adversarial_detected", False))
+    security_warnings = _coerce_security_warnings(state.get("security_warnings"))
     safe_taluka = redact_sensitive_text(should_mask, grievance.broad_location_taluka)
     safe_locality = redact_sensitive_text(should_mask, grievance.broad_location_locality)
+    safe_original_text = redact_sensitive_text(mask_protected_text, grievance.original_text)
+    safe_normalised_text = redact_sensitive_text(mask_protected_text, grievance.normalised_text)
+    safe_description = redact_sensitive_text(
+        mask_protected_text,
+        str(state.get("grievance_description") or grievance.normalised_text),
+    )
     reason_codes = json.loads(grievance.policy_reason_codes_json)
 
     cat_label = (
@@ -388,9 +425,9 @@ def _serialize_confirm_response(
         public_reference=grievance.public_reference,
         request_id=session_row.request_id,
         language=lang_val,
-        original_text=grievance.original_text,
-        normalised_text=grievance.normalised_text,
-        description=str(state.get("grievance_description") or grievance.normalised_text),
+        original_text=safe_original_text,
+        normalised_text=safe_normalised_text,
+        description=safe_description,
         category_id=grievance.category_id,
         category_label=cat_label,
         subcategory_label=category.subcategory if category is not None else "",
@@ -474,13 +511,13 @@ def _serialize_confirm_response(
             sensitive=grievance.sensitive,
             identity_hiding=grievance.identity_hiding,
         ),
-        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding) else trace_url,
+        langsmith_trace_url=None if (grievance.sensitive or grievance.identity_hiding or adversarial_detected) else trace_url,
         status_history=[
             {
                 "status": r.to_status,
                 "timestamp": r.created_at.isoformat(),
                 "actor_type": r.actor_type,
-                "note": r.note,
+                "note": redact_sensitive_text(should_mask, r.note),
             }
             for r in history_rows
         ],
@@ -506,6 +543,8 @@ def _serialize_confirm_response(
             }
             for a in audit_rows
         ],
+        adversarial_detected=adversarial_detected,
+        security_warnings=security_warnings,
         policy_version_number=int(grievance.policy_version_number or 1),
         answers=(
             {
@@ -541,6 +580,10 @@ def _run_intake_workflow(
             detail="Complaint text must contain at least 3 non-whitespace characters.",
         )
 
+    # Pre-screen untrusted citizen/voice text BEFORE creating external LangSmith trace or calling LLM
+    input_sec_source = "VOICE_TRANSCRIPT" if intake_mode == "voice" else "CITIZEN_TEXT"
+    pre_sec = inspect_untrusted_input(cleaned_text, source=input_sec_source)
+
     session_mode: Any = "voice" if intake_mode == "voice" else "text"
     # Scope 1 (short DB write + read): create IntakeSession and preload categories, then release DB connection
     session_row = create_intake_session(
@@ -566,6 +609,11 @@ def _run_intake_workflow(
         transcript=transcript,
         external_tracing_enabled=False,
     )
+    if pre_sec.adversarial_detected:
+        initial_state["adversarial_detected"] = True
+        initial_state["security_reason_codes"] = list(pre_sec.reason_codes)
+        initial_state["security_warnings"] = merge_security_warnings([], pre_sec.to_warning_dict())
+        initial_state["sanitized_input_text"] = pre_sec.sanitized_text
 
     # Scope 2 (external LLM / LangSmith network calls): DB session stays closed until policy persistence
     active_tracer = trace_manager or LangSmithTraceManager(app_settings=app_settings)
@@ -604,6 +652,49 @@ def _run_intake_workflow(
 
     # Scope 3 (short DB write + response serialization): persist audit & sync session cleanly
     try:
+        if pre_sec.adversarial_detected:
+            record_security_audit_event(
+                db,
+                assessment=pre_sec,
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id,
+                entity_type="intake_session",
+                entity_id=request_id,
+                agent_name="intake_security_guard",
+                output_ref=str(state_values.get("status") or "INITIALIZED"),
+            )
+        # Also audit any unexpected directives sanitized from LLM outputs
+        for w in state_values.get("security_warnings") or []:
+            if isinstance(w, dict) and w.get("source") == "LLM_OUTPUT" and w.get("reason_codes"):
+                w_codes = ",".join(str(c) for c in w.get("reason_codes") or [])
+                llm_ref = f"llm_output:{request_id}:{w_codes}"[:128]
+                exists_llm = db.scalar(
+                    select(AuditEvent).where(
+                        AuditEvent.action == "LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        AuditEvent.entity_id == request_id,
+                        AuditEvent.input_ref == llm_ref,
+                    )
+                )
+                if exists_llm is None:
+                    write_audit_event(
+                        db,
+                        actor_type="AI_SYSTEM",
+                        actor_id="llm_output_guard",
+                        agent_name="llm_output_guard",
+                        model_version="ext02-deterministic-guard-v1",
+                        action="LLM_OUTPUT_DIRECTIVE_SANITIZED",
+                        entity_type="intake_session",
+                        entity_id=request_id,
+                        confidence=None,
+                        reasoning_summary=(
+                            f"Sanitized unexpected directive(s) from LLM_OUTPUT (reasons={w_codes}). "
+                            "Backend authorization and Category Master rules remained enforced."
+                        ),
+                        policy_rule="EXT02_LLM_OUTPUT_GUARD",
+                        input_ref=llm_ref,
+                        output_ref="DIRECTIVE_NEUTRALIZED",
+                        result="BLOCKED",
+                    )
         write_audit_event(
             db,
             actor_type=actor.actor_type,
@@ -962,6 +1053,9 @@ def submit_intake_clarification(
         else None
     )
 
+    # Pre-screen clarification reply before tracing or invoking LangGraph
+    clarify_sec = inspect_untrusted_input(payload.response_text, source="CLARIFICATION_RESPONSE")
+
     # Scope 1 (short locked DB transaction): verify ownership, reject stale/concurrent turns, and claim fenced lease
     grant = acquire_intake_clarification_lease(
         db,
@@ -1030,6 +1124,17 @@ def submit_intake_clarification(
 
         # Scope 3 (short locked DB write): verify exact lease_token ownership and commit synced state
         def _write_clarify_audit(audit_db: Session) -> None:
+            if clarify_sec.adversarial_detected:
+                record_security_audit_event(
+                    audit_db,
+                    assessment=clarify_sec,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    entity_type="intake_session",
+                    entity_id=request_id,
+                    agent_name="clarification_security_guard",
+                    output_ref=str(state_values.get("status") or "CLARIFICATION_APPLIED"),
+                )
             write_audit_event(
                 audit_db,
                 actor_type=actor.actor_type,

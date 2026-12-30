@@ -37,7 +37,7 @@ from app.services.notification_service import (
     emit_department_assignment_notification,
     send_mock_notification,
 )
-from app.services.live_policy_service import evaluate_effective_category_policy
+from app.services.live_policy_service import evaluate_effective_category_policy, sanitize_untrusted_answers
 from app.services.policy_service import redact_sensitive_text
 
 ALLOWED_STATUS_TRANSITIONS: dict[str, set[str]] = {
@@ -120,15 +120,16 @@ def create_confirmed_grievance(
         if existing is not None:
             return existing
 
+    sanitized_answers, _ans_sec = sanitize_untrusted_answers(answers, source="CONFIRMATION_DRAFT")
     policy, missing_items = evaluate_effective_category_policy(
         db,
         category_id=category_id,
         taluka=broad_location_taluka,
         confidence=confidence,
-        answers=answers,
+        answers=sanitized_answers,
         app_settings=app_settings,
     )
-    if answers is not None and missing_items:
+    if sanitized_answers is not None and missing_items:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=(
@@ -136,7 +137,7 @@ def create_confirmed_grievance(
                 f"({', '.join(str(m.get('field_id') or '') for m in missing_items)})."
             ),
         )
-    clean_answers = {str(k).strip(): v for k, v in (answers or {}).items() if v is not None}
+    clean_answers = {str(k).strip(): v for k, v in (sanitized_answers or {}).items() if v is not None}
     now = datetime.now(timezone.utc)
     due_at = now + timedelta(days=policy.sla_days) if policy.sla_days else None
     initial_status = "HUMAN_REVIEW" if policy.human_review_required else "ASSIGNED"

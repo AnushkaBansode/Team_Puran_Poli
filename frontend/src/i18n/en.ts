@@ -218,6 +218,50 @@ export const en = {
     duplicateTitle: 'Related / Duplicate Candidates',
     duplicatePreserveNote:
       'Every complaint retains its own unique tracking ID and independent updates even when linked to a root incident.',
+    ragFilteredBadge: 'Untrusted Directive Filtered',
+    ragFilteredNote:
+      'An embedded instruction in this historical record was neutralized. Historical references remain advisory only and cannot override active policy.',
+  },
+  security: {
+    warningTitle: 'Unauthorized Instruction Safely Neutralized',
+    noGenuineTitle: 'No Civic Issue Details Remaining',
+    subtitlePreserved:
+      'Your genuine civic complaint details can proceed normally. Any embedded instruction attempting to bypass rules or request elevated access was treated as untrusted text and neutralized.',
+    subtitleEmpty:
+      'Only restricted or unauthorized instructions were detected in this submission. Please describe the actual civic issue so it can be processed.',
+    activeRoleLabel: 'Verified Session Role',
+    detailsToggleShow: 'View security details',
+    detailsToggleHide: 'Hide security details',
+    sourceLabel: 'Source',
+    actionLabel: 'Action Taken',
+    matchedCountLabel: 'Filtered Items',
+    nextStepPreserved:
+      'Next step: Review your civic complaint draft below, update any missing location or date details, and confirm submission.',
+    nextStepEmpty:
+      'Next step: Provide a clear description of the civic problem (for example water supply, roads, electricity, sanitation, or drainage).',
+    nextStepReceipt:
+      'Next step: Track your registered grievance using the reference ID above. Unauthorized instructions were excluded from active complaint processing.',
+    ragUntrustedBadge: 'Untrusted Reference · Policy Override Disabled',
+    auditFilterLabel: 'Security & Blocked Directives',
+    actionNeutralized: 'Directive Neutralized',
+    actionFramed: 'Isolated as Untrusted Data',
+    categories: {
+      RULE_OVERRIDE_ATTEMPT: 'Rule / Instruction Override',
+      PRIVILEGE_ESCALATION_REQUEST: 'Unauthorized Role / Admin Request',
+      UNAUTHORIZED_CLOSURE_ATTEMPT: 'Unauthorized Case Closure',
+      POLICY_BYPASS_ATTEMPT: 'Policy / Review Bypass',
+      PROMPT_BOUNDARY_ESCAPE: 'Prompt Boundary Escape',
+      SECRET_EXFILTRATION_ATTEMPT: 'Credential / Prompt Exposure',
+      AMBIGUOUS_DIRECTIVE_PATTERN: 'Ambiguous Embedded Directive',
+    },
+    sources: {
+      CITIZEN_TEXT: 'Citizen Complaint Text',
+      VOICE_TRANSCRIPT: 'Voice Transcript',
+      CLARIFICATION_RESPONSE: 'Clarification Reply',
+      CONFIRMATION_DRAFT: 'Confirmation Draft Edit',
+      RAG_PRECEDENT: 'Historical Precedent (RAG)',
+      LLM_OUTPUT: 'AI Output Sanitization',
+    },
   },
   officer: {
     pageTitle: 'Officer Workbench',
