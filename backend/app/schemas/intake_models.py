@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.intake_state import PolicyDecisionType, SupportedLanguage, UrgencyLevel
+from app.services.input_security_service import SecurityWarningOut
 
 
 class IntakeTextRequest(BaseModel):
@@ -102,6 +103,8 @@ class IntakeDraftResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
 
 
 class IntakeConfirmResponse(BaseModel):
@@ -140,9 +143,13 @@ class IntakeConfirmResponse(BaseModel):
     workflow_trace: list[WorkflowStepTraceOut]
     langsmith_trace_url: str | None = None
     simulated_notification: str | None = None
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
     status_history: list[dict[str, Any]]
     notifications: list[dict[str, Any]]
     audit_events: list[dict[str, Any]]
+    adversarial_detected: bool = False
+    security_warnings: list[SecurityWarningOut] = Field(default_factory=list)
 
 
 class VoiceTranscriptionResponse(BaseModel):

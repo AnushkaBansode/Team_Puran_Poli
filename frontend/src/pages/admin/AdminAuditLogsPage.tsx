@@ -9,6 +9,10 @@ import {
 import { grievanceService } from '../../services/grievanceService';
 import type { AuditEvent } from '../../types/grievance';
 import {
+  getAuditResultBadgeClasses,
+  isSecurityAuditAction,
+} from '../../components/security/SecurityWarningPanel';
+import {
   Breadcrumbs,
   DataTable,
   ErrorState,
@@ -60,6 +64,14 @@ export function AdminAuditLogsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return events.filter((e) => {
+      if (
+        actionGroup === 'SECURITY' &&
+        !isSecurityAuditAction(e.action) &&
+        e.result.toUpperCase() !== 'BLOCKED' &&
+        e.result.toUpperCase() !== 'DENIED'
+      ) {
+        return false;
+      }
       if (actionGroup === 'STAFF' && !e.action.includes('STAFF') && !e.action.includes('CITIZEN')) {
         return false;
       }
@@ -125,10 +137,12 @@ export function AdminAuditLogsPage() {
       key: 'reason',
       header: 'Structured Rationale & Rule',
       render: (r) => (
-        <div className="max-w-md space-y-1 text-xs">
-          <p className="text-slate-700 dark:text-slate-200">{r.reasoning_summary}</p>
+        <div className="min-w-0 max-w-sm space-y-1 text-xs">
+          <p className="break-words [overflow-wrap:anywhere] text-slate-700 dark:text-slate-200">
+            {r.reasoning_summary}
+          </p>
           {r.policy_rule && (
-            <span className="inline-block rounded border border-slate-200 bg-[#F8F7F4] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+            <span className="inline-block break-all rounded border border-slate-200 bg-[#F8F7F4] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
               {r.policy_rule}
             </span>
           )}
@@ -140,7 +154,11 @@ export function AdminAuditLogsPage() {
       header: 'Outcome',
       sortValue: (r) => r.result,
       render: (r) => (
-        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <span
+          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${getAuditResultBadgeClasses(
+            r.result
+          )}`}
+        >
           {r.result}
         </span>
       ),
@@ -184,6 +202,7 @@ export function AdminAuditLogsPage() {
             label="Event Category"
             value={actionGroup}
             options={[
+              { value: 'SECURITY', label: t.security.auditFilterLabel },
               { value: 'STAFF', label: 'Staff & User Accounts' },
               { value: 'ASSIGN', label: 'Assignment Changes' },
               { value: 'SLA', label: 'SLA & Escalations' },

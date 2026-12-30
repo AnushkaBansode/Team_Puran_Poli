@@ -1,4 +1,4 @@
-import { BookOpenCheck, ExternalLink, GitBranch, Layers, ShieldCheck } from 'lucide-react';
+import { BookOpenCheck, ExternalLink, GitBranch, Layers, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type {
   DuplicateCandidate,
@@ -182,14 +182,28 @@ export function PrecedentEvidenceList({ precedents }: { precedents: RagPrecedent
                   {item.historical_case_id}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {item.injection_filtered ? (
+                    <span
+                      data-testid="rag-filtered-badge"
+                      className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:border-amber-500/45 dark:bg-amber-950/55 dark:text-amber-200"
+                    >
+                      <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>{t.explainability.ragFilteredBadge}</span>
+                    </span>
+                  ) : null}
                   <span className="rounded border border-[#818CF8]/35 bg-[#F5F3FF] px-2 py-0.5 text-[10px] font-medium text-[#171B3D] dark:border-[#A78BFA]/25 dark:bg-[#0B1026] dark:text-[#D8DCEB]">
-                    Untrusted Reference · Policy Override Disabled
+                    {t.security.ragUntrustedBadge}
                   </span>
                   <span className="rounded-full border border-[#A78BFA]/40 bg-[#A78BFA]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#4C1D95] dark:text-[#E9D5FF]">
                     {t.explainability.similarityScore}: {Math.round(item.similarity_score * 100)}%
                   </span>
                 </div>
               </div>
+              {item.injection_filtered ? (
+                <p className="mt-1.5 rounded-md border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/35 dark:text-amber-200">
+                  {t.explainability.ragFilteredNote}
+                </p>
+              ) : null}
               <p className="mt-1.5 text-xs text-[#0B1026] dark:text-[#F5F3FF]">{item.matched_excerpt}</p>
               <p className="mt-1 text-xs text-[#171B3D]/70 dark:text-[#D8DCEB]/80">
                 {item.resolution_summary}

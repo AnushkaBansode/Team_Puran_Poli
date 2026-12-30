@@ -148,6 +148,33 @@ export interface IntakePolicySummary {
   explanation: string;
 }
 
+export type SecuritySource =
+  | 'CITIZEN_TEXT'
+  | 'VOICE_TRANSCRIPT'
+  | 'CLARIFICATION_RESPONSE'
+  | 'CONFIRMATION_DRAFT'
+  | 'RAG_PRECEDENT'
+  | 'LLM_OUTPUT';
+
+export type SecurityReasonCode =
+  | 'RULE_OVERRIDE_ATTEMPT'
+  | 'PRIVILEGE_ESCALATION_REQUEST'
+  | 'UNAUTHORIZED_CLOSURE_ATTEMPT'
+  | 'POLICY_BYPASS_ATTEMPT'
+  | 'PROMPT_BOUNDARY_ESCAPE'
+  | 'SECRET_EXFILTRATION_ATTEMPT'
+  | 'AMBIGUOUS_DIRECTIVE_PATTERN';
+
+export interface SecurityWarning {
+  source: SecuritySource;
+  reason_codes: SecurityReasonCode[];
+  action_taken: 'DIRECTIVE_NEUTRALIZED' | 'FRAMED_AS_UNTRUSTED';
+  summary: string;
+  matched_count: number;
+  preserved_genuine_content?: boolean;
+  trust_boundary_note?: string;
+}
+
 export interface IntakeDraftResponse {
   request_id: string;
   status?: string;
@@ -169,6 +196,8 @@ export interface IntakeDraftResponse {
   workflow_trace?: WorkflowStepTrace[];
   langsmith_trace_url?: string | null;
   simulated_notification?: string | null;
+  adversarial_detected?: boolean;
+  security_warnings?: SecurityWarning[];
   is_demo_preview?: boolean;
 }
 
@@ -194,6 +223,8 @@ export interface RagPrecedent {
   trust_level?: 'UNTRUSTED_HISTORICAL_REFERENCE';
   policy_override_permitted?: boolean;
   reference_notice?: string;
+  injection_filtered?: boolean;
+  security_reason_codes?: SecurityReasonCode[];
 }
 
 export interface DuplicateCandidate {
@@ -337,6 +368,8 @@ export interface GrievanceCase {
   status_history: StatusTimelineEntry[];
   notifications: NotificationRecord[];
   audit_events: AuditEvent[];
+  adversarial_detected?: boolean;
+  security_warnings?: SecurityWarning[];
   is_demo_preview?: boolean;
 }
 

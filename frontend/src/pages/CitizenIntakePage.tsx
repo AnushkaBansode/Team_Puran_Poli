@@ -13,7 +13,13 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NANDED_TALUKAS } from '../constants/nandedMedia';
-import { ApiError, getActiveIntakeRequestId, setActiveIntakeRequestId } from '../services/apiClient';
+import {
+  ApiError,
+  getActiveIntakeRequestId,
+  getAuthIdentity,
+  getCitizenPortalAuthRole,
+  setActiveIntakeRequestId,
+} from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
 import type {
   CategoryMasterRecord,
@@ -33,6 +39,7 @@ import {
   DuplicateClusterCard,
   PrecedentEvidenceList,
 } from '../components/explainability/ExplainabilityWidgets';
+import { SecurityWarningPanel } from '../components/security/SecurityWarningPanel';
 import { Breadcrumbs, FileUpload } from '../components/ui';
 
 type IntakeMode = 'text' | 'voice';
@@ -62,6 +69,34 @@ export function CitizenIntakePage() {
   const [gpsCoords, setGpsCoords] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [verifiedRole, setVerifiedRole] = useState<string | null>(null);
+
+  const shouldFetchVerifiedRole = Boolean(
+    draftResponse?.adversarial_detected ||
+      (draftResponse?.security_warnings && draftResponse.security_warnings.length > 0) ||
+      createdCase?.adversarial_detected ||
+      (createdCase?.security_warnings && createdCase.security_warnings.length > 0)
+  );
+
+  useEffect(() => {
+    if (!shouldFetchVerifiedRole) {
+      setVerifiedRole(null);
+      return;
+    }
+    let active = true;
+    getAuthIdentity(getCitizenPortalAuthRole())
+      .then((identity) => {
+        if (active && identity?.actor_type) {
+          setVerifiedRole(identity.actor_type);
+        }
+      })
+      .catch(() => {
+        if (active) setVerifiedRole(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldFetchVerifiedRole]);
 
   useEffect(() => {
     grievanceService
@@ -442,6 +477,15 @@ export function CitizenIntakePage() {
             </div>
           </div>
 
+          {draftResponse.adversarial_detected ||
+          (draftResponse.security_warnings && draftResponse.security_warnings.length > 0) ? (
+            <SecurityWarningPanel
+              warnings={draftResponse.security_warnings}
+              adversarialDetected={draftResponse.adversarial_detected}
+              verifiedRole={verifiedRole}
+            />
+          ) : null}
+
           {draftResponse.policy?.human_review_required ? (
             <div
               role="status"
@@ -815,6 +859,16 @@ export function CitizenIntakePage() {
               </button>
             </div>
           </section>
+
+          {createdCase.adversarial_detected ||
+          (createdCase.security_warnings && createdCase.security_warnings.length > 0) ? (
+            <SecurityWarningPanel
+              warnings={createdCase.security_warnings}
+              adversarialDetected={createdCase.adversarial_detected}
+              verifiedRole={verifiedRole}
+              stage="receipt"
+            />
+          ) : null}
 
           <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs text-teal-950 dark:border-teal-800/50 dark:bg-teal-950/30 dark:text-teal-100">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300" />

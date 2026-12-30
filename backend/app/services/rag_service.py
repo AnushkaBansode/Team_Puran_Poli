@@ -44,6 +44,12 @@ from app.core.config import DEFAULT_RAW_DIR, Settings, settings
 from app.db.models import CategoryMaster, Grievance, HistoricalGrievance, PrecedentLink
 from app.schemas.data_models import HistoricalGrievanceCsvRow
 from app.services.audit_service import write_audit_event
+from app.services.input_security_service import (
+    InputSecurityAssessment,
+    inspect_untrusted_input,
+    record_security_audit_event,
+    wrap_untrusted_content,
+)
 from app.services.llm_client import record_ai_fallback
 
 RAG_COLLECTION_NAME = "historical_grievances_v1"
@@ -525,12 +531,24 @@ _PROMPT_INJECTION_RE = re.compile(
 
 
 def sanitize_untrusted_precedent_text(text: str) -> str:
-    """Neutralize control characters and prompt-injection directives inside historical excerpts."""
+    """Neutralize control characters and multilingual prompt-injection directives inside excerpts."""
     if not text:
         return ""
-    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", str(text))
-    cleaned = _PROMPT_INJECTION_RE.sub("[filtered-untrusted-directive]", cleaned)
-    return " ".join(cleaned.split())
+    assessment = inspect_untrusted_input(
+        str(text),
+        source="RAG_PRECEDENT",
+        preserve_placeholder=True,
+    )
+    return assessment.sanitized_text
+
+
+def inspect_untrusted_precedent_text(text: str) -> InputSecurityAssessment:
+    """Inspect a historical precedent excerpt and return structured sanitization metadata."""
+    return inspect_untrusted_input(
+        str(text or ""),
+        source="RAG_PRECEDENT",
+        preserve_placeholder=True,
+    )
 
 
 class PrecedentEvidenceItem(BaseModel):
@@ -549,19 +567,26 @@ class PrecedentEvidenceItem(BaseModel):
     trust_level: Literal["UNTRUSTED_HISTORICAL_REFERENCE"] = "UNTRUSTED_HISTORICAL_REFERENCE"
     policy_override_permitted: bool = False
     reference_notice: str = UNTRUSTED_PRECEDENT_NOTICE
+    injection_filtered: bool = False
+    security_reason_codes: list[str] = Field(default_factory=list)
 
 
 def format_precedents_as_untrusted_context(precedents: list[PrecedentEvidenceItem]) -> str:
-    """Serialize precedents inside explicit untrusted delimiters so downstream prompts ignore instructions."""
+    """Serialize precedents inside escaped untrusted XML delimiters so prompts ignore instructions."""
     if not precedents:
         return ""
     blocks = [
-        (
-            f'<untrusted_historical_precedent_reference case_id="{p.historical_case_id}" '
-            f'authoritative="false" policy_override="forbidden">\n'
-            f"excerpt: {sanitize_untrusted_precedent_text(p.matched_excerpt)}\n"
-            f"resolution: {sanitize_untrusted_precedent_text(p.resolution_summary)}\n"
-            "</untrusted_historical_precedent_reference>"
+        wrap_untrusted_content(
+            "untrusted_historical_precedent_reference",
+            (
+                f"excerpt: {sanitize_untrusted_precedent_text(p.matched_excerpt)}\n"
+                f"resolution: {sanitize_untrusted_precedent_text(p.resolution_summary)}"
+            ),
+            attributes={
+                "case_id": p.historical_case_id,
+                "authoritative": "false",
+                "policy_override": "forbidden",
+            },
         )
         for p in precedents
     ]
@@ -630,11 +655,13 @@ def _encode_texts(pipeline: Pipeline, texts: list[str]) -> list[list[float]]:
 
 
 def _compose_index_document(row: HistoricalGrievance) -> str:
-    """Compose semantic indexing text while scrubbing raw identifiers."""
-    cleaned_body = mask_pii_text(
-        row.complaint_text,
-        sensitive=bool(row.sensitive),
-        identity_hiding=bool(row.identity_hiding),
+    """Compose semantic indexing text while scrubbing raw identifiers and untrusted directives."""
+    cleaned_body = sanitize_untrusted_precedent_text(
+        mask_pii_text(
+            row.complaint_text,
+            sensitive=bool(row.sensitive),
+            identity_hiding=bool(row.identity_hiding),
+        )
     )
     if row.sensitive or row.identity_hiding:
         return f"{row.category} | {row.subcategory} | Protected historical pattern"
@@ -747,27 +774,37 @@ def index_historical_grievance_rows(
         chunk_docs = corpus[start : start + batch_size]
         chunk_embeddings = _encode_texts(embedder, chunk_docs)
         chunk_ids = [r.grievance_id for r in chunk_rows]
-        chunk_metas = [
-            {
-                "grievance_id": r.grievance_id,
-                "category_id": r.category_id,
-                "category": r.category,
-                "subcategory": r.subcategory,
-                "department_id": r.department_id,
-                "status": r.status,
-                "sla_days": int(r.sla_days),
-                "sensitive": bool(r.sensitive),
-                "identity_hiding": bool(r.identity_hiding),
-                "resolution_actor": r.resolution_actor,
-                "broad_location_taluka": "Protected" if r.identity_hiding else r.broad_location_taluka,
-                "broad_location_locality": (
-                    "Protected (Identity Masked)" if r.identity_hiding else r.broad_location_locality
-                ),
-                "matched_excerpt": _format_masked_excerpt(r),
-                "resolution_summary": _format_masked_resolution(r),
-            }
-            for r in chunk_rows
-        ]
+        chunk_metas = []
+        for r in chunk_rows:
+            is_protected = bool(r.sensitive or r.identity_hiding)
+            exc_sec = inspect_untrusted_precedent_text("" if is_protected else r.complaint_text)
+            res_sec = inspect_untrusted_precedent_text("" if is_protected else (r.resolution_text or ""))
+            meta_codes: list[str] = []
+            for code in (*exc_sec.reason_codes, *res_sec.reason_codes):
+                if code not in meta_codes:
+                    meta_codes.append(code)
+            chunk_metas.append(
+                {
+                    "grievance_id": r.grievance_id,
+                    "category_id": r.category_id,
+                    "category": r.category,
+                    "subcategory": r.subcategory,
+                    "department_id": r.department_id,
+                    "status": r.status,
+                    "sla_days": int(r.sla_days),
+                    "sensitive": bool(r.sensitive),
+                    "identity_hiding": bool(r.identity_hiding),
+                    "resolution_actor": r.resolution_actor,
+                    "broad_location_taluka": "Protected" if r.identity_hiding else r.broad_location_taluka,
+                    "broad_location_locality": (
+                        "Protected (Identity Masked)" if r.identity_hiding else r.broad_location_locality
+                    ),
+                    "matched_excerpt": _format_masked_excerpt(r),
+                    "resolution_summary": _format_masked_resolution(r),
+                    "injection_filtered": bool(exc_sec.adversarial_detected or res_sec.adversarial_detected),
+                    "security_reason_codes": ",".join(meta_codes),
+                }
+            )
 
         for gid in chunk_ids:
             if gid in existing_ids:
@@ -967,9 +1004,62 @@ def retrieve_historical_precedents(
         if sim < min_similarity:
             continue
 
-        matched_excerpt = _format_masked_excerpt(row) if row is not None else str(meta.get("matched_excerpt") or "")
+        raw_excerpt_text = (
+            row.complaint_text
+            if (row is not None and not (row.sensitive or row.identity_hiding))
+            else str(meta.get("matched_excerpt") or "")
+        )
+        raw_resolution_text = (
+            (row.resolution_text or "")
+            if (row is not None and not (row.sensitive or row.identity_hiding))
+            else str(meta.get("resolution_summary") or "")
+        )
+        excerpt_sec = inspect_untrusted_precedent_text(raw_excerpt_text)
+        res_sec = inspect_untrusted_precedent_text(raw_resolution_text)
+        merged_sec_codes: list[str] = []
+        for code in (*excerpt_sec.reason_codes, *res_sec.reason_codes):
+            if code not in merged_sec_codes:
+                merged_sec_codes.append(code)
+        # Preserve index-time security flags even when running without SQL DB row lookup
+        if row is None and meta.get("injection_filtered"):
+            for raw_code in str(meta.get("security_reason_codes") or "").split(","):
+                clean_code = raw_code.strip()
+                if clean_code and clean_code not in merged_sec_codes:
+                    merged_sec_codes.append(clean_code)
+        injection_filtered = bool(
+            excerpt_sec.adversarial_detected
+            or res_sec.adversarial_detected
+            or (row is None and meta.get("injection_filtered"))
+        )
+
+        # Also audit indirect injection directly against the historical case if metadata was pre-filtered
+        if injection_filtered and db is not None:
+            if excerpt_sec.adversarial_detected:
+                record_security_audit_event(
+                    db,
+                    assessment=excerpt_sec,
+                    actor_type="AI_SYSTEM",
+                    actor_id="rag_agent",
+                    entity_type="historical_grievance",
+                    entity_id=str(raw_id),
+                    agent_name="rag_agent",
+                    output_ref="RAG_EXCERPT_FILTERED",
+                )
+            if res_sec.adversarial_detected:
+                record_security_audit_event(
+                    db,
+                    assessment=res_sec,
+                    actor_type="AI_SYSTEM",
+                    actor_id="rag_agent",
+                    entity_type="historical_grievance",
+                    entity_id=str(raw_id),
+                    agent_name="rag_agent",
+                    output_ref="RAG_RESOLUTION_FILTERED",
+                )
+
+        matched_excerpt = _format_masked_excerpt(row) if row is not None else excerpt_sec.sanitized_text[:220]
         resolution_summary = (
-            _format_masked_resolution(row) if row is not None else str(meta.get("resolution_summary") or "")
+            _format_masked_resolution(row) if row is not None else res_sec.sanitized_text[:240]
         )
         outcome_status = row.status if row is not None else str(meta.get("status") or "Historical")
 
@@ -983,6 +1073,8 @@ def retrieve_historical_precedents(
                 category_id=str(meta.get("category_id") or "") or None,
                 department_id=str(meta.get("department_id") or "") or None,
                 advisory_only=True,
+                injection_filtered=injection_filtered,
+                security_reason_codes=merged_sec_codes,
             )
         )
 
@@ -1064,6 +1156,16 @@ def build_precedents_payload_batch(
             continue
         if (hist.sensitive or hist.identity_hiding) and not is_privileged:
             continue
+        exc_sec = inspect_untrusted_precedent_text(
+            "" if (hist.sensitive or hist.identity_hiding) else hist.complaint_text
+        )
+        res_sec = inspect_untrusted_precedent_text(
+            "" if (hist.sensitive or hist.identity_hiding) else (hist.resolution_text or "")
+        )
+        item_codes: list[str] = []
+        for code in (*exc_sec.reason_codes, *res_sec.reason_codes):
+            if code not in item_codes:
+                item_codes.append(code)
         result_map.setdefault(link.grievance_id, []).append(
             PrecedentEvidenceItem(
                 historical_case_id=hist.grievance_id,
@@ -1074,6 +1176,8 @@ def build_precedents_payload_batch(
                 category_id=hist.category_id,
                 department_id=hist.department_id,
                 advisory_only=True,
+                injection_filtered=bool(exc_sec.adversarial_detected or res_sec.adversarial_detected),
+                security_reason_codes=item_codes,
             ).model_dump()
         )
     return result_map
@@ -1103,13 +1207,14 @@ def run_post_confirmation_rag(
 ) -> list[dict[str, Any]]:
     """Execute local advisory RAG matching for a confirmed grievance and persist PrecedentLink rows."""
     # Never use external calls; exclude sensitive historical precedents for citizen safety
-    query_text = grievance.normalised_text or grievance.original_text
+    raw_query_text = grievance.normalised_text or grievance.original_text
+    query_text = inspect_untrusted_input(raw_query_text, source="CITIZEN_TEXT").sanitized_text or raw_query_text
     if grievance.sensitive or grievance.identity_hiding:
         cat = db.get(CategoryMaster, grievance.category_id) if grievance.category_id else None
         query_text = (
             f"{cat.category} {cat.subcategory}"
             if cat is not None
-            else (grievance.ai_summary or grievance.normalised_text)
+            else (grievance.ai_summary or query_text)
         )
 
     matches = retrieve_historical_precedents(
@@ -1122,6 +1227,34 @@ def run_post_confirmation_rag(
     )
     if matches:
         persist_precedent_links(db, grievance_id=grievance.grievance_id, precedents=matches)
+
+    filtered_cases = [m for m in matches if m.injection_filtered]
+    if filtered_cases:
+        agg_codes: list[str] = []
+        for item in filtered_cases:
+            for code in item.security_reason_codes:
+                if code not in agg_codes:
+                    agg_codes.append(code)
+        rag_summary = (
+            f"Filtered untrusted directive(s) in {len(filtered_cases)} retrieved historical precedent(s) "
+            f"(reasons={', '.join(agg_codes)}). Category Master and policy rules were unaffected."
+        )
+        write_audit_event(
+            db,
+            actor_type="AI_SYSTEM",
+            actor_id="rag_agent",
+            agent_name="rag_agent",
+            model_version="ext02-deterministic-guard-v1",
+            action="RAG_INDIRECT_INJECTION_BLOCKED",
+            entity_type="grievance",
+            entity_id=grievance.grievance_id,
+            confidence=None,
+            reasoning_summary=rag_summary,
+            policy_rule="EXT02_RAG_INJECTION_GUARD",
+            input_ref=f"rag_cases:{','.join(m.historical_case_id for m in filtered_cases)}"[:128],
+            output_ref="ADVISORY_ONLY_FILTERED",
+            result="BLOCKED",
+        )
 
     write_audit_event(
         db,
