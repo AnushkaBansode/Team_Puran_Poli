@@ -39,13 +39,13 @@ export function RootCauseAnalysisPanel({
   return (
     <section
       aria-label={copy.aiHeading}
-      className="ext6-animate-in overflow-hidden rounded-2xl border border-teal-200/80 bg-white shadow-sm dark:border-teal-800/50 dark:bg-[#111C33]"
+      className="ext6-animate-in overflow-hidden rounded-2xl border border-violet-200/80 bg-white shadow-sm dark:border-violet-800/50 dark:bg-[#111C33]"
     >
       {/* Signature AI Command Header Bar */}
-      <div className="border-b border-teal-200/70 bg-gradient-to-r from-teal-50/90 via-white to-[#F8F7F4] px-5 py-4 dark:border-teal-900/60 dark:from-teal-950/50 dark:via-[#111C33] dark:to-slate-900/80">
+      <div className="border-b border-violet-200/70 bg-gradient-to-r from-violet-50/90 via-white to-[#F8F7F4] px-5 py-4 dark:border-violet-900/60 dark:from-violet-950/50 dark:via-[#111C33] dark:to-slate-900/80">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F766E] text-white shadow-xs dark:bg-teal-600">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#6554D0] text-white shadow-xs dark:bg-violet-600">
               <Sparkles className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
@@ -53,7 +53,7 @@ export function RootCauseAnalysisPanel({
                 <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
                   {copy.aiHeading}
                 </h3>
-                <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0F766E] dark:border-teal-700/60 dark:bg-teal-950/60 dark:text-teal-200">
+                <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#6554D0] dark:border-violet-700/60 dark:bg-violet-950/60 dark:text-violet-200">
                   {copy.officerReviewBadge}
                 </span>
               </div>
@@ -65,7 +65,7 @@ export function RootCauseAnalysisPanel({
             type="button"
             disabled={isBusy || analyzeDisabled || !onAnalyze}
             onClick={() => onAnalyze?.(hotspotId)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0D5F59] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-55 dark:bg-teal-600 dark:hover:bg-teal-500"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#5141B8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6554D0] disabled:cursor-not-allowed disabled:opacity-55 dark:bg-violet-600 dark:hover:bg-violet-500"
           >
             {isBusy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function RootCauseAnalysisPanel({
       <div className="space-y-4 p-5">
         {/* Idle State */}
         {analysisState === 'idle' && !analysis && (
-          <div className="rounded-xl border border-dashed border-teal-300/80 bg-[#F8F7F4] p-4 dark:border-teal-800/60 dark:bg-slate-900/60">
+          <div className="rounded-xl border border-dashed border-violet-300/80 bg-[#F8F7F4] p-4 dark:border-violet-800/60 dark:bg-slate-900/60">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <p className="text-xs font-bold text-[#0F172A] dark:text-white">
@@ -114,7 +114,7 @@ export function RootCauseAnalysisPanel({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-3 rounded-xl border border-teal-200 bg-teal-50/75 p-4 text-xs font-medium text-[#0F766E] dark:border-teal-800 dark:bg-teal-950/35 dark:text-teal-200"
+            className="flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50/75 p-4 text-xs font-medium text-[#6554D0] dark:border-violet-800 dark:bg-violet-950/35 dark:text-violet-200"
           >
             <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
             <span>{copy.aiLoading}</span>
@@ -143,13 +143,13 @@ export function RootCauseAnalysisPanel({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${
                   analysis.analysis_status === 'AI_GENERATED'
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200'
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200'
                     : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-200'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    analysis.analysis_status === 'AI_GENERATED' ? 'bg-emerald-600' : 'bg-amber-600'
+                    analysis.analysis_status === 'AI_GENERATED' ? 'bg-indigo-600' : 'bg-amber-600'
                   }`}
                   aria-hidden="true"
                 />
@@ -200,8 +200,8 @@ export function RootCauseAnalysisPanel({
             )}
 
             {/* 1. Prominent Observed Recurring Pattern */}
-            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-[#F8F7F4] p-4 space-y-1.5 dark:border-slate-800 dark:border-l-teal-400 dark:bg-slate-900/70">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-teal-300">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-[#F8F7F4] p-4 space-y-1.5 dark:border-slate-800 dark:border-l-violet-400 dark:bg-slate-900/70">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#6554D0] dark:text-violet-300">
                 {copy.aiPatternLabel}
               </p>
               <p className="text-sm leading-relaxed text-[#0F172A] dark:text-white">
@@ -251,7 +251,7 @@ export function RootCauseAnalysisPanel({
                           {item.supporting_grievance_refs.map((ref) => (
                             <span
                               key={ref}
-                              className="rounded-md border border-teal-200 bg-white px-1.5 py-0.5 font-mono font-semibold text-[#0F766E] dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300"
+                              className="rounded-md border border-violet-200 bg-white px-1.5 py-0.5 font-mono font-semibold text-[#6554D0] dark:border-violet-800 dark:bg-slate-900 dark:text-violet-300"
                             >
                               {ref}
                             </span>
@@ -268,13 +268,13 @@ export function RootCauseAnalysisPanel({
             </div>
 
             {/* 3. Recommended Preventive Field Inspection Panel */}
-            <div className="rounded-xl border border-teal-300/80 bg-teal-50/55 p-4 space-y-2.5 dark:border-teal-800/70 dark:bg-teal-950/30">
+            <div className="rounded-xl border border-violet-300/80 bg-violet-50/55 p-4 space-y-2.5 dark:border-violet-800/70 dark:bg-violet-950/30">
               <div className="flex items-center gap-2">
                 <ClipboardCheck
-                  className="h-4 w-4 text-[#0F766E] dark:text-teal-300"
+                  className="h-4 w-4 text-[#6554D0] dark:text-violet-300"
                   aria-hidden="true"
                 />
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-teal-200">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6554D0] dark:text-violet-200">
                   {copy.aiInspectionLabel}
                 </p>
               </div>
@@ -284,14 +284,14 @@ export function RootCauseAnalysisPanel({
               {analysis.relevant_department_ids.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
                   <Building2
-                    className="h-3.5 w-3.5 text-[#0F766E] dark:text-teal-300"
+                    className="h-3.5 w-3.5 text-[#6554D0] dark:text-violet-300"
                     aria-hidden="true"
                   />
                   <span className="font-medium">{copy.aiDeptsLabel}:</span>
                   {analysis.relevant_department_ids.map((dept) => (
                     <span
                       key={dept}
-                      className="rounded-md border border-teal-200 bg-white px-2 py-0.5 font-mono font-semibold text-[#0F766E] dark:border-teal-800 dark:bg-slate-900 dark:text-teal-200"
+                      className="rounded-md border border-violet-200 bg-white px-2 py-0.5 font-mono font-semibold text-[#6554D0] dark:border-violet-800 dark:bg-slate-900 dark:text-violet-200"
                     >
                       {dept}
                     </span>
@@ -315,7 +315,7 @@ export function RootCauseAnalysisPanel({
               <div className="rounded-xl border border-slate-200 bg-[#F8F7F4] p-4 text-xs space-y-2 dark:border-slate-800 dark:bg-slate-900/60">
                 <p className="inline-flex items-center gap-1.5 font-bold text-[#0F172A] dark:text-white">
                   <CheckCircle2
-                    className="h-3.5 w-3.5 text-[#0F766E] dark:text-teal-300"
+                    className="h-3.5 w-3.5 text-[#6554D0] dark:text-violet-300"
                     aria-hidden="true"
                   />
                   {copy.aiVerificationLabel}
@@ -324,7 +324,7 @@ export function RootCauseAnalysisPanel({
                   {analysis.verification_items.map((item, idx) => (
                     <li key={idx} className="flex items-start gap-2">
                       <span
-                        className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[#0F766E]/70 bg-white dark:border-teal-400/70 dark:bg-slate-900"
+                        className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[#6554D0]/70 bg-white dark:border-violet-400/70 dark:bg-slate-900"
                         aria-hidden="true"
                       />
                       <span className="leading-relaxed">{item}</span>
@@ -339,11 +339,11 @@ export function RootCauseAnalysisPanel({
         {/* Honest Officer Review Presentation (no fake approve/reject/dispatch persistence) */}
         <div className="rounded-xl border border-slate-200 bg-[#F8F7F4] p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/65">
           <p className="inline-flex items-center gap-1.5 font-bold text-[#0F172A] dark:text-white">
-            <UserCheck className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+            <UserCheck className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
             {copy.officerReviewHeading}
           </p>
           <p className="mt-1 text-slate-600 dark:text-[#D8DCEB]/80">{copy.officerReviewBody}</p>
-          <p className="mt-1 font-medium text-emerald-700 dark:text-emerald-300">
+          <p className="mt-1 font-medium text-indigo-700 dark:text-indigo-300">
             {copy.noAutomatedActionNote}
           </p>
         </div>

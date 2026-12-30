@@ -370,7 +370,7 @@ export function AdminPolicyManagementPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-0.5 text-[11px] font-semibold text-[#0F766E] dark:border-teal-800 dark:bg-teal-950/45 dark:text-teal-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-0.5 text-[11px] font-semibold text-[#6554D0] dark:border-violet-800 dark:bg-violet-950/45 dark:text-violet-200">
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
               {schema ? `Active Policy: ${schema.version_label}` : 'Loading Policy Engine...'}
             </span>
@@ -399,7 +399,7 @@ export function AdminPolicyManagementPage() {
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Active Snapshot
               </p>
-              <p className="mt-1 font-mono text-lg font-bold text-[#0F766E] dark:text-teal-300">
+              <p className="mt-1 font-mono text-lg font-bold text-[#6554D0] dark:text-violet-300">
                 {schema.version_label}
               </p>
             </div>
@@ -447,7 +447,7 @@ export function AdminPolicyManagementPage() {
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === tab.id
-                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-violet-700'
                   : 'border border-slate-200 bg-[#F8F7F4] text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
@@ -471,7 +471,7 @@ export function AdminPolicyManagementPage() {
       {bannerSuccess ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="flex items-start gap-2.5 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-3 text-sm text-indigo-950 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{bannerSuccess}</span>
@@ -503,7 +503,7 @@ export function AdminPolicyManagementPage() {
                       key={ds.version_name}
                       className={`rounded-xl border p-4 ${
                         isCurrent
-                          ? 'border-emerald-400 bg-emerald-50/40 dark:border-emerald-700 dark:bg-emerald-950/20'
+                          ? 'border-indigo-400 bg-indigo-50/40 dark:border-indigo-700 dark:bg-indigo-950/20'
                           : 'border-slate-200 bg-[#F8F7F4] dark:border-slate-800 dark:bg-slate-900'
                       }`}
                     >
@@ -512,7 +512,7 @@ export function AdminPolicyManagementPage() {
                           Policy {ds.version_name}
                         </span>
                         {isCurrent ? (
-                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
+                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
                             ACTIVE
                           </span>
                         ) : null}
@@ -540,7 +540,7 @@ export function AdminPolicyManagementPage() {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleActivateDataset(verTyped)}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-50"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#6554D0] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-50"
                         >
                           <Play className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Activate {ds.version_name}</span>
@@ -780,7 +780,7 @@ export function AdminPolicyManagementPage() {
                           }
                           className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                             selected
-                              ? 'border-[#0F766E] bg-[#0F766E] text-white'
+                              ? 'border-[#6554D0] bg-[#6554D0] text-white'
                               : 'border-slate-300 bg-[#F8F7F4] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                           }`}
                         >
@@ -835,7 +835,7 @@ export function AdminPolicyManagementPage() {
                 <button
                   type="button"
                   onClick={handleAddCustomField}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-teal-600 px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 dark:text-teal-300"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-600 px-3 py-1.5 text-xs font-semibold text-[#6554D0] hover:bg-violet-50 dark:text-violet-300"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Add & Attach Field</span>
@@ -933,7 +933,7 @@ export function AdminPolicyManagementPage() {
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>Publish Live Policy Update</span>
@@ -1014,7 +1014,7 @@ export function AdminPolicyManagementPage() {
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#6554D0] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
           >
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             <span>Validate & Activate CSV Bundle</span>
@@ -1087,7 +1087,7 @@ export function AdminPolicyManagementPage() {
             </div>
             <div>
               <span className="text-slate-500">Effective SLA</span>
-              <p className="mt-0.5 font-semibold text-[#0F766E] dark:text-teal-300">
+              <p className="mt-0.5 font-semibold text-[#6554D0] dark:text-violet-300">
                 {previewEvaluation.effectiveSlaDays} day(s)
                 {previewEvaluation.localRule ? ' (Local Override)' : ''}
               </p>
@@ -1134,12 +1134,12 @@ export function AdminPolicyManagementPage() {
                     : check.error
                 );
               }}
-              className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] dark:bg-teal-700"
+              className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] dark:bg-violet-700"
             >
               Test Citizen Form Validation
             </button>
             {previewValidationMsg ? (
-              <span className="text-xs font-semibold text-[#0F766E] dark:text-teal-300">
+              <span className="text-xs font-semibold text-[#6554D0] dark:text-violet-300">
                 {previewValidationMsg}
               </span>
             ) : null}
@@ -1181,7 +1181,7 @@ export function AdminPolicyManagementPage() {
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                           v.is_active
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
+                            ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200'
                             : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                         }`}
                       >

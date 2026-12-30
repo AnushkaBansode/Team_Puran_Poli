@@ -262,7 +262,7 @@ export function RecurringHotspotsView({
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-3xl space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0F766E] dark:border-teal-700/60 dark:bg-teal-950/50 dark:text-teal-200">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-bold text-[#6554D0] dark:border-violet-700/60 dark:bg-violet-950/50 dark:text-violet-200">
                 <Shield className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {isDepartmentLocked && lockedDepartmentId
                   ? `${copy.scopeDepartmentPrefix}: ${lockedDepartmentId}`
@@ -293,7 +293,7 @@ export function RecurringHotspotsView({
                   type="button"
                   onClick={onRefresh}
                   disabled={isLoading}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-2xs transition hover:border-teal-600 hover:bg-teal-50/60 disabled:opacity-55 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-2xs transition hover:border-violet-600 hover:bg-violet-50/60 disabled:opacity-55 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -316,7 +316,7 @@ export function RecurringHotspotsView({
               viewBox="0 0 212 104"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              className="text-[#0F766E] dark:text-teal-400"
+              className="text-[#6554D0] dark:text-violet-400"
             >
               <path
                 d="M16 84H196M16 54H196M16 24H196"
@@ -339,7 +339,7 @@ export function RecurringHotspotsView({
                 strokeLinecap="round"
               />
               <circle cx="28" cy="74" r="5" fill="#FFFFFF" stroke="currentColor" strokeWidth="2.5" />
-              <circle cx="104" cy="34" r="6" fill="#0F766E" stroke="#FFFFFF" strokeWidth="2" />
+              <circle cx="104" cy="34" r="6" fill="#6554D0" stroke="#FFFFFF" strokeWidth="2" />
               <circle cx="184" cy="26" r="5.5" fill="#D97706" stroke="#FFFFFF" strokeWidth="2" />
               <circle cx="116" cy="66" r="4" fill="#FFFFFF" stroke="#0F172A" strokeWidth="2" />
               <circle cx="184" cy="52" r="4" fill="#FFFFFF" stroke="#D97706" strokeWidth="2" />
@@ -427,7 +427,7 @@ export function RecurringHotspotsView({
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {copy.kpiPriorResolutions}
                 </span>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 </span>
               </div>
@@ -470,14 +470,14 @@ export function RecurringHotspotsView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal
-                  className="h-3.5 w-3.5 text-[#0F766E] dark:text-teal-300"
+                  className="h-3.5 w-3.5 text-[#6554D0] dark:text-violet-300"
                   aria-hidden="true"
                 />
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                   {copy.filtersTitle}
                 </h2>
                 {activeFilterCount > 0 && (
-                  <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#0F766E] dark:bg-teal-950/60 dark:text-teal-200">
+                  <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#6554D0] dark:bg-violet-950/60 dark:text-violet-200">
                     {activeFilterCount} active
                   </span>
                 )}
@@ -485,7 +485,7 @@ export function RecurringHotspotsView({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+                className="text-xs font-semibold text-[#6554D0] hover:underline dark:text-violet-300"
               >
                 {copy.filterReset}
               </button>
@@ -517,7 +517,7 @@ export function RecurringHotspotsView({
                   allLabel={copy.filterAllDepartments}
                 />
               ) : (
-                <div className="flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-[#0F766E] dark:border-teal-700/60 dark:bg-teal-950/40 dark:text-teal-200">
+                <div className="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/70 px-3 py-2 text-xs font-semibold text-[#6554D0] dark:border-violet-700/60 dark:bg-violet-950/40 dark:text-violet-200">
                   <Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">{lockedDepartmentId ?? 'Assigned Department'}</span>
                 </div>
@@ -555,7 +555,7 @@ export function RecurringHotspotsView({
                   onChange={(e) =>
                     onFilterChange({ ...filters, includeNonRecurring: e.target.checked })
                   }
-                  className="h-4 w-4 rounded accent-[#0F766E]"
+                  className="h-4 w-4 rounded accent-[#6554D0]"
                 />
                 <span>{copy.filterShowNonRecurring}</span>
               </label>
@@ -597,7 +597,7 @@ export function RecurringHotspotsView({
                       item.recurrence_status
                     )} ${
                       isSelected
-                        ? 'border-teal-500 bg-teal-50/40 ring-2 ring-teal-500/20 dark:border-teal-500 dark:bg-teal-950/30'
+                        ? 'border-violet-500 bg-violet-50/40 ring-2 ring-violet-500/20 dark:border-violet-500 dark:bg-violet-950/30'
                         : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111C33]'
                     }`}
                   >
@@ -607,7 +607,7 @@ export function RecurringHotspotsView({
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5">
                             <MapPin
-                              className="h-4 w-4 shrink-0 text-[#0F766E] dark:text-teal-300"
+                              className="h-4 w-4 shrink-0 text-[#6554D0] dark:text-violet-300"
                               aria-hidden="true"
                             />
                             <h3 className="truncate text-base font-bold text-[#0F172A] dark:text-white">
@@ -636,7 +636,7 @@ export function RecurringHotspotsView({
                           {item.primary_category_label}
                         </p>
                         {item.related_categories.length > 0 && (
-                          <p className="text-[11px] text-[#0F766E] dark:text-teal-300">
+                          <p className="text-[11px] text-[#6554D0] dark:text-violet-300">
                             Related: {item.related_categories.join(', ')} (unconfirmed)
                           </p>
                         )}
@@ -687,7 +687,7 @@ export function RecurringHotspotsView({
                         {/* Proportion Visual Bar: Distinct Incidents vs Total Complaints */}
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                           <div
-                            className="h-full rounded-full bg-[#0F766E] transition-all duration-300 dark:bg-teal-400"
+                            className="h-full rounded-full bg-[#6554D0] transition-all duration-300 dark:bg-violet-400"
                             style={{ width: `${distinctRatioPct}%` }}
                           />
                         </div>
@@ -714,8 +714,8 @@ export function RecurringHotspotsView({
                         onClick={() => onSelectHotspot(item.hotspot_id)}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
                           isSelected
-                            ? 'border-[#0F766E] bg-[#0F766E] text-white dark:border-teal-500 dark:bg-teal-600'
-                            : 'border-teal-700/30 bg-white text-[#0F766E] hover:bg-teal-50 dark:border-teal-600/50 dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-teal-950/40'
+                            ? 'border-[#6554D0] bg-[#6554D0] text-white dark:border-violet-500 dark:bg-violet-600'
+                            : 'border-violet-700/30 bg-white text-[#6554D0] hover:bg-violet-50 dark:border-violet-600/50 dark:bg-slate-900 dark:text-violet-300 dark:hover:bg-violet-950/40'
                         }`}
                       >
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -737,7 +737,7 @@ export function RecurringHotspotsView({
               {/* Investigation Workspace Header */}
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-[#F8F7F4] px-5 py-4 dark:border-slate-800 dark:bg-slate-900/75">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-teal-300">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#6554D0] dark:text-violet-300">
                     {copy.detailTitle}
                   </p>
                   <h2 className="mt-0.5 text-lg font-bold text-[#0F172A] dark:text-white">
@@ -747,7 +747,7 @@ export function RecurringHotspotsView({
                   </h2>
                   {selectedHotspot && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300">
+                      <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-violet-300">
                         {selectedHotspot.hotspot_id}
                       </span>
                       <RecurrenceStatusBadge

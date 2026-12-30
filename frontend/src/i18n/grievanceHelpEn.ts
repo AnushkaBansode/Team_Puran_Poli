@@ -36,8 +36,8 @@ export interface GrievanceHelpDictionary {
 export const grievanceHelpEn: GrievanceHelpDictionary = {
   pageTitle: 'Grievance Submission Help & Guide',
   pageSubtitle:
-    'Everything you need to know before filing a civic grievance on MASTERmind AI — in plain, practical steps.',
-  backToHome: 'Back to Sign-In',
+    'Everything you need to know before filing a civic grievance on MasterMind AI — in plain, practical steps.',
+  backToHome: 'Back',
   startSubmissionCta: 'Start Grievance Submission',
   startSubmissionNote:
     'Note: If you have not started a session yet, click "Continue as Citizen" on the Sign-In page first, then open Grievance Registration.',
@@ -65,7 +65,7 @@ export const grievanceHelpEn: GrievanceHelpDictionary = {
       id: 'prep-department',
       title: 'Department or Service (If Known)',
       description:
-        'Mention the service involved (water supply, roads, sanitation, electricity) if you know it; otherwise MASTERmind AI identifies the relevant department.',
+        'Mention the service involved (water supply, roads, sanitation, electricity) if you know it; otherwise MasterMind AI identifies the relevant department.',
     },
     {
       id: 'prep-date',
@@ -138,7 +138,7 @@ export const grievanceHelpEn: GrievanceHelpDictionary = {
         'Open Track Grievance anytime using your GRV reference ID to view progress, explanations, and timelines.',
     },
   ],
-  processingHeading: 'C. How MASTERmind AI Processes Your Grievance',
+  processingHeading: 'C. How MasterMind AI Processes Your Grievance',
   processingSubtitle:
     'Specialised backend steps coordinate behind the scenes without ever auto-closing sensitive cases:',
   processingItems: [

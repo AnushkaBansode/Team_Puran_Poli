@@ -205,7 +205,7 @@ export function CitizenClarificationCard({
       {successNote ? (
         <div
           role="status"
-          className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="mt-3 flex items-center gap-2 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2.5 text-xs font-semibold text-indigo-900 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{successNote}</span>
@@ -237,7 +237,7 @@ export function CitizenClarificationCard({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder={copy.responsePlaceholder}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
           </div>
 
@@ -273,7 +273,7 @@ export function CitizenClarificationCard({
               value={evidenceRef}
               onChange={(e) => setEvidenceRef(e.target.value)}
               placeholder={copy.evidenceNotePlaceholder}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0F766E] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#6554D0] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
           </div>
 
@@ -281,7 +281,7 @@ export function CitizenClarificationCard({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-60"
             >
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
