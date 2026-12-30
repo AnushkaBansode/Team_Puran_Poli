@@ -31,6 +31,7 @@ import {
 } from '../components/explainability/ExplainabilityWidgets';
 import { SlaRiskCard } from '../components/sla/SlaRiskCard';
 import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
+import { CitizenClarificationCard } from '../components/silent-citizens/CitizenClarificationCard';
 import { Breadcrumbs, EmptyState, LoadingSkeleton, UnavailableBanner } from '../components/ui';
 
 const PREVIEW_REFERENCES = ['GRV-PREVIEW-001', 'GRV-PREVIEW-002', 'GRV-PREVIEW-003'];
@@ -38,7 +39,7 @@ const PREVIEW_REFERENCES = ['GRV-PREVIEW-001', 'GRV-PREVIEW-002', 'GRV-PREVIEW-0
 export function CitizenTrackingPage() {
   const { referenceId } = useParams<{ referenceId?: string }>();
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const showPreviewRefs = isDemoPreviewEnabled();
 
   const [query, setQuery] = useState(
@@ -449,6 +450,12 @@ export function CitizenTrackingPage() {
                 </ul>
               </div>
             ) : null}
+
+            <CitizenClarificationCard
+              grievance={grievance}
+              language={language}
+              onGrievanceUpdated={(updated) => setGrievance(updated)}
+            />
 
             {grievance.human_intervention_required && (
               <div

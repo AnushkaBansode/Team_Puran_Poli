@@ -16,6 +16,7 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
   DataTable,
@@ -29,7 +30,7 @@ import {
 type OfficerQueueView = 'all' | 'pending' | 'in_progress' | 'resolved' | 'escalations';
 
 export function OfficerAssignedPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -369,6 +370,14 @@ export function OfficerAssignedPage() {
           }
         />
       )}
+
+      {!isAuthError ? (
+        <SilentCitizensPanel
+          language={language}
+          canTriggerSweep={false}
+          authRole="OFFICER"
+        />
+      ) : null}
     </div>
   );
 }

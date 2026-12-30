@@ -41,6 +41,7 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
   ChartCard,
@@ -74,7 +75,7 @@ function isCaseApproachingSla(c: GrievanceCase): boolean {
 }
 
 export function AdminDashboardPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -1433,6 +1434,13 @@ export function AdminDashboardPage() {
               )}
             </section>
           </div>
+
+          <SilentCitizensPanel
+            language={language}
+            departments={departments}
+            canTriggerSweep={isDistrictAdmin}
+            authRole="SUPERVISOR"
+          />
         </>
       )}
     </div>

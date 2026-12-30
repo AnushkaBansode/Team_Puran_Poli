@@ -115,6 +115,7 @@ class Grievance(Base):
         Index("ix_grievances_dept_status_created_at", "department_id", "status", "created_at"),
         Index("ix_grievances_status_due_at", "status", "due_at"),
         Index("ix_grievances_dup_scan", "sensitive", "identity_hiding", "created_at"),
+        Index("ix_grievances_silence_followup", "status", "silence_status", "next_follow_up_at"),
     )
 
     grievance_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -165,6 +166,13 @@ class Grievance(Base):
     missing_required_fields_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     evidence_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     escalation_hours: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    waiting_for_citizen_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    citizen_last_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    follow_up_stage: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    silence_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="NONE", server_default="NONE", index=True
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
@@ -726,3 +734,44 @@ class PolicyLocalRule(Base):
     )
     sla_days: Mapped[int] = mapped_column(Integer, nullable=False)
     require_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+
+# ---------------------------------------------------------------------------
+# Extension 05: Silent Citizens and Poor Connectivity (additive table)
+# ---------------------------------------------------------------------------
+
+
+class CitizenFollowUp(Base):
+    """Auditable follow-up reminders and citizen response records for WAITING_FOR_CITIZEN cases."""
+
+    __tablename__ = "citizen_follow_ups"
+    __table_args__ = (
+        UniqueConstraint("grievance_id", "idempotency_key", name="uq_citizen_follow_ups_grv_idem"),
+        Index("ix_citizen_follow_ups_grievance_stage", "grievance_id", "reminder_stage", "created_at"),
+        Index("ix_citizen_follow_ups_delivery_status", "delivery_status", "created_at"),
+        Index("ix_citizen_follow_ups_notified_at", "notified_at"),
+    )
+
+    follow_up_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    grievance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("grievances.grievance_id"), nullable=False, index=True
+    )
+    public_reference: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    reminder_stage: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    event_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="REMINDER_SCHEDULED", server_default="REMINDER_SCHEDULED"
+    )
+    notification_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("notifications.notification_id"), nullable=True, index=True
+    )
+    notification_channel: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="SIMULATED_PORTAL_SINK", server_default="SIMULATED_PORTAL_SINK"
+    )
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    citizen_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING", server_default="PENDING"
+    )
+    status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

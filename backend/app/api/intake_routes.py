@@ -24,6 +24,7 @@ from app.db.checkpointer import CheckpointManager
 from app.db.models import (
     AuditEvent,
     CategoryMaster,
+    CitizenFollowUp,
     Department,
     Grievance,
     IntakeSession,
@@ -40,9 +41,12 @@ from app.schemas.intake_models import (
     IntakeDraftResponse,
     IntakePolicySummaryOut,
     IntakeTextRequest,
+    OfflineIntakeSyncRequest,
+    OfflineIntakeSyncResponse,
     VoiceTranscriptionResponse,
     WorkflowStepTraceOut,
 )
+from app.services.silent_citizen_service import record_offline_sync_audit_and_followup
 from app.services.audit_service import write_audit_event
 from app.services.input_security_service import (
     SecurityWarningOut,
@@ -1407,3 +1411,162 @@ def confirm_intake_submission(
             restore_status=lease.prior_status,
         )
         raise
+
+
+@router.post("/offline-sync", response_model=OfflineIntakeSyncResponse)
+def sync_offline_intake_submission(
+    payload: OfflineIntakeSyncRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor: ActorContext = Depends(require_citizen_or_district_admin),
+    db: Session = Depends(get_db),
+    graph: Any = Depends(get_intake_graph),
+    llm_client: GeminiStructuredClient | None = Depends(get_intake_llm_client),
+    app_settings: Settings = Depends(get_intake_settings),
+    trace_manager: LangSmithTraceManager = Depends(get_langsmith_trace_manager),
+) -> OfflineIntakeSyncResponse:
+    """Synchronize an offline-queued grievance submission idempotently with capture-time audit."""
+    canonical_idem = (idempotency_key or payload.client_draft_id or "").strip()
+    if not canonical_idem:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An Idempotency-Key header or client_draft_id is required for offline synchronization.",
+        )
+    if not payload.confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit citizen confirmation (confirmed=true) is required to sync queued grievances.",
+        )
+
+    synced_at = datetime.now(timezone.utc)
+    sync_idem_marker = f"offline-sync:{canonical_idem}"[:128]
+    from app.services.concurrency_service import sqlite_entity_lock_scope
+
+    with sqlite_entity_lock_scope(db, [("E05_OFFLINE_SYNC", canonical_idem)]):
+        existing_fu = db.scalar(
+            select(CitizenFollowUp).where(CitizenFollowUp.idempotency_key == sync_idem_marker)
+        )
+        existing = (
+            db.get(Grievance, existing_fu.grievance_id)
+            if existing_fu is not None
+            else db.scalar(select(Grievance).where(Grievance.idempotency_key == canonical_idem))
+        )
+        if existing is not None:
+            if actor.actor_type == "CITIZEN" and existing.citizen_session_id != actor.session_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency-Key belongs to another citizen session.",
+                )
+            session_row = db.scalar(select(IntakeSession).where(IntakeSession.grievance_id == existing.grievance_id))
+            if session_row is None:
+                session_row = IntakeSession(
+                    request_id=str(existing.grievance_id),
+                    citizen_session_id=existing.citizen_session_id,
+                    owner_actor_id=actor.actor_id,
+                    intake_mode=payload.intake_mode,
+                    language_hint=existing.language,
+                    status="SUBMITTED",
+                    sensitive=bool(existing.sensitive),
+                    identity_hiding=bool(existing.identity_hiding),
+                    grievance_id=existing.grievance_id,
+                    clarification_round=0,
+                    created_at=existing.created_at,
+                    expires_at=existing.created_at,
+                )
+                state_values: dict[str, Any] = {}
+            else:
+                state_values = read_authorized_checkpoint_state(
+                    db,
+                    compiled_graph=graph,
+                    request_id=session_row.request_id,
+                    actor=actor,
+                )
+            record_offline_sync_audit_and_followup(
+                db,
+                grievance=existing,
+                actor=actor,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                replayed=True,
+            )
+            confirmation = _serialize_confirm_response(
+                db,
+                grievance=existing,
+                session_row=session_row,
+                state=state_values,
+                sla_model_path=app_settings.sla_model_path,
+            )
+            return OfflineIntakeSyncResponse(
+                sync_status="REPLAYED",
+                replayed=True,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                confirmation=confirmation,
+            )
+
+        draft_resp = _run_intake_workflow(
+            raw_text=payload.text,
+            language_hint=payload.language_hint,
+            intake_mode=payload.intake_mode,
+            transcript=payload.text if payload.intake_mode == "voice" else None,
+            actor=actor,
+            db=db,
+            graph=graph,
+            llm_client=llm_client,
+            app_settings=app_settings,
+            trace_manager=trace_manager,
+        )
+
+        merged_draft = draft_resp.draft.model_copy(deep=True)
+        if payload.draft is not None:
+            if payload.draft.category_id is not None:
+                merged_draft.category_id = payload.draft.category_id
+            if payload.draft.description and payload.draft.description.strip():
+                merged_draft.description = payload.draft.description.strip()
+            if payload.draft.broad_location_taluka and payload.draft.broad_location_taluka.strip():
+                merged_draft.broad_location_taluka = payload.draft.broad_location_taluka.strip()
+            if payload.draft.broad_location_locality and payload.draft.broad_location_locality.strip():
+                merged_draft.broad_location_locality = payload.draft.broad_location_locality.strip()
+            if payload.draft.urgency is not None:
+                merged_draft.urgency = payload.draft.urgency
+            if payload.draft.contact_preference is not None:
+                merged_draft.contact_preference = payload.draft.contact_preference
+            if payload.draft.answers is not None:
+                merged_draft.answers = dict(payload.draft.answers)
+
+        confirm_req = IntakeConfirmRequest(
+            confirmed=True,
+            language=payload.language_hint,
+            draft=merged_draft,
+        )
+        confirmation = confirm_intake_submission(
+            request_id=draft_resp.request_id,
+            payload=confirm_req,
+            idempotency_key=canonical_idem,
+            actor=actor,
+            db=db,
+            graph=graph,
+            llm_client=llm_client,
+            app_settings=app_settings,
+            trace_manager=trace_manager,
+        )
+        synced_grievance = db.get(Grievance, confirmation.grievance_id)
+        if synced_grievance is not None:
+            record_offline_sync_audit_and_followup(
+                db,
+                grievance=synced_grievance,
+                actor=actor,
+                idempotency_key=canonical_idem,
+                client_captured_at=payload.client_captured_at,
+                synced_at=synced_at,
+                replayed=False,
+            )
+        return OfflineIntakeSyncResponse(
+            sync_status="SYNCED",
+            replayed=False,
+            idempotency_key=canonical_idem,
+            client_captured_at=payload.client_captured_at,
+            synced_at=synced_at,
+            confirmation=confirmation,
+        )
