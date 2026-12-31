@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -12,7 +12,11 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { getLastPublicReference, isDemoPreviewEnabled } from '../services/apiClient';
+import {
+  getLastPublicReference,
+  hasActiveCitizenSession,
+  isDemoPreviewEnabled,
+} from '../services/apiClient';
 import { grievanceService } from '../services/grievanceService';
 import type { GrievanceCase, PolicyFieldDefinition } from '../types/grievance';
 import {
@@ -32,6 +36,8 @@ import {
 import { SlaRiskCard } from '../components/sla/SlaRiskCard';
 import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
 import { CitizenClarificationCard } from '../components/silent-citizens/CitizenClarificationCard';
+import { ConnectedCitizenTaskProgressSummary } from '../components/department-tasks/ConnectedCitizenTaskProgressSummary';
+import { createCitizenTaskProgressProvider } from '../services/departmentTaskService';
 import { Breadcrumbs, EmptyState, LoadingSkeleton, UnavailableBanner } from '../components/ui';
 
 const PREVIEW_REFERENCES = ['GRV-PREVIEW-001', 'GRV-PREVIEW-002', 'GRV-PREVIEW-003'];
@@ -63,6 +69,7 @@ export function CitizenTrackingPage() {
   const [supplementBusy, setSupplementBusy] = useState(false);
   const [supplementError, setSupplementError] = useState<string | null>(null);
   const [supplementSuccess, setSupplementSuccess] = useState<string | null>(null);
+  const citizenTaskProvider = useMemo(() => createCitizenTaskProgressProvider(), []);
 
   const fetchCase = async (ref: string) => {
     if (!ref.trim()) return;
@@ -662,6 +669,14 @@ export function CitizenTrackingPage() {
             events={grievance.escalation_events}
             title={t.tracking.disputeHistoryTitle}
           />
+
+          {hasActiveCitizenSession() ? (
+            <ConnectedCitizenTaskProgressSummary
+              grievanceIdOrRef={grievance.public_reference || grievance.grievance_id}
+              grievanceStatus={grievance.status}
+              provider={citizenTaskProvider}
+            />
+          ) : null}
 
           <CitizenEvidenceUpload
             mode="track"

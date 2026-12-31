@@ -10,6 +10,13 @@ import {
   STAFF_AUTH_REQUIRED_EVENT,
 } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
+import {
+  createDepartmentTaskApiProvider,
+  listAuthoritativeDepartments,
+  listAuthoritativeStaffOwners,
+} from '../../services/departmentTaskService';
+import { ConnectedHandoffEscalationsPanel } from '../../components/department-tasks/ConnectedHandoffEscalationsPanel';
+import type { DepartmentOption, StaffOwnerOption } from '../../types/departmentTask';
 import type {
   DepartmentWorkloadStat,
   EscalationAlertItem,
@@ -59,23 +66,30 @@ export function AdminEscalationsPage() {
   const [sweepError, setSweepError] = useState<string | null>(null);
   const [overview, setOverview] = useState<EscalationOverview | null>(null);
   const [pendingDisputes, setPendingDisputes] = useState<GrievanceDispute[]>([]);
+  const [ext03Departments, setExt03Departments] = useState<DepartmentOption[]>([]);
+  const [ext03Owners, setExt03Owners] = useState<StaffOwnerOption[]>([]);
+  const ext03Provider = useMemo(() => createDepartmentTaskApiProvider('SUPERVISOR'), []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setIsAuthError(false);
     try {
-      const [dash, liveCases, escOverview, disputesList] = await Promise.all([
+      const [dash, liveCases, escOverview, disputesList, authDepts, authOwners] = await Promise.all([
         grievanceService.getSupervisorDashboard(),
         grievanceService.listGrievances({ limit: 100 }, 'SUPERVISOR').catch(() => [] as GrievanceCase[]),
         grievanceService.getAdminEscalationOverview().catch(() => null),
         grievanceService.listDisputes({ status: 'PENDING', limit: 50 }, 'SUPERVISOR').catch(() => [] as GrievanceDispute[]),
+        listAuthoritativeDepartments().catch(() => [] as DepartmentOption[]),
+        listAuthoritativeStaffOwners(getExplicitStaffSession()).catch(() => [] as StaffOwnerOption[]),
       ]);
       setEscalations(Array.isArray(dash?.escalations) ? dash.escalations : []);
       setWorkloads(Array.isArray(dash?.workloads) ? dash.workloads : []);
       setCases(liveCases);
       setOverview(escOverview);
       setPendingDisputes(disputesList);
+      setExt03Departments(authDepts);
+      setExt03Owners(authOwners);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setIsAuthError(true);
@@ -541,6 +555,21 @@ export function AdminEscalationsPage() {
               events={overview.recent_escalation_events}
               title="Recent 3-Level Escalation Progression Events"
             />
+          )}
+
+          {isDistrictAdmin && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <ConnectedHandoffEscalationsPanel
+                provider={ext03Provider}
+                canResolve={isDistrictAdmin && !isPreview}
+                departments={ext03Departments}
+                staffOwners={ext03Owners}
+                grievanceReferences={Object.fromEntries(
+                  cases.map((c) => [c.grievance_id, c.public_reference])
+                )}
+                onResolved={() => void load()}
+              />
+            </section>
           )}
 
           {workloads.length > 0 && (

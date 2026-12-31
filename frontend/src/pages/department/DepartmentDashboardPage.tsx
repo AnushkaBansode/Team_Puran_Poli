@@ -15,9 +15,18 @@ import {
   ApiError,
   getCachedStaffSession,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   STAFF_AUTH_CHANGED_EVENT,
   STAFF_AUTH_REQUIRED_EVENT,
 } from '../../services/apiClient';
+import {
+  createDepartmentTaskApiProvider,
+  listAuthoritativeDepartments,
+  listAuthoritativeStaffOwners,
+} from '../../services/departmentTaskService';
+import { ConnectedDepartmentTaskBoard } from '../../components/department-tasks/ConnectedDepartmentTaskBoard';
+import { ConnectedHandoffEscalationsPanel } from '../../components/department-tasks/ConnectedHandoffEscalationsPanel';
+import type { DepartmentOption, StaffOwnerOption } from '../../types/departmentTask';
 import { grievanceService } from '../../services/grievanceService';
 import type {
   AuditEvent,
@@ -97,9 +106,17 @@ export function DepartmentDashboardPage() {
     null
   );
   const [deptPendingDisputes, setDeptPendingDisputes] = useState<GrievanceDispute[]>([]);
+  const [ext03Departments, setExt03Departments] = useState<DepartmentOption[]>([]);
+  const [ext03Owners, setExt03Owners] = useState<StaffOwnerOption[]>([]);
 
   const officerSession = getCachedStaffSession('OFFICER');
   const supervisorSession = getCachedStaffSession('SUPERVISOR');
+  const explicitStaffSession = getExplicitStaffSession();
+  const ext03Role = getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
+  const ext03Provider = useMemo(
+    () => createDepartmentTaskApiProvider(ext03Role),
+    [ext03Role]
+  );
   const lockedDeptId = supervisorSession?.departmentId || officerSession?.departmentId || null;
 
   const setView = (view: DepartmentView) => {
@@ -118,7 +135,7 @@ export function DepartmentDashboardPage() {
     try {
       const role = getEffectiveStaffRole(['SUPERVISOR', 'OFFICER']);
       const activeScopeDept = lockedDeptId || selectedDeptId || undefined;
-      const [deptRows, grievanceRows, slaRiskData, audits, escOverview, disputesList] =
+      const [deptRows, grievanceRows, slaRiskData, audits, escOverview, disputesList, authDepts, authOwners] =
         await Promise.all([
           grievanceService.listDepartments().catch(() => [] as DepartmentRecord[]),
           grievanceService.listGrievances({ limit: 100 }, role),
@@ -130,8 +147,12 @@ export function DepartmentDashboardPage() {
           grievanceService
             .listDisputes({ status: 'PENDING', department_id: activeScopeDept, limit: 50 }, role)
             .catch(() => [] as GrievanceDispute[]),
+          listAuthoritativeDepartments().catch(() => [] as DepartmentOption[]),
+          listAuthoritativeStaffOwners(getExplicitStaffSession()).catch(() => [] as StaffOwnerOption[]),
         ]);
       setDepartments(deptRows);
+      setExt03Departments(authDepts);
+      setExt03Owners(authOwners);
       setCases(grievanceRows);
       setSupervisorData(slaRiskData);
       setAuditLogs(audits);
@@ -916,6 +937,30 @@ export function DepartmentDashboardPage() {
             authRole="SUPERVISOR"
             lockedDepartmentId={lockedDeptId || selectedDeptId || null}
           />
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+            <ConnectedDepartmentTaskBoard
+              provider={ext03Provider}
+              departments={
+                ext03Departments.length > 0
+                  ? ext03Departments
+                  : departments.map((d) => ({
+                      department_id: d.department_id,
+                      department_name: d.department_name,
+                    }))
+              }
+              staffOwners={ext03Owners}
+              grievanceReferences={Object.fromEntries(
+                scopedCases.map((c) => [c.grievance_id, c.public_reference])
+              )}
+              onInspectGrievance={(gid) => {
+                const match = caseByIdOrRef.get(gid);
+                navigate(
+                  `/officer/grievance-details/${encodeURIComponent(match?.public_reference ?? gid)}`
+                );
+              }}
+            />
+          </section>
         </>
       ) : activeView === 'grievances' ? (
         <section className="space-y-4">
@@ -1272,6 +1317,27 @@ export function DepartmentDashboardPage() {
                 title="Department Escalation Progression Log"
               />
             )}
+
+          {explicitStaffSession?.role === 'SUPERVISOR' && (
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <ConnectedHandoffEscalationsPanel
+                provider={ext03Provider}
+                canResolve={false}
+                departments={
+                  ext03Departments.length > 0
+                    ? ext03Departments
+                    : departments.map((d) => ({
+                        department_id: d.department_id,
+                        department_name: d.department_name,
+                      }))
+                }
+                staffOwners={ext03Owners}
+                grievanceReferences={Object.fromEntries(
+                  scopedCases.map((c) => [c.grievance_id, c.public_reference])
+                )}
+              />
+            </section>
+          )}
 
           {/* SLA At-Risk & Overdue Cases */}
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">

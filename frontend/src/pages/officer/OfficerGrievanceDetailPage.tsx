@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Bell,
@@ -17,9 +17,22 @@ import { useLanguage } from '../../context/LanguageContext';
 import {
   ApiError,
   getEffectiveStaffRole,
+  getExplicitStaffSession,
   STAFF_AUTH_CHANGED_EVENT,
   STAFF_AUTH_REQUIRED_EVENT,
 } from '../../services/apiClient';
+import {
+  createDepartmentTaskApiProvider,
+  deriveTaskActorCapabilities,
+  listAuthoritativeDepartments,
+  listAuthoritativeStaffOwners,
+} from '../../services/departmentTaskService';
+import { ConnectedGrievanceTasksPanel } from '../../components/department-tasks/ConnectedGrievanceTasksPanel';
+import type {
+  DepartmentOption,
+  DepartmentTaskOut,
+  StaffOwnerOption,
+} from '../../types/departmentTask';
 import { grievanceService } from '../../services/grievanceService';
 import type {
   DepartmentRecord,
@@ -85,8 +98,33 @@ export function OfficerGrievanceDetailPage() {
   const handleGateChange = useCallback((nextGate: ResolutionGateEvaluation | null) => {
     setFvGate(nextGate);
   }, []);
+  const [incompleteRequiredTasksCount, setIncompleteRequiredTasksCount] = useState(0);
+  const [ext03Departments, setExt03Departments] = useState<DepartmentOption[]>([]);
+  const [ext03Owners, setExt03Owners] = useState<StaffOwnerOption[]>([]);
+  const handleExt03TasksLoaded = useCallback((loaded: DepartmentTaskOut[]) => {
+    const blocking = loaded.filter(
+      (task) =>
+        task.is_required &&
+        task.stored_status !== 'COMPLETED' &&
+        !(task.stored_status === 'CANCELLED' && task.cancellation_approved_by_admin)
+    );
+    setIncompleteRequiredTasksCount(blocking.length);
+  }, []);
 
   const activeStaffRole = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
+  const staffSession = getExplicitStaffSession();
+  const ext03Provider = useMemo(
+    () =>
+      createDepartmentTaskApiProvider(
+        activeStaffRole === 'HUMAN_REVIEWER' ? 'OFFICER' : activeStaffRole
+      ),
+    [activeStaffRole]
+  );
+  const ext03Capabilities = useMemo(
+    () => deriveTaskActorCapabilities(staffSession),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [staffSession?.role, staffSession?.actorId, staffSession?.departmentId]
+  );
   const canReassignDepartment = activeStaffRole === 'SUPERVISOR';
 
   const loadDetail = async () => {
@@ -96,14 +134,19 @@ export function OfficerGrievanceDetailPage() {
     setIsAuthError(false);
     try {
       const role = getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
-      const [detail, deptRows] = await Promise.all([
+      const currentSession = getExplicitStaffSession();
+      const [detail, deptRows, authDepts, authOwners] = await Promise.all([
         grievanceService.getGrievanceByReference(id, role),
         role === 'SUPERVISOR'
           ? grievanceService.listDepartments().catch(() => [] as DepartmentRecord[])
           : Promise.resolve([] as DepartmentRecord[]),
+        listAuthoritativeDepartments().catch(() => [] as DepartmentOption[]),
+        listAuthoritativeStaffOwners(currentSession).catch(() => [] as StaffOwnerOption[]),
       ]);
       setItem(detail);
       setDepartments(deptRows);
+      setExt03Departments(authDepts);
+      setExt03Owners(authOwners);
       if (detail) {
         setSelectedDept(detail.department_id ?? '');
         setSelectedStatus(detail.status);
@@ -222,7 +265,9 @@ export function OfficerGrievanceDetailPage() {
     item.policy.auto_close_blocked ||
     item.status === 'HUMAN_REVIEW';
   const isResolveLockedByFieldVerification = fvGate !== null && !fvGate.allowed;
-  const isResolveLocked = isResolveLockedByPolicy || isResolveLockedByFieldVerification;
+  const isResolveLockedByTasks = incompleteRequiredTasksCount > 0;
+  const isResolveLocked =
+    isResolveLockedByPolicy || isResolveLockedByFieldVerification || isResolveLockedByTasks;
 
   const permittedStatuses: GrievanceStatus[] = [
     'TRIAGED',
@@ -599,6 +644,27 @@ export function OfficerGrievanceDetailPage() {
             )}
           </section>
 
+          {activeStaffRole !== 'HUMAN_REVIEWER' && (
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
+              <ConnectedGrievanceTasksPanel
+                grievanceIdOrRef={item.public_reference || item.grievance_id}
+                grievanceStatus={item.status}
+                provider={ext03Provider}
+                capabilities={ext03Capabilities}
+                departments={
+                  ext03Departments.length > 0
+                    ? ext03Departments
+                    : departments.map((d) => ({
+                        department_id: d.department_id,
+                        department_name: d.department_name,
+                      }))
+                }
+                staffOwners={ext03Owners}
+                onTasksLoaded={handleExt03TasksLoaded}
+              />
+            </section>
+          )}
+
           <AuditTrailTimeline events={item.audit_events} />
         </div>
 
@@ -620,6 +686,20 @@ export function OfficerGrievanceDetailPage() {
                 <div className="flex items-start gap-2">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{t.officerPortal.sensitiveBlockedNotice}</span>
+                </div>
+              </div>
+            )}
+
+            {isResolveLockedByTasks && !isResolveLockedByPolicy && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-900 dark:border-amber-400/35 dark:bg-amber-950/45 dark:text-amber-100"
+              >
+                <div className="flex items-start gap-2">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    Closure blocked: {incompleteRequiredTasksCount} required departmental task(s) remain incomplete or pending administrator waiver.
+                  </span>
                 </div>
               </div>
             )}
