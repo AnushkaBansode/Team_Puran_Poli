@@ -616,3 +616,78 @@ def test_24_25_gemini_unavailable_fallback_and_existing_grievances_unchanged(iso
     assert g_rows[0].original_text == orig_text
     assert g_rows[0].status == orig_status
     assert g_rows[0].due_at == orig_due
+
+
+def test_26_taluka_fallback_handles_unspecified_consistent_and_conflicting_grievances(isolated_db):
+    db, _ = isolated_db
+
+    # 1. Incident taluka = 'Unspecified', first linked = 'Unspecified', second linked = 'Nanded'
+    inc_recover, grvs_recover = _create_incident_with_grievances(
+        db,
+        taluka="Unspecified",
+        locality="Station Road",
+        category_id="C003",
+        department_id="D002",
+        citizen_sessions=["s-unspec-1", "s-unspec-2"],
+        status_val="HUMAN_REVIEW",
+    )
+    grvs_recover[1].broad_location_taluka = "Nanded"
+    db.commit()
+    res_recover = svc.evaluate_incident_eligibility(db, incident_id=inc_recover.incident_id)
+    assert res_recover.eligible is True
+    assert res_recover.broad_location_taluka == "Nanded"
+    assert res_recover.normalized_taluka == "nanded"
+    assert res_recover.broad_location_locality == "Station Road"
+
+    # 2. Multiple linked grievances with same valid taluka (case/whitespace differences normalized)
+    inc_consistent, grvs_consistent = _create_incident_with_grievances(
+        db,
+        taluka="Unspecified",
+        locality="Taroda Naka",
+        citizen_sessions=["s-cons-1", "s-cons-2"],
+    )
+    grvs_consistent[0].broad_location_taluka = "Nanded"
+    grvs_consistent[1].broad_location_taluka = " nanded "
+    db.commit()
+    res_consistent = svc.evaluate_incident_eligibility(db, incident_id=inc_consistent.incident_id)
+    assert res_consistent.eligible is True
+    assert res_consistent.normalized_taluka == "nanded"
+
+    # 3. Conflicting talukas across linked grievances -> reject safely
+    inc_conflict, grvs_conflict = _create_incident_with_grievances(
+        db,
+        taluka="Unspecified",
+        locality="Station Road",
+        citizen_sessions=["s-conf-1", "s-conf-2"],
+    )
+    grvs_conflict[0].broad_location_taluka = "Nanded"
+    grvs_conflict[1].broad_location_taluka = "Kinwat"
+    db.commit()
+    res_conflict = svc.evaluate_incident_eligibility(db, incident_id=inc_conflict.incident_id)
+    assert res_conflict.eligible is False
+    assert res_conflict.reason_code == "MISSING_OR_AMBIGUOUS_LOCATION"
+
+    # 4. All linked grievances have 'Unspecified' -> reject safely
+    inc_all_unspec, _ = _create_incident_with_grievances(
+        db,
+        taluka="Unspecified",
+        locality="Ward 6",
+        citizen_sessions=["s-none-1", "s-none-2"],
+    )
+    res_all_unspec = svc.evaluate_incident_eligibility(db, incident_id=inc_all_unspec.incident_id)
+    assert res_all_unspec.eligible is False
+    assert res_all_unspec.reason_code == "MISSING_OR_AMBIGUOUS_LOCATION"
+
+    # 5. Existing valid incident taluka accepted directly
+    inc_valid, grvs_valid = _create_incident_with_grievances(
+        db,
+        taluka="Nanded",
+        locality="Cidco",
+        citizen_sessions=["s-valid-1", "s-valid-2"],
+    )
+    grvs_valid[0].broad_location_taluka = "Unspecified"
+    db.commit()
+    res_valid = svc.evaluate_incident_eligibility(db, incident_id=inc_valid.incident_id)
+    assert res_valid.eligible is True
+    assert res_valid.broad_location_taluka == "Nanded"
+    assert res_valid.broad_location_locality == "Cidco"
