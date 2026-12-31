@@ -389,6 +389,26 @@ def _serialize_staff_alert(
     )
 
 
+def _resolve_verified_location_field(
+    incident_value: str | None,
+    grievance_values: list[str | None],
+) -> str | None:
+    """Accept a valid incident location field or fall back only to a single consistent linked value."""
+    if _is_matchable_location(incident_value) and _normalize_location(incident_value):
+        return " ".join((incident_value or "").strip().split())
+
+    consistent: dict[str, str] = {}
+    for candidate in grievance_values:
+        if _is_matchable_location(candidate):
+            norm = _normalize_location(candidate)
+            if norm and norm not in consistent:
+                consistent[norm] = " ".join((candidate or "").strip().split())
+
+    if len(consistent) == 1:
+        return next(iter(consistent.values()))
+    return None
+
+
 def _evaluate_incident_rows(
     *,
     incident_id: str,
@@ -436,9 +456,17 @@ def _evaluate_incident_rows(
                 existing_alert_id=existing_alert.alert_id if existing_alert else None,
             )
 
+    resolved_taluka = _resolve_verified_location_field(
+        taluka,
+        [g.broad_location_taluka for g in non_draft],
+    )
+    resolved_locality = _resolve_verified_location_field(
+        locality,
+        [g.broad_location_locality for g in non_draft],
+    )
     disp_taluka, disp_locality, norm_taluka, norm_locality = normalize_verified_locality(
-        taluka or non_draft[0].broad_location_taluka,
-        locality or non_draft[0].broad_location_locality,
+        resolved_taluka,
+        resolved_locality,
     )
     if not disp_taluka or not disp_locality or not norm_taluka or not norm_locality:
         return CivicIncidentEligibilityResult(
