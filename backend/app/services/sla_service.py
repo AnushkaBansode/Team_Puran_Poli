@@ -1896,6 +1896,14 @@ class SlaSweepScheduler:
                     batch_size=self._settings.sla_sweep_batch_size,
                     lease_fence=fence,
                 )
+                if self._settings.silent_citizen_followup_enabled and not heartbeat.lease_lost_event.is_set():
+                    from app.services.silent_citizen_service import run_periodic_silent_citizen_sweep
+
+                    summary["silent_citizen"] = run_periodic_silent_citizen_sweep(
+                        sweep_db,
+                        app_settings=self._settings,
+                        lease_fence=fence,
+                    )
                 if heartbeat.lease_lost_event.is_set():
                     raise SchedulerLeaseLostError("Scheduler lease was superseded during SLA sweep.")
 

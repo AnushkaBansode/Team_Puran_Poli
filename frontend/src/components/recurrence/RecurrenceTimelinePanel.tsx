@@ -64,7 +64,7 @@ function EvidenceRecordCard({
     <li
       className={`ext6-card-hover rounded-xl border p-4 sm:p-5 text-xs space-y-3 transition ${
         highlighted
-          ? 'border-[#0F766E] bg-teal-50/40 ring-1 ring-[#0F766E]/25 dark:border-teal-500 dark:bg-teal-950/25'
+          ? 'border-[#6554D0] bg-violet-50/40 ring-1 ring-[#6554D0]/25 dark:border-violet-500 dark:bg-violet-950/25'
           : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111C33]'
       }`}
     >
@@ -73,7 +73,7 @@ function EvidenceRecordCard({
           <span className="rounded-md bg-[#F8F7F4] px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700 dark:bg-slate-800 dark:text-slate-200">
             {copy.episodeLabel} {episodeNumber}
           </span>
-          <span className="font-mono text-xs font-bold text-[#0F766E] dark:text-teal-300">
+          <span className="font-mono text-xs font-bold text-[#6554D0] dark:text-violet-300">
             {record.public_reference}
           </span>
           <span className="rounded-full border border-slate-300 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold uppercase text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
@@ -108,7 +108,7 @@ function EvidenceRecordCard({
           Submitted: <strong className="font-semibold text-[#0F172A] dark:text-white">{formatDate(record.submitted_at, record.date_granularity)}</strong>
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
           Resolved:{' '}
           <strong className="font-semibold text-[#0F172A] dark:text-white">
             {record.resolution_recorded && record.resolved_at
@@ -129,18 +129,18 @@ function EvidenceRecordCard({
       </div>
 
       {record.resolution_excerpt && (
-        <p className="rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+        <p className="rounded-xl border border-indigo-200/90 bg-indigo-50/80 px-3 py-2 text-xs text-indigo-950 dark:border-indigo-800/50 dark:bg-indigo-950/30 dark:text-indigo-200">
           Recorded resolution note: {record.resolution_excerpt}
         </p>
       )}
 
       {record.status_history.length > 0 && (
         <details className="pt-0.5">
-          <summary className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300">
+          <summary className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#6554D0] hover:underline dark:text-violet-300">
             <History className="h-3.5 w-3.5" aria-hidden="true" />
             {copy.statusHistoryLabel} ({record.status_history.length})
           </summary>
-          <ul className="mt-2 space-y-1.5 border-l-2 border-teal-200 pl-3.5 dark:border-teal-800">
+          <ul className="mt-2 space-y-1.5 border-l-2 border-violet-200 pl-3.5 dark:border-violet-800">
             {record.status_history.map((h, i) => (
               <li key={i} className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                 <span className="font-semibold text-[#0F172A] dark:text-white">
@@ -175,18 +175,18 @@ function TimelineEpisodeNode({
   const nodeColor = episode.is_post_resolution_recurrence
     ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-400 dark:bg-rose-950/60 dark:text-rose-200'
     : episode.resolution_recorded
-      ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-200'
-      : 'border-[#0F766E] bg-teal-50 text-[#0F766E] dark:border-teal-400 dark:bg-teal-950/60 dark:text-teal-200';
+      ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200'
+      : 'border-[#6554D0] bg-violet-50 text-[#6554D0] dark:border-violet-400 dark:bg-violet-950/60 dark:text-violet-200';
 
   return (
     <button
       type="button"
       onClick={onToggleSelect}
       aria-pressed={isSelected}
-      className={`ext6-card-hover flex w-full flex-col justify-between md:w-[220px] md:shrink-0 md:self-stretch text-left rounded-2xl border p-4 space-y-3 transition focus-visible:outline-2 focus-visible:outline-[#0F766E] ${
+      className={`ext6-card-hover flex w-full flex-col justify-between md:w-[220px] md:shrink-0 md:self-stretch text-left rounded-2xl border p-4 space-y-3 transition focus-visible:outline-2 focus-visible:outline-[#6554D0] ${
         isSelected
-          ? 'border-[#0F766E] bg-white ring-2 ring-[#0F766E]/25 shadow-sm dark:border-teal-400 dark:bg-[#111C33]'
-          : 'border-slate-200 bg-white shadow-2xs hover:border-teal-600/50 dark:border-slate-800 dark:bg-[#111C33]'
+          ? 'border-[#6554D0] bg-white ring-2 ring-[#6554D0]/25 shadow-sm dark:border-violet-400 dark:bg-[#111C33]'
+          : 'border-slate-200 bg-white shadow-2xs hover:border-violet-600/50 dark:border-slate-800 dark:bg-[#111C33]'
       }`}
     >
       <div className="w-full space-y-3">
@@ -202,7 +202,7 @@ function TimelineEpisodeNode({
                 {copy.episodeLabel} {episode.episode_number}
               </p>
             </div>
-            <span className="shrink-0 rounded-md border border-slate-200 bg-[#F8F7F4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0F766E] dark:border-slate-700 dark:bg-slate-800 dark:text-teal-300">
+            <span className="shrink-0 rounded-md border border-slate-200 bg-[#F8F7F4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#6554D0] dark:border-slate-700 dark:bg-slate-800 dark:text-violet-300">
               {episode.persisted_incident_id ?? episode.episode_id}
             </span>
           </div>
@@ -221,8 +221,8 @@ function TimelineEpisodeNode({
           </p>
 
           {episode.resolution_recorded && episode.latest_resolved_at ? (
-            <div className="flex w-full items-start gap-2 rounded-xl border border-emerald-300/90 bg-emerald-50/90 px-3 py-2 text-xs font-semibold leading-snug text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-200">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+            <div className="flex w-full items-start gap-2 rounded-xl border border-indigo-300/90 bg-indigo-50/90 px-3 py-2 text-xs font-semibold leading-snug text-indigo-950 dark:border-indigo-700/60 dark:bg-indigo-950/40 dark:text-indigo-200">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-700 dark:text-indigo-300" aria-hidden="true" />
               <span>
                 {copy.resolutionRecordedLabel}:{' '}
                 {formatDate(episode.latest_resolved_at, dateGranularity)}
@@ -250,7 +250,7 @@ function TimelineEpisodeNode({
             </span>
           )}
           {episode.has_reopened_grievance && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-900 dark:border-teal-700/50 dark:bg-teal-950/40 dark:text-teal-200">
+            <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-900 dark:border-violet-700/50 dark:bg-violet-950/40 dark:text-violet-200">
               <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
               {copy.reopenedBadge}
             </span>
@@ -346,7 +346,7 @@ function CrossCategoryGraph({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-            <GitBranch className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+            <GitBranch className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
             {copy.crossCategoryTitle}
           </h3>
           <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
@@ -361,8 +361,8 @@ function CrossCategoryGraph({
       {/* Connected Node Relationship Graph */}
       <div className="grid items-center gap-3 md:grid-cols-[1fr_auto_1.35fr]">
         {/* Primary Hotspot Node */}
-        <div className="rounded-xl border-2 border-[#0F766E] bg-white p-3.5 shadow-2xs dark:border-teal-500 dark:bg-[#111C33]">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-teal-300">
+        <div className="rounded-xl border-2 border-[#6554D0] bg-white p-3.5 shadow-2xs dark:border-violet-500 dark:bg-[#111C33]">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[#6554D0] dark:text-violet-300">
             Primary Hotspot Category
           </p>
           <p className="mt-1 text-sm font-bold text-[#0F172A] dark:text-white">
@@ -424,7 +424,7 @@ function CrossCategoryGraph({
                     {assoc.related_department_id ? ` · ${assoc.related_department_id}` : ''}
                   </span>
                 </div>
-                <p className="font-semibold text-[#0F766E] dark:text-teal-300">
+                <p className="font-semibold text-[#6554D0] dark:text-violet-300">
                   {assoc.relationship_label}
                 </p>
                 <p className="text-slate-600 dark:text-slate-300">{assoc.rationale}</p>
@@ -488,7 +488,7 @@ export function RecurrenceTimelinePanel({
             <button
               type="button"
               onClick={() => setFocusedEpisodeNumber(null)}
-              className="text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+              className="text-xs font-semibold text-[#6554D0] hover:underline dark:text-violet-300"
             >
               Show all episodes ({hotspot.chronological_incidents.length})
             </button>
@@ -547,7 +547,7 @@ export function RecurrenceTimelinePanel({
                 onClick={() => setFocusedEpisodeNumber(null)}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                   focusedEpisodeNumber === null
-                    ? 'bg-[#0F172A] text-white dark:bg-teal-600'
+                    ? 'bg-[#0F172A] text-white dark:bg-violet-600'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                 }`}
               >
@@ -564,7 +564,7 @@ export function RecurrenceTimelinePanel({
                   }
                   className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                     focusedEpisodeNumber === ep.episode_number
-                      ? 'bg-[#0F766E] text-white dark:bg-teal-600'
+                      ? 'bg-[#6554D0] text-white dark:bg-violet-600'
                       : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
@@ -596,7 +596,7 @@ export function RecurrenceTimelinePanel({
         <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs space-y-3 dark:border-slate-800 dark:bg-[#111C33]">
           <div className="space-y-1.5">
             <p className="inline-flex items-center gap-1.5 font-bold text-[#0F172A] dark:text-white">
-              <span className="h-2 w-2 rounded-full bg-[#0F766E]" aria-hidden="true" />
+              <span className="h-2 w-2 rounded-full bg-[#6554D0]" aria-hidden="true" />
               {copy.observedFactsTitle}
             </p>
             <ul className="list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">

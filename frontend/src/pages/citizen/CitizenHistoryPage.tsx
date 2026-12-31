@@ -72,7 +72,7 @@ export function CitizenHistoryPage() {
       header: t.tracking.summaryReference,
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
           {r.public_reference}
         </span>
       ),
@@ -128,7 +128,7 @@ export function CitizenHistoryPage() {
         <Link
           to={`/citizen/track-grievance/${encodeURIComponent(r.public_reference)}`}
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-violet-600 hover:text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           <span>{t.citizenPortal.viewDetailsBtn}</span>
           <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -160,7 +160,7 @@ export function CitizenHistoryPage() {
           </div>
           <Link
             to="/citizen/register-grievance"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0D5F59]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5141B8]"
           >
             <FilePlus2 className="h-4 w-4" aria-hidden="true" />
             <span>{t.citizenPortal.quickRegisterTitle}</span>
@@ -234,7 +234,7 @@ export function CitizenHistoryPage() {
                 className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+                  <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
                     {row.public_reference}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -254,7 +254,7 @@ export function CitizenHistoryPage() {
                   </span>
                   <Link
                     to={`/citizen/track-grievance/${encodeURIComponent(row.public_reference)}`}
-                    className="inline-flex items-center gap-1 font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+                    className="inline-flex items-center gap-1 font-semibold text-[#6554D0] hover:underline dark:text-violet-300"
                   >
                     <span>{t.citizenPortal.viewDetailsBtn}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

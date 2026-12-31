@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '../context/LanguageContext';
 import { PromiseListPanel } from '../components/promises/PromiseListPanel';
 import { PromiseMonitoringPanel } from '../components/promises/PromiseMonitoringPanel';
-import { getPromiseCopy } from '../components/promises/promiseCopy';
+import {
+  formatIstDateTime,
+  formatSweepSummary,
+  getPromiseCopy,
+  istDatetimeLocalToUtcIso,
+  toIstDatetimeLocalValue,
+} from '../components/promises/promiseCopy';
 import { promiseService } from '../services/promiseService';
 import type {
   CivicPromise,
@@ -396,6 +402,34 @@ describe('Civic Promise Tracker UI', () => {
 
     fireEvent.click(screen.getByText('Check Deadlines Now'));
     await waitFor(() => expect(mockedService.triggerSweep).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Scanned 2 commitments. New overdue alerts: 1. New approaching alerts: 0. Simulated delivery only.'
+        )
+      ).toBeInTheDocument()
+    );
+  });
+
+  it('handles UTC/naive/IST timezone round-trips accurately across year boundaries', () => {
+    // 2027-01-01 18:29:00 UTC == 2027-01-01 11:59 pm IST
+    expect(formatIstDateTime('2027-01-01T18:29:00Z')).toMatch(/01 Jan 2027.*11:59 pm IST/i);
+    // Legacy naive UTC timestamp from SQLite still renders as 11:59 pm IST (NOT 6:29 pm IST!)
+    expect(formatIstDateTime('2027-01-01T18:29:00')).toMatch(/01 Jan 2027.*11:59 pm IST/i);
+    // 2027-01-02 00:17:00 UTC == 2027-01-02 05:47 am IST
+    expect(formatIstDateTime('2027-01-02T00:17:00Z')).toMatch(/02 Jan 2027.*05:47 am IST/i);
+    // datetime-local round-trip explicitly in IST (+05:30)
+    expect(toIstDatetimeLocalValue('2027-01-01T18:29:00Z')).toBe('2027-01-01T23:59');
+    expect(istDatetimeLocalToUtcIso('2027-01-06T10:00')).toBe('2027-01-06T04:30:00.000Z');
+    // Year boundary crossing: 2026-12-31 18:30 UTC == 2027-01-01 00:00 IST
+    expect(toIstDatetimeLocalValue('2026-12-31T18:30:00Z')).toBe('2027-01-01T00:00');
+    // Sweep summary localization in EN / HI / MR
+    expect(
+      formatSweepSummary(getPromiseCopy('hi'), { scanned: 3, overdue: 0, approaching: 0 })
+    ).toContain('कुल 3 वचन जांचे गए');
+    expect(
+      formatSweepSummary(getPromiseCopy('mr'), { scanned: 3, overdue: 0, approaching: 0 })
+    ).toContain('एकूण 3 वचने तपासली गेली');
   });
 
   it('handles API error retry state and supports Hindi/Marathi copy', async () => {

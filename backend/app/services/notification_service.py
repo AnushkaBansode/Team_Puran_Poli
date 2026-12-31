@@ -44,6 +44,8 @@ NotificationEventType = Literal[
     "PROMISE_CANCELLED",
     "PROMISE_APPROACHING",
     "PROMISE_OVERDUE",
+    "CITIZEN_FOLLOWUP_REMINDER",
+    "CITIZEN_SILENCE_ESCALATED",
 ]
 
 NotificationRecipientRole = Literal[

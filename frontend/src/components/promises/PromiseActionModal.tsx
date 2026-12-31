@@ -3,7 +3,13 @@ import { X } from 'lucide-react';
 import type { ActorType } from '../../types/grievance';
 import type { CivicPromise } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
-import { formatIstDateTime, type PromiseCopy } from './promiseCopy';
+import {
+  formatIstDateTime,
+  istDatetimeLocalToUtcIso,
+  parseApiUtcDate,
+  toIstDatetimeLocalValue,
+  type PromiseCopy,
+} from './promiseCopy';
 
 export type PromiseActionMode = 'revise' | 'fulfill' | 'cancel';
 
@@ -16,13 +22,6 @@ interface PromiseActionModalProps {
   onSuccess: (message: string) => void;
 }
 
-function toDatetimeLocalValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 export function PromiseActionModal({
   mode,
   promise,
@@ -32,8 +31,9 @@ export function PromiseActionModal({
   onSuccess,
 }: PromiseActionModalProps) {
   const [newDeadline, setNewDeadline] = useState(() => {
-    const suggested = new Date(Math.max(Date.now() + 86400000, new Date(promise.due_at).getTime() + 86400000));
-    return toDatetimeLocalValue(suggested.toISOString());
+    const baseMs = parseApiUtcDate(promise.due_at)?.getTime() ?? Date.now();
+    const suggested = new Date(Math.max(Date.now() + 86400000, baseMs + 86400000));
+    return toIstDatetimeLocalValue(suggested.toISOString());
   });
   const [reason, setReason] = useState('');
   const [completionNote, setCompletionNote] = useState('');
@@ -65,8 +65,8 @@ export function PromiseActionModal({
         setError(copy.newDeadlineLabel);
         return;
       }
-      const parsed = new Date(newDeadline);
-      if (Number.isNaN(parsed.getTime())) {
+      const utcIso = istDatetimeLocalToUtcIso(newDeadline);
+      if (!utcIso) {
         setError(copy.newDeadlineLabel);
         return;
       }
@@ -79,7 +79,7 @@ export function PromiseActionModal({
         await promiseService.reviseDeadline(
           promise.promise_id,
           {
-            new_due_at: parsed.toISOString(),
+            new_due_at: utcIso,
             reason: reason.trim(),
             expected_version: promise.version,
           },

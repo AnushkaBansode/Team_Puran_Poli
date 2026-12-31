@@ -10,7 +10,7 @@ import type {
 } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
 import { PromiseActionModal } from './PromiseActionModal';
-import { formatIstDateTime, getPromiseCopy } from './promiseCopy';
+import { formatIstDateTime, formatSweepSummary, getPromiseCopy } from './promiseCopy';
 import { PromiseStatusBadge } from './PromiseStatusBadge';
 
 interface PromiseMonitoringPanelProps {
@@ -72,7 +72,11 @@ export function PromiseMonitoringPanel({
     try {
       const res = await promiseService.triggerSweep();
       setNotice(
-        `Scanned ${res.scanned_count}: ${res.overdue_alerts_created} overdue, ${res.approaching_alerts_created} approaching (${res.delivery_mode}).`
+        formatSweepSummary(copy, {
+          scanned: res.scanned_count,
+          overdue: res.overdue_alerts_created,
+          approaching: res.approaching_alerts_created,
+        })
       );
       await load();
     } catch (err) {

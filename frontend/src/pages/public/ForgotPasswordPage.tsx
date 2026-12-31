@@ -1,10 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, Info, KeyRound, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, Info, KeyRound, ShieldAlert } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { ApiError } from '../../services/apiClient';
 import { grievanceService } from '../../services/grievanceService';
-import { MastermindBrandLockup } from '../../components/common/BrandLogo';
+import { ProjectHeader } from '../../components/layout/ProjectHeader';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -142,18 +142,10 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F5F3FF] px-4 py-12 text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]">
+    <div className="flex min-h-screen flex-col bg-[#F5F3FF] text-[#0B1026] dark:bg-[#0B1026] dark:text-[#F5F3FF]">
+      <ProjectHeader backTo="/login" />
+      <div className="flex flex-1 items-center justify-center px-4 py-12">
       <div className="midnights-hero w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-5">
-        <div className="flex items-center justify-between">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:underline dark:text-violet-300"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t.register.backToLogin}
-          </Link>
-          <MastermindBrandLockup brandName={t.brand.name} size="xs" />
-        </div>
 
         <div>
           <h1 className="text-xl font-bold">{t.forgotPassword.title}</h1>
@@ -348,6 +340,7 @@ export function ForgotPasswordPage() {
             {step === 'request' ? t.forgotPassword.haveTokenToggle : t.forgotPassword.backToRequestToggle}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

@@ -7,7 +7,11 @@ import type {
   ExtractedPromiseCandidate,
 } from '../../types/promise';
 import { promiseService } from '../../services/promiseService';
-import type { PromiseCopy } from './promiseCopy';
+import {
+  istDatetimeLocalToUtcIso,
+  toIstDatetimeLocalValue,
+  type PromiseCopy,
+} from './promiseCopy';
 
 interface EditableDraft extends ExtractedPromiseCandidate {
   selected: boolean;
@@ -22,14 +26,6 @@ interface PromiseExtractionModalProps {
   copy: PromiseCopy;
   onClose: () => void;
   onConfirmed: (message: string) => void;
-}
-
-function toLocalInput(iso?: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function PromiseExtractionModal({
@@ -80,7 +76,7 @@ export function PromiseExtractionModal({
         res.candidates.map((c) => ({
           ...c,
           selected: c.kind === 'ACTIONABLE' && Boolean(c.proposed_due_at),
-          dueLocal: toLocalInput(c.proposed_due_at),
+          dueLocal: toIstDatetimeLocalValue(c.proposed_due_at),
         }))
       );
     } catch (err) {
@@ -108,8 +104,8 @@ export function PromiseExtractionModal({
         setError(copy.clarificationRequiredError);
         return;
       }
-      const parsedDue = new Date(d.dueLocal);
-      if (Number.isNaN(parsedDue.getTime())) {
+      const utcIso = istDatetimeLocalToUtcIso(d.dueLocal);
+      if (!utcIso) {
         setError(copy.clarificationRequiredError);
         return;
       }
@@ -117,7 +113,7 @@ export function PromiseExtractionModal({
         action_text: d.action_text.trim(),
         source_quote: d.source_quote.trim(),
         deadline_phrase: d.deadline_phrase ?? null,
-        due_at: parsedDue.toISOString(),
+        due_at: utcIso,
         responsible_authority: d.responsible_authority.trim() || null,
         assigned_staff_id: d.assigned_staff_id ?? null,
         source_method: result.extraction_source,

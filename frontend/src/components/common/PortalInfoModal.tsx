@@ -65,19 +65,19 @@ export function PortalInfoModal({
       onClick={onClose}
     >
       <div
-        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#E7C68E]/35 bg-[#0B1026] p-6 text-[#F5F3FF] shadow-2xl"
+        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-violet-300/30 bg-[#0B1026] p-6 text-[#F5F3FF] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 border-b border-white/15 pb-3.5">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              {icon ?? <Info className="h-4 w-4 shrink-0 text-[#F3D299]" />}
+              {icon ?? <Info className="h-4 w-4 shrink-0 text-sky-300" />}
               <h2 id={titleId} className="text-base font-bold text-white sm:text-lg">
                 {content.title}
               </h2>
             </div>
             {content.statusBadge && (
-              <span className="inline-flex items-center rounded-full border border-indigo-300/35 bg-[#171B3D] px-2.5 py-0.5 text-[11px] font-semibold text-[#F3D299]">
+              <span className="inline-flex items-center rounded-full border border-violet-300/35 bg-[#171B3D] px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
                 {content.statusBadge}
               </span>
             )}
@@ -87,7 +87,7 @@ export function PortalInfoModal({
             type="button"
             onClick={onClose}
             aria-label={closeLabel}
-            className="rounded-lg p-1.5 text-[#CBD5E1] transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#F3D299]"
+            className="rounded-lg p-1.5 text-[#CBD5E1] transition hover:bg-violet-400/15 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
           >
             <X className="h-4 w-4" />
           </button>
@@ -103,7 +103,7 @@ export function PortalInfoModal({
                   key={section.heading}
                   className="rounded-xl border border-indigo-400/20 bg-[#121735]/85 p-3.5"
                 >
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#F3D299]">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-violet-200">
                     {section.heading}
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#E2E8F0]/95">
@@ -120,7 +120,7 @@ export function PortalInfoModal({
             <Link
               to={content.ctaTo}
               onClick={onClose}
-              className="rounded-xl bg-gradient-to-r from-[#38BDF8] via-[#6366F1] to-[#A78BFA] px-4 py-2 text-xs font-bold text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-[#F3D299]"
+              className="rounded-xl bg-gradient-to-r from-[#38BDF8] via-[#6366F1] to-[#A78BFA] px-4 py-2 text-xs font-bold text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-sky-300"
             >
               {content.ctaLabel}
             </Link>
@@ -128,7 +128,7 @@ export function PortalInfoModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[#E7C68E]/40 bg-[#171B3D] px-4 py-2 text-xs font-semibold text-[#F3D299] transition hover:bg-[#1E2554] focus-visible:outline-2 focus-visible:outline-[#F3D299]"
+            className="rounded-xl border border-violet-300/35 bg-[#171B3D] px-4 py-2 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/15 focus-visible:outline-2 focus-visible:outline-sky-300"
           >
             {closeLabel}
           </button>

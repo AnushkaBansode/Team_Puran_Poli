@@ -254,7 +254,7 @@ export function OfficerGrievanceDetailPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-lg font-bold text-[#0F172A] dark:text-teal-300">
+              <span className="font-mono text-lg font-bold text-[#0F172A] dark:text-violet-300">
                 {item.public_reference}
               </span>
               <StatusChip status={item.status} />
@@ -297,7 +297,7 @@ export function OfficerGrievanceDetailPage() {
           {/* A. Grievance Information */}
           <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex items-center gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
-              <FileText className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+              <FileText className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
               <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
                 A. Grievance Information & Description
               </h2>
@@ -366,7 +366,7 @@ export function OfficerGrievanceDetailPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                <UserCheck className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+                <UserCheck className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
                 <span>B. Citizen & Privacy Scope</span>
               </h2>
               {item.identity_hiding && <SensitiveLockBadge label={t.tracking.privacyMaskBadge} />}
@@ -397,7 +397,7 @@ export function OfficerGrievanceDetailPage() {
           <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                <ShieldCheck className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+                <ShieldCheck className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
                 <span>C. Investigation Workspace & Policy Guardrails</span>
               </h2>
               <span className="rounded-full border border-slate-300 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
@@ -482,10 +482,10 @@ export function OfficerGrievanceDetailPage() {
                   <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] dark:text-white">
-                        <GitMerge className="h-3.5 w-3.5 text-[#0F766E]" />
+                        <GitMerge className="h-3.5 w-3.5 text-[#6554D0]" />
                         {incident.incident_title}
                       </span>
-                      <span className="font-mono text-[11px] text-[#0F766E] dark:text-teal-300">
+                      <span className="font-mono text-[11px] text-[#6554D0] dark:text-violet-300">
                         {incident.linked_references.length} {t.supervisor.linkedCountLabel}
                       </span>
                     </div>
@@ -508,7 +508,7 @@ export function OfficerGrievanceDetailPage() {
                 </span>
                 <EscalationLevelBadge level={item.escalation_level} />
                 {typeof item.reopened_count === 'number' && item.reopened_count > 0 && (
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-600/40 dark:bg-amber-950/40 dark:text-amber-200">
+                  <span className="rounded-full border border-violet-300 bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-900 dark:border-violet-600/40 dark:bg-violet-950/40 dark:text-violet-200">
                     Reopened ×{item.reopened_count}
                   </span>
                 )}
@@ -580,7 +580,7 @@ export function OfficerGrievanceDetailPage() {
 
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-              <Bell className="h-4 w-4 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+              <Bell className="h-4 w-4 text-violet-600 dark:text-violet-300" aria-hidden="true" />
               <span>{t.officerPortal.caseSections.notifications}</span>
             </h2>
             {item.notifications.length === 0 ? (
@@ -596,7 +596,7 @@ export function OfficerGrievanceDetailPage() {
                       <span className="font-mono text-[10px] font-semibold text-[#0F172A] dark:text-slate-200">
                         {n.channel}
                       </span>
-                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-bold text-violet-800 dark:bg-violet-500/20 dark:text-violet-200">
                         {t.shell.simulatedTag}
                       </span>
                     </div>
@@ -614,7 +614,7 @@ export function OfficerGrievanceDetailPage() {
         <aside className="lg:col-span-4">
           <div className="sticky top-20 space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-              <ClipboardCheck className="h-4 w-4 text-[#0F766E] dark:text-teal-300" aria-hidden="true" />
+              <ClipboardCheck className="h-4 w-4 text-[#6554D0] dark:text-violet-300" aria-hidden="true" />
               <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
                 {t.officerPortal.actionPanelTitle}
               </h2>
@@ -623,7 +623,7 @@ export function OfficerGrievanceDetailPage() {
             {isResolveLockedByPolicy && (
               <div
                 role="status"
-                className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/45 dark:text-amber-100"
+                className="rounded-xl border border-violet-300 bg-violet-50/90 p-3 text-xs text-violet-900 dark:border-violet-500/35 dark:bg-violet-950/45 dark:text-violet-100"
               >
                 <div className="flex items-start gap-2">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -655,7 +655,7 @@ export function OfficerGrievanceDetailPage() {
             {actionSuccess && (
               <div
                 role="status"
-                className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/45 dark:text-emerald-200"
+                className="rounded-xl border border-indigo-300 bg-indigo-50 p-3 text-xs font-semibold text-indigo-900 dark:border-indigo-500/35 dark:bg-indigo-950/45 dark:text-indigo-200"
               >
                 {actionSuccess}
               </div>
@@ -670,7 +670,7 @@ export function OfficerGrievanceDetailPage() {
                 <select
                   value={selectedDept}
                   onChange={(e) => setSelectedDept(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-violet-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 >
                   <option value="">{item.department_name || 'Unassigned'}</option>
                   {departments.map((d) => (
@@ -697,7 +697,7 @@ export function OfficerGrievanceDetailPage() {
                 id="officer-status-select"
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value as GrievanceStatus)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-violet-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               >
                 {permittedStatuses.map((s) => (
                   <option
@@ -724,7 +724,7 @@ export function OfficerGrievanceDetailPage() {
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
                 placeholder={t.officerPortal.remarksPlaceholder}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs text-[#0F172A] placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs text-[#0F172A] placeholder:text-slate-400 focus:border-violet-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
 
@@ -732,7 +732,7 @@ export function OfficerGrievanceDetailPage() {
               type="button"
               disabled={actionBusy}
               onClick={() => void executeStatusUpdate(selectedStatus)}
-              className="w-full rounded-xl bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-50 dark:bg-teal-700 dark:hover:bg-teal-600"
+              className="w-full rounded-xl bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-50 dark:bg-violet-700 dark:hover:bg-violet-600"
             >
               {actionBusy ? t.common.loading : t.officerPortal.applyUpdateBtn}
             </button>
@@ -748,7 +748,7 @@ export function OfficerGrievanceDetailPage() {
                     tone: 'primary',
                   })
                 }
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 transition hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-teal-700/50 dark:bg-teal-950/40 dark:text-teal-200"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-violet-700/50 dark:bg-violet-950/40 dark:text-violet-200"
               >
                 <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Accept & Start Investigation</span>
@@ -780,7 +780,7 @@ export function OfficerGrievanceDetailPage() {
                     tone: 'amber',
                   })
                 }
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-600/40 dark:bg-amber-950/40 dark:text-amber-200"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 dark:border-violet-600/40 dark:bg-violet-950/40 dark:text-violet-200"
               >
                 <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t.officerPortal.escalateHumanBtn}</span>
@@ -801,7 +801,7 @@ export function OfficerGrievanceDetailPage() {
                     tone: 'primary',
                   })
                 }
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-600/40 dark:bg-emerald-950/40 dark:text-emerald-200"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-indigo-600/40 dark:bg-indigo-950/40 dark:text-indigo-200"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t.officerPortal.markResolvedBtn}</span>

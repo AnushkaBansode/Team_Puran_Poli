@@ -712,8 +712,8 @@ def test_07_lifecycle_intelligence_sweep_stats_and_no_auto_close(promise_env):
     assert dist.json()["department_breakdown"][0]["department_id"] == "D01"
 
 
-def test_08_alembic_migration_0016_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
-    """Verify additive migration 0016 upgrades cleanly from 0001..0015_extension04_fv and downgrades cleanly."""
+def test_08_alembic_migration_0017_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
+    """Verify additive migration 0017 upgrades cleanly from 0001..0016_extension05_silent_conn and downgrades cleanly."""
     mig_db = tmp_path / "alembic_promise_test.db"
     mig_url = f"sqlite:///{mig_db.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", mig_url)
@@ -726,10 +726,10 @@ def test_08_alembic_migration_0016_upgrade_and_downgrade(tmp_path: Path, monkeyp
     alembic_cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
 
-    # Confirm single Alembic head equals 0016_civic_promise_tracker
+    # Confirm single Alembic head equals 0017_civic_promise_tracker
     from alembic.script import ScriptDirectory
     script_dir = ScriptDirectory.from_config(alembic_cfg)
-    assert script_dir.get_heads() == ["0016_civic_promise_tracker"]
+    assert script_dir.get_heads() == ["0017_civic_promise_tracker"]
 
     command.upgrade(alembic_cfg, "head")
     eng = build_engine(database_url=mig_url)
@@ -737,16 +737,18 @@ def test_08_alembic_migration_0016_upgrade_and_downgrade(tmp_path: Path, monkeyp
         tables = set(sa_inspect(eng).get_table_names())
         assert "civic_promises" in tables
         assert "civic_promise_events" in tables
+        assert "citizen_follow_ups" in tables
         assert "grievance_evidence" in tables
     finally:
         eng.dispose()
 
-    command.downgrade(alembic_cfg, "0015_extension04_fv")
+    command.downgrade(alembic_cfg, "0016_extension05_silent_conn")
     eng2 = build_engine(database_url=mig_url)
     try:
         tables_after = set(sa_inspect(eng2).get_table_names())
         assert "civic_promises" not in tables_after
         assert "civic_promise_events" not in tables_after
+        assert "citizen_follow_ups" in tables_after
         assert "grievance_evidence" in tables_after
     finally:
         eng2.dispose()
@@ -851,3 +853,74 @@ def test_09_scheduler_integration_dedup_exclusions_and_failure_isolation(promise
         s3 = run_periodic_sla_sweep(db, now=now)
         assert s3["scanned_count"] >= 1
         assert s3["errors_count"] == 0
+
+
+def test_10_utc_serialization_roundtrip_and_year_boundary(promise_env):
+    """Ensure SQLite naive UTC datetimes always serialize with explicit 'Z' suffix & exact instants."""
+    client = promise_env["client"]
+    ref = promise_env["ids"]["g_water_ref"]
+
+    # Year-boundary IST inputs matching the manual browser reproduction cases:
+    # 1) 2027-01-01 23:59 IST == 2027-01-01T18:29:00Z
+    # 2) 2027-01-02 05:47 IST == 2027-01-02T00:17:00Z
+    # 3) Revision 2027-01-06 10:00 IST == 2027-01-06T04:30:00Z
+    tanker_due_utc = "2027-01-01T18:29:00Z"
+    inspect_due_utc = "2027-01-02T00:17:00Z"
+    revised_due_utc = "2027-01-06T04:30:00Z"
+
+    c_resp = client.post(
+        f"/api/grievances/{ref}/promises/confirm",
+        headers=promise_env["headers"]["officer_d01"],
+        json={
+            "officer_confirmed": True,
+            "items": [
+                {
+                    "action_text": "Arrange a water tanker tomorrow",
+                    "source_quote": "arrange a water tanker tomorrow",
+                    "due_at": tanker_due_utc,
+                },
+                {
+                    "action_text": "Inspect the damaged pipeline within two days",
+                    "source_quote": "inspect the damaged pipeline within two days",
+                    "due_at": inspect_due_utc,
+                },
+            ],
+        },
+    )
+    assert c_resp.status_code == 201
+    p_tanker, p_inspect = c_resp.json()["promises"]
+
+    # Every API timestamp MUST end with 'Z' (explicit UTC, never naive!)
+    assert p_tanker["original_due_at"].endswith("Z")
+    assert p_tanker["due_at"].endswith("Z")
+    assert p_tanker["confirmed_at"].endswith("Z")
+    assert p_tanker["events"][0]["created_at"].endswith("Z")
+    assert p_tanker["original_due_at"] == "2027-01-01T18:29:00Z"
+    assert p_inspect["original_due_at"] == "2027-01-02T00:17:00Z"
+
+    # GET read-back from SQLite preserves exact UTC instant with 'Z'
+    g_resp = client.get(f"/api/grievances/{ref}/promises", headers=promise_env["headers"]["citizen_a"])
+    assert g_resp.status_code == 200
+    body = g_resp.json()
+    assert body["grievance_due_at"].endswith("Z")
+    got_tanker = body["promises"][0]
+    assert got_tanker["original_due_at"] == "2027-01-01T18:29:00Z"
+    assert datetime.fromisoformat(got_tanker["original_due_at"].replace("Z", "+00:00")).astimezone(IST).strftime(
+        "%Y-%m-%d %H:%M"
+    ) == "2027-01-01 23:59"
+
+    # Revise with explicit +05:30 offset -> stored and returned as exact 04:30:00Z == 10:00 IST
+    r_resp = client.patch(
+        f"/api/promises/{p_inspect['promise_id']}/revise-deadline",
+        headers=promise_env["headers"]["officer_d01"],
+        json={
+            "new_due_at": "2027-01-06T10:00:00+05:30",
+            "reason": "Equipment shifted across year boundary maintenance window.",
+        },
+    )
+    assert r_resp.status_code == 200
+    rev = r_resp.json()
+    assert rev["due_at"] == revised_due_utc
+    assert rev["original_due_at"] == inspect_due_utc
+    assert rev["events"][-1]["new_due_at"] == revised_due_utc
+    assert rev["events"][-1]["created_at"].endswith("Z")

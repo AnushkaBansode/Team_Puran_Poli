@@ -39,6 +39,7 @@ import {
   PendingDisputesReviewPanel,
 } from '../../components/escalation/Extension07Widgets';
 import { PromiseMonitoringPanel } from '../../components/promises/PromiseMonitoringPanel';
+import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
   ConfirmationModal,
@@ -54,7 +55,7 @@ import {
 type DepartmentView = 'overview' | 'grievances' | 'assign' | 'sla' | 'escalations' | 'audit';
 
 export function DepartmentDashboardPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -418,7 +419,7 @@ export function DepartmentDashboardPage() {
       header: 'Reference ID',
       sortValue: (r) => r.public_reference,
       render: (r) => (
-        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-teal-300">
+        <span className="font-mono text-xs font-bold text-[#0F172A] dark:text-violet-300">
           {r.public_reference}
         </span>
       ),
@@ -523,7 +524,7 @@ export function DepartmentDashboardPage() {
           <Link
             to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
             onClick={(e) => e.stopPropagation()}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-teal-600 hover:text-[#0F766E] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] transition hover:border-violet-600 hover:text-[#6554D0] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
             Inspect
           </Link>
@@ -536,7 +537,7 @@ export function DepartmentDashboardPage() {
               setAssignOfficerId(r.assignee_id ?? '');
               setView('assign');
             }}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-[#0F766E] transition hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-800 dark:text-teal-300"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-[#6554D0] transition hover:bg-violet-50 dark:border-slate-700 dark:bg-slate-800 dark:text-violet-300"
           >
             Assign
           </button>
@@ -547,10 +548,10 @@ export function DepartmentDashboardPage() {
 
   const metrics = [
     { label: 'Total Department', value: scopedCases.length, border: 'border-l-[#0F172A]' },
-    { label: 'Pending', value: pendingCases.length, border: 'border-l-amber-600' },
+    { label: 'Pending', value: pendingCases.length, border: 'border-l-violet-600' },
     { label: 'Under Investigation', value: underInvestigationCases.length, border: 'border-l-slate-500' },
     { label: 'In Progress', value: inProgressCases.length, border: 'border-l-sky-700' },
-    { label: t.departmentPortal.resolvedCasesCol, value: resolvedCases.length, border: 'border-l-[#0F766E]' },
+    { label: t.departmentPortal.resolvedCasesCol, value: resolvedCases.length, border: 'border-l-[#6554D0]' },
     { label: 'Overdue', value: overdueCases.length, border: 'border-l-rose-600' },
     { label: 'Approaching SLA', value: approachingSlaCases.length, border: 'border-l-amber-500' },
     { label: 'Unassigned', value: unassignedCases.length, border: 'border-l-slate-700' },
@@ -583,7 +584,7 @@ export function DepartmentDashboardPage() {
       <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0F766E] dark:text-teal-300">
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6554D0] dark:text-violet-300">
               {t.portalHeroes.departmentHeading}
             </span>
             <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl dark:text-white">
@@ -624,7 +625,7 @@ export function DepartmentDashboardPage() {
               onClick={() => setView(tab.id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeView === tab.id
-                  ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                  ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                   : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
@@ -633,13 +634,13 @@ export function DepartmentDashboardPage() {
           ))}
           <Link
             to="/department/officer-performance"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#6554D0] hover:bg-violet-50 dark:border-slate-700 dark:bg-slate-900 dark:text-violet-300"
           >
             {t.portals.department.nav.performance} →
           </Link>
           <Link
             to="/department/department-analytics"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#6554D0] hover:bg-violet-50 dark:border-slate-700 dark:bg-slate-900 dark:text-violet-300"
           >
             {t.portals.department.nav.analytics} →
           </Link>
@@ -687,7 +688,7 @@ export function DepartmentDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setView('grievances')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#6554D0] hover:underline dark:text-violet-300"
                   >
                     <span>All Department Grievances</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -715,7 +716,7 @@ export function DepartmentDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setView('escalations')}
-                    className="text-xs font-semibold text-[#0F766E] hover:underline dark:text-teal-300"
+                    className="text-xs font-semibold text-[#6554D0] hover:underline dark:text-violet-300"
                   >
                     Manage Escalations →
                   </button>
@@ -725,7 +726,7 @@ export function DepartmentDashboardPage() {
                     role="status"
                     className={`rounded-lg px-3 py-2 text-xs font-semibold ${
                       escFeedback.type === 'ok'
-                        ? 'bg-emerald-50 text-emerald-900'
+                        ? 'bg-indigo-50 text-indigo-900'
                         : 'bg-rose-50 text-rose-900'
                     }`}
                   >
@@ -745,12 +746,12 @@ export function DepartmentDashboardPage() {
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                            <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                               {esc.public_reference}
                             </span>
                             <RiskBadge band={esc.risk_band} />
                             {esc.acknowledged && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-900">
                                 <CheckCircle2 className="h-3 w-3" />
                                 {t.supervisor.acknowledgedBadge}
                               </span>
@@ -765,7 +766,7 @@ export function DepartmentDashboardPage() {
                             type="button"
                             disabled={ackBusyId === esc.escalation_id}
                             onClick={() => void handleAcknowledgeEscalation(esc.escalation_id)}
-                            className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50 dark:bg-teal-700"
+                            className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50 dark:bg-violet-700"
                           >
                             {t.supervisor.acknowledgeBtn}
                           </button>
@@ -802,13 +803,13 @@ export function DepartmentDashboardPage() {
                           <div className="flex items-center justify-between gap-2">
                             <Link
                               to={`/officer/grievance-details/${encodeURIComponent(c.public_reference)}`}
-                              className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                              className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                             >
                               {c.public_reference}
                             </Link>
                             <span
                               className={`font-semibold ${
-                                isOver ? 'text-rose-700' : 'text-[#0F766E]'
+                                isOver ? 'text-rose-700' : 'text-[#6554D0]'
                               }`}
                             >
                               {hrs === null
@@ -832,12 +833,12 @@ export function DepartmentDashboardPage() {
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                 <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
                   <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                    <Users className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                    <Users className="h-4 w-4 text-[#6554D0]" aria-hidden="true" />
                     <span>Officer Workload</span>
                   </h2>
                   <Link
                     to="/department/officer-performance"
-                    className="text-xs font-semibold text-[#0F766E] hover:underline"
+                    className="text-xs font-semibold text-[#6554D0] hover:underline"
                   >
                     Details →
                   </Link>
@@ -870,13 +871,13 @@ export function DepartmentDashboardPage() {
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                 <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
                   <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                    <Activity className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                    <Activity className="h-4 w-4 text-[#6554D0]" aria-hidden="true" />
                     <span>Recent Activity</span>
                   </h2>
                   <button
                     type="button"
                     onClick={() => setView('audit')}
-                    className="text-xs font-semibold text-[#0F766E] hover:underline"
+                    className="text-xs font-semibold text-[#6554D0] hover:underline"
                   >
                     Audit Log →
                   </button>
@@ -891,7 +892,7 @@ export function DepartmentDashboardPage() {
                         className="rounded-lg border border-slate-200/80 bg-[#F8F7F4] p-2.5 dark:border-slate-800 dark:bg-slate-900"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                          <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                             {ev.action}
                           </span>
                           <span className="text-[10px] text-slate-500">
@@ -908,6 +909,14 @@ export function DepartmentDashboardPage() {
               </section>
             </div>
           </div>
+
+          <SilentCitizensPanel
+            language={language}
+            departments={departments}
+            canTriggerSweep={false}
+            authRole="SUPERVISOR"
+            lockedDepartmentId={lockedDeptId || selectedDeptId || null}
+          />
 
           <PromiseMonitoringPanel
             scope="department"
@@ -979,7 +988,7 @@ export function DepartmentDashboardPage() {
       ) : activeView === 'assign' ? (
         <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-            <UserCheck className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+            <UserCheck className="h-4 w-4 text-[#6554D0]" aria-hidden="true" />
             <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
               Assign or Reassign Department Grievance
             </h2>
@@ -995,7 +1004,7 @@ export function DepartmentDashboardPage() {
                     role={assignFeedback.type === 'err' ? 'alert' : 'status'}
                     className={`rounded-xl border p-3 text-xs font-semibold ${
                       assignFeedback.type === 'ok'
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
                         : 'border-rose-300 bg-rose-50 text-rose-900'
                     }`}
                   >
@@ -1088,7 +1097,7 @@ export function DepartmentDashboardPage() {
                   type="button"
                   disabled={assignBusy}
                   onClick={() => setConfirmAssignOpen(true)}
-                  className="rounded-xl bg-[#0F766E] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0D5F59] disabled:opacity-50"
+                  className="rounded-xl bg-[#6554D0] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-50"
                 >
                   Confirm Assignment Change
                 </button>
@@ -1152,9 +1161,9 @@ export function DepartmentDashboardPage() {
               <p className="text-[10px] font-bold uppercase text-slate-500">Overdue</p>
               <p className="mt-1 text-xl font-bold text-rose-700">{overdueCases.length}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#0F766E] bg-white p-3.5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 border-l-4 border-l-[#6554D0] bg-white p-3.5 shadow-xs">
               <p className="text-[10px] font-bold uppercase text-slate-500">Escalated Alerts</p>
-              <p className="mt-1 text-xl font-bold text-[#0F766E]">{scopedEscalations.length}</p>
+              <p className="mt-1 text-xl font-bold text-[#6554D0]">{scopedEscalations.length}</p>
             </div>
           </div>
 
@@ -1167,7 +1176,7 @@ export function DepartmentDashboardPage() {
               <p
                 role="status"
                 className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-                  escFeedback.type === 'ok' ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
+                  escFeedback.type === 'ok' ? 'bg-indigo-50 text-indigo-900' : 'bg-rose-50 text-rose-900'
                 }`}
               >
                 {escFeedback.text}
@@ -1188,7 +1197,7 @@ export function DepartmentDashboardPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             to={`/officer/grievance-details/${encodeURIComponent(esc.public_reference)}`}
-                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-teal-300"
+                            className="font-mono font-bold text-[#0F172A] hover:underline dark:text-violet-300"
                           >
                             {esc.public_reference}
                           </Link>
@@ -1200,7 +1209,7 @@ export function DepartmentDashboardPage() {
                             />
                           )}
                           {esc.acknowledged && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-900">
                               <CheckCircle2 className="h-3 w-3" />
                               {t.supervisor.acknowledgedBadge}
                             </span>
@@ -1219,7 +1228,7 @@ export function DepartmentDashboardPage() {
                           type="button"
                           disabled={ackBusyId === esc.escalation_id}
                           onClick={() => void handleAcknowledgeEscalation(esc.escalation_id)}
-                          className="rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50 dark:bg-teal-700"
+                          className="rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50 dark:bg-violet-700"
                         >
                           {t.supervisor.acknowledgeBtn}
                         </button>
@@ -1293,7 +1302,7 @@ export function DepartmentDashboardPage() {
         <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-              <ShieldCheck className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+              <ShieldCheck className="h-4 w-4 text-[#6554D0]" aria-hidden="true" />
               <span>Department Audit & Activity Trail</span>
             </h2>
             <SearchInput value={auditSearch} onChange={setAuditSearch} className="min-w-[240px]" />
@@ -1318,7 +1327,7 @@ export function DepartmentDashboardPage() {
                     const matched = caseByIdOrRef.get(ev.entity_id);
                     return (
                       <tr key={ev.event_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-2.5 pr-3 font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                        <td className="py-2.5 pr-3 font-mono font-bold text-[#0F172A] dark:text-violet-300">
                           {ev.action}
                         </td>
                         <td className="px-3 py-2.5">
@@ -1331,7 +1340,7 @@ export function DepartmentDashboardPage() {
                           {matched ? (
                             <Link
                               to={`/officer/grievance-details/${encodeURIComponent(matched.public_reference)}`}
-                              className="text-[#0F766E] hover:underline"
+                              className="text-[#6554D0] hover:underline"
                             >
                               {matched.public_reference}
                             </Link>

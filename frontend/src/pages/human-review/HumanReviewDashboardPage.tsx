@@ -311,7 +311,6 @@ export function HumanReviewDashboardPage() {
     const note = (notesByReview[task.review_id] ?? '').trim();
     if (note.length < 3) {
       setActionError(t.humanReviewPortal.reasonRequiredError);
-      setErrorByReview((prev) => ({ ...prev, [task.review_id]: t.humanReviewPortal.reasonRequiredError }));
       return;
     }
     setErrorByReview((prev) => ({ ...prev, [task.review_id]: null }));
@@ -396,7 +395,7 @@ export function HumanReviewDashboardPage() {
       render: (r) => (
         <Link
           to={`/officer/grievance-details/${encodeURIComponent(r.public_reference)}`}
-          className="font-mono text-xs font-bold text-[#0F766E] hover:underline"
+          className="font-mono text-xs font-bold text-[#6554D0] hover:underline"
         >
           {r.public_reference}
         </Link>
@@ -432,7 +431,7 @@ export function HumanReviewDashboardPage() {
       sortValue: (r) => r.status,
       render: (r) => (
         <div>
-          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200">
             {r.status}
           </span>
           {r.reviewer_id && (
@@ -481,7 +480,7 @@ export function HumanReviewDashboardPage() {
       <header className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-amber-300">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6D28D9] dark:text-amber-300">
               <ShieldAlert className="h-3.5 w-3.5" />
               {t.portalHeroes.humanReviewHeading}
             </p>
@@ -502,7 +501,7 @@ export function HumanReviewDashboardPage() {
         </div>
 
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-[#F8F7F4] px-3.5 py-2.5 text-xs text-[#0F172A] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#6554D0]" />
           <span>{t.humanReviewPortal.unmaskedBanner}</span>
         </div>
 
@@ -522,7 +521,7 @@ export function HumanReviewDashboardPage() {
                 }
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? 'bg-[#0F172A] text-white dark:bg-teal-700'
+                    ? 'bg-[#0F172A] text-white dark:bg-violet-700'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
@@ -552,11 +551,11 @@ export function HumanReviewDashboardPage() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
             {[
               { label: 'Total Review Cases', value: metrics.total, accent: 'border-l-[#0F172A]' },
-              { label: 'Pending Reviews', value: metrics.pending, accent: 'border-l-amber-600' },
-              { label: 'Reviews Completed', value: metrics.completed, accent: 'border-l-emerald-600' },
+              { label: 'Pending Reviews', value: metrics.pending, accent: 'border-l-violet-600' },
+              { label: 'Reviews Completed', value: metrics.completed, accent: 'border-l-indigo-600' },
               { label: 'High Priority / Risk', value: metrics.highPriority, accent: 'border-l-orange-500' },
               { label: 'Approaching SLA', value: metrics.slaAttention, accent: 'border-l-rose-600' },
-              { label: 'AI Auto-Close Blocked', value: metrics.autoCloseBlocked, accent: 'border-l-[#0F766E]' },
+              { label: 'AI Auto-Close Blocked', value: metrics.autoCloseBlocked, accent: 'border-l-[#6554D0]' },
             ].map((item) => (
               <div
                 key={item.label}
@@ -591,7 +590,7 @@ export function HumanReviewDashboardPage() {
 
               <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                 <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                  <ShieldCheck className="h-4 w-4 text-[#0F766E]" />
+                  <ShieldCheck className="h-4 w-4 text-[#6554D0]" />
                   <span>Human Review Audit Activity</span>
                 </h2>
                 {reviewAuditEvents.length === 0 ? (
@@ -604,7 +603,7 @@ export function HumanReviewDashboardPage() {
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#F8F7F4] p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
                       >
                         <div>
-                          <span className="font-mono font-bold text-[#0F172A] dark:text-teal-300">
+                          <span className="font-mono font-bold text-[#0F172A] dark:text-violet-300">
                             {ev.action}
                           </span>
                           <span className="ml-2 text-slate-500">
@@ -631,7 +630,7 @@ export function HumanReviewDashboardPage() {
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                        <AlertTriangle className="h-4 w-4 text-[#B45309]" />
+                        <AlertTriangle className="h-4 w-4 text-[#6D28D9]" />
                         <span>AI / SLA Priority Attention ({attentionQueue.length})</span>
                       </h2>
                       <AiRecommendationTag />
@@ -646,7 +645,7 @@ export function HumanReviewDashboardPage() {
                             className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#F8F7F4] p-2.5 dark:border-slate-800 dark:bg-slate-900"
                           >
                             <div className="min-w-0">
-                              <p className="truncate font-mono text-xs font-bold text-[#0F766E]">
+                              <p className="truncate font-mono text-xs font-bold text-[#6554D0]">
                                 {`${item.public_reference} · ${item.category_label}`}
                               </p>
                               <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
@@ -669,13 +668,13 @@ export function HumanReviewDashboardPage() {
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#111C33]">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F172A] dark:text-white">
-                        <Clock className="h-4 w-4 text-[#0F766E]" />
+                        <Clock className="h-4 w-4 text-[#6554D0]" />
                         <span>Recent Review Activity</span>
                       </h2>
                       <button
                         type="button"
                         onClick={() => setSearchParams({ view: 'history' })}
-                        className="text-xs font-semibold text-[#0F766E] hover:underline"
+                        className="text-xs font-semibold text-[#6554D0] hover:underline"
                       >
                         {t.portals.humanReview.nav.history} →
                       </button>
@@ -767,7 +766,7 @@ export function HumanReviewDashboardPage() {
               {feedback && (
                 <div
                   role="status"
-                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900"
+                  className="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-3 text-xs font-semibold text-indigo-900"
                 >
                   {feedback}
                 </div>
@@ -818,7 +817,7 @@ export function HumanReviewDashboardPage() {
                         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-sm font-bold text-[#0F766E] dark:text-teal-300">
+                              <span className="font-mono text-sm font-bold text-[#6554D0] dark:text-violet-300">
                                 {task.public_reference}
                               </span>
                               {hasMultipleReviews ? (
@@ -826,7 +825,7 @@ export function HumanReviewDashboardPage() {
                                   className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
                                     isHistoricalReview
                                       ? 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                                      : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                      : 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/40 dark:text-indigo-200'
                                   }`}
                                 >
                                   {isHistoricalReview
@@ -896,7 +895,7 @@ export function HumanReviewDashboardPage() {
                               onClick={() => void openReviewWorkspace(task)}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-[#F8F7F4] px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             >
-                              <FileSearch className="h-3.5 w-3.5 text-[#0F766E]" />
+                              <FileSearch className="h-3.5 w-3.5 text-[#6554D0]" />
                               {workspaceOpen ? t.ui.closeBtn : t.humanReviewPortal.openWorkspaceBtn}
                             </button>
                             <Link
@@ -950,10 +949,10 @@ export function HumanReviewDashboardPage() {
 
                         {/* Expandable Detailed Review Workspace */}
                         {workspaceOpen && (
-                          <div className="space-y-4 rounded-xl border border-teal-200 bg-[#F8F7F4] p-4 text-xs dark:border-teal-800 dark:bg-slate-900/90">
+                          <div className="space-y-4 rounded-xl border border-violet-200 bg-[#F8F7F4] p-4 text-xs dark:border-violet-800 dark:bg-slate-900/90">
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
                               <h3 className="inline-flex items-center gap-1.5 font-bold text-[#0F172A] dark:text-white">
-                                <Sparkles className="h-4 w-4 text-[#0F766E]" />
+                                <Sparkles className="h-4 w-4 text-[#6554D0]" />
                                 {t.humanReviewPortal.workspaceTitle}
                               </h3>
                               {workspaceLoadingRef === task.public_reference && (
@@ -996,7 +995,7 @@ export function HumanReviewDashboardPage() {
                                   </p>
                                 )}
                                 {linked && (linked.duplicate_candidates.length > 0 || linked.root_incident_id) && (
-                                  <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F766E]">
+                                  <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6554D0]">
                                     <GitMerge className="h-3.5 w-3.5" />
                                     {linked.root_incident_id
                                       ? `Root Incident: ${linked.root_incident_id}`
@@ -1017,7 +1016,7 @@ export function HumanReviewDashboardPage() {
                                 <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
                                   {linked.precedents.slice(0, 3).map((p) => (
                                     <li key={p.historical_case_id}>
-                                      <span className="font-mono font-semibold text-[#0F766E]">
+                                      <span className="font-mono font-semibold text-[#6554D0]">
                                         {p.historical_case_id}
                                       </span>{' '}
                                       ({Math.round(p.similarity_score * 100)}%): {p.resolution_summary}
@@ -1128,7 +1127,7 @@ export function HumanReviewDashboardPage() {
                         {taskFeedback ? (
                           <div
                             role="status"
-                            className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950/45 dark:text-emerald-200"
+                            className="rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900 dark:border-indigo-400/35 dark:bg-indigo-950/45 dark:text-indigo-200"
                           >
                             {taskFeedback}
                           </div>
@@ -1175,7 +1174,7 @@ export function HumanReviewDashboardPage() {
                           <div className="space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#F8F7F4] px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
                               <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
-                                <ShieldCheck className="h-4 w-4 text-[#0F766E]" />
+                                <ShieldCheck className="h-4 w-4 text-[#6554D0]" />
                                 {isHistoricalReview
                                   ? fvCopy.reviewer.historicalReadOnlyNote
                                   : t.humanReviewPortal.duplicateDecisionNote}
@@ -1191,7 +1190,7 @@ export function HumanReviewDashboardPage() {
                                 className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
                                   blockedByEvidenceGate
                                     ? 'border-amber-300/80 bg-amber-50/80 dark:border-amber-500/40 dark:bg-amber-950/30'
-                                    : 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/35'
+                                    : 'border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/35'
                                 }`}
                               >
                                 <div className="space-y-0.5 text-xs">
@@ -1199,7 +1198,7 @@ export function HumanReviewDashboardPage() {
                                     className={`font-medium ${
                                       blockedByEvidenceGate
                                         ? 'text-amber-950 dark:text-amber-100'
-                                        : 'text-emerald-900 dark:text-emerald-200'
+                                        : 'text-indigo-900 dark:text-indigo-200'
                                     }`}
                                   >
                                     {blockedByEvidenceGate
@@ -1220,7 +1219,7 @@ export function HumanReviewDashboardPage() {
                                     onClick={() =>
                                       setPendingResolve({ task, targetStatus: 'RESOLVED' })
                                     }
-                                    className="rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
+                                    className="rounded-xl bg-indigo-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-45"
                                   >
                                     {t.humanReviewPortal.resolvePostApprovalBtn}
                                   </button>
@@ -1231,7 +1230,7 @@ export function HumanReviewDashboardPage() {
                                     onClick={() =>
                                       setPendingResolve({ task, targetStatus: 'CLOSED' })
                                     }
-                                    className="rounded-xl border border-emerald-500 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-slate-900 dark:text-emerald-200"
+                                    className="rounded-xl border border-indigo-500 bg-white px-3.5 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-slate-900 dark:text-indigo-200"
                                   >
                                     {t.humanReviewPortal.closePostApprovalBtn}
                                   </button>
@@ -1245,7 +1244,7 @@ export function HumanReviewDashboardPage() {
                               type="button"
                               disabled={busy}
                               onClick={() => requestDecisionWithCheck(task, 'APPROVED')}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5F59] disabled:opacity-50"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#6554D0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5141B8] disabled:opacity-50"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               {t.reviewer.approveBtn}

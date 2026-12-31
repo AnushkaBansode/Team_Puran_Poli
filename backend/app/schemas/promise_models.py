@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
 from app.services.input_security_service import SecurityWarningOut
+
+
+def _serialize_utc_iso(value: datetime) -> str:
+    """Serialize any UTC/naive-UTC datetime with explicit 'Z' suffix so clients never parse as local time."""
+    if value.tzinfo is None:
+        utc_val = value.replace(tzinfo=timezone.utc)
+    else:
+        utc_val = value.astimezone(timezone.utc)
+    return utc_val.isoformat().replace("+00:00", "Z")
+
+
+# Guarantees timezone-aware UTC ISO-8601 output even on SQLite (which returns naive datetimes).
+UtcDateTime = Annotated[datetime, PlainSerializer(_serialize_utc_iso, return_type=str)]
 
 PromiseStoredStatus = Literal["PENDING", "FULFILLED", "CANCELLED"]
 PromiseDisplayStatus = Literal[
@@ -85,7 +98,7 @@ class ExtractedPromiseCandidateOut(BaseModel):
     action_text: str
     source_quote: str
     deadline_phrase: str | None = None
-    proposed_due_at: datetime | None = None
+    proposed_due_at: UtcDateTime | None = None
     proposed_due_at_ist: str | None = None
     deadline_interpretation: str | None = None
     responsible_authority: str
@@ -110,7 +123,7 @@ class ExtractPromisesResponse(BaseModel):
     ai_available: bool
     fallback_reason: str | None = None
     privacy_mode_local_only: bool = False
-    reference_timestamp: datetime
+    reference_timestamp: UtcDateTime
     timezone_used: str = "Asia/Kolkata"
     candidates: list[ExtractedPromiseCandidateOut] = Field(default_factory=list)
     rejected_count: int = 0
@@ -222,14 +235,14 @@ class PromiseEventOut(BaseModel):
     event_type: str
     previous_status: str | None = None
     new_status: str
-    previous_due_at: datetime | None = None
-    new_due_at: datetime | None = None
+    previous_due_at: UtcDateTime | None = None
+    new_due_at: UtcDateTime | None = None
     reason: str
     evidence_reference: str | None = None
     evidence_verified: bool = False
     actor_type: str
     actor_id: str
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class PromiseIntelligenceIndicators(BaseModel):
@@ -241,8 +254,8 @@ class PromiseIntelligenceIndicators(BaseModel):
     repeated_revisions: bool = False
     repeated_revision_threshold: int = REPEATED_REVISION_THRESHOLD
     hours_remaining: float | None = None
-    grievance_due_at: datetime | None = None
-    grievance_original_due_at: datetime | None = None
+    grievance_due_at: UtcDateTime | None = None
+    grievance_original_due_at: UtcDateTime | None = None
     grievance_status: str
     grievance_within_sla: bool = False
     explanation: list[str] = Field(default_factory=list)
@@ -261,26 +274,26 @@ class CivicPromiseOut(BaseModel):
     assigned_staff_id: str | None = None
     status: PromiseStoredStatus
     display_status: PromiseDisplayStatus
-    original_due_at: datetime
-    due_at: datetime
+    original_due_at: UtcDateTime
+    due_at: UtcDateTime
     revision_count: int
     source_method: str
-    reference_timestamp: datetime | None = None
+    reference_timestamp: UtcDateTime | None = None
     confirmed_by: str
-    confirmed_at: datetime
-    fulfilled_at: datetime | None = None
+    confirmed_at: UtcDateTime
+    fulfilled_at: UtcDateTime | None = None
     fulfilled_by: str | None = None
     completion_note: str | None = None
     evidence_reference: str | None = None
     evidence_reference_note: str | None = None
-    cancelled_at: datetime | None = None
+    cancelled_at: UtcDateTime | None = None
     cancelled_by: str | None = None
     cancellation_reason: str | None = None
-    first_overdue_at: datetime | None = None
+    first_overdue_at: UtcDateTime | None = None
     policy_version_number: int
     version: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
     indicators: PromiseIntelligenceIndicators
     events: list[PromiseEventOut] = Field(default_factory=list)
 
@@ -289,8 +302,8 @@ class GrievancePromisesListResponse(BaseModel):
     grievance_id: str
     public_reference: str
     grievance_status: str
-    grievance_due_at: datetime | None = None
-    grievance_original_due_at: datetime | None = None
+    grievance_due_at: UtcDateTime | None = None
+    grievance_original_due_at: UtcDateTime | None = None
     grievance_within_sla: bool = False
     total_confirmed: int
     promises: list[CivicPromiseOut] = Field(default_factory=list)
@@ -344,7 +357,7 @@ class DepartmentPromiseBreakdownOut(BaseModel):
 class PromiseMonitoringResponse(BaseModel):
     scope: Literal["department", "district"]
     department_id: str | None = None
-    generated_at: datetime
+    generated_at: UtcDateTime
     stats: PromiseStatsSummaryOut
     definitions: PromiseMetricDefinitions = Field(default_factory=PromiseMetricDefinitions)
     department_breakdown: list[DepartmentPromiseBreakdownOut] = Field(default_factory=list)
@@ -359,4 +372,4 @@ class PromiseSweepSummaryOut(BaseModel):
     skipped_already_alerted: int = 0
     errors_count: int = 0
     delivery_mode: Literal["SIMULATED_ONLY"] = "SIMULATED_ONLY"
-    completed_at: datetime
+    completed_at: UtcDateTime

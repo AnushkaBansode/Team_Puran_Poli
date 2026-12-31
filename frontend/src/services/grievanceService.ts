@@ -23,6 +23,9 @@ import type {
   ActorType,
   AuditEvent,
   CategoryMasterRecord,
+  CitizenFollowUpRecord,
+  CitizenResponsePayload,
+  CitizenResponseResult,
   DepartmentRecord,
   DuplicateCandidate,
   EscalationEvent,
@@ -37,6 +40,8 @@ import type {
   IntakeDraftResponse,
   MissingRequiredFieldItem,
   NotificationRecord,
+  OfflineIntakeSyncResponse,
+  OfflineOutboxItem,
   PolicyActivationResult,
   PolicyCaseCheckResponse,
   PolicyFieldDefinition,
@@ -48,6 +53,7 @@ import type {
   PolicyDecisionCode,
   RagPrecedent,
   RiskBand,
+  SilentCitizenSweepSummary,
   SlaPrediction,
   SlaSweepSummary,
   StatusTimelineEntry,
@@ -194,6 +200,20 @@ function normalizeGrievanceCase(
       escalation_events: Array.isArray(raw.escalation_events)
         ? (raw.escalation_events as EscalationEvent[])
         : [],
+      waiting_for_citizen_since:
+        typeof raw.waiting_for_citizen_since === 'string' ? raw.waiting_for_citizen_since : null,
+      citizen_last_responded_at:
+        typeof raw.citizen_last_responded_at === 'string' ? raw.citizen_last_responded_at : null,
+      follow_up_stage:
+        raw.follow_up_stage !== undefined && raw.follow_up_stage !== null
+          ? Number(raw.follow_up_stage)
+          : 0,
+      next_follow_up_at:
+        typeof raw.next_follow_up_at === 'string' ? raw.next_follow_up_at : null,
+      silence_status: typeof raw.silence_status === 'string' ? raw.silence_status : 'NONE',
+      follow_ups: Array.isArray(raw.follow_ups)
+        ? (raw.follow_ups as CitizenFollowUpRecord[])
+        : [],
       resolved_at: raw.resolved_at ?? null,
       status_history: statusHistory,
       notifications,
@@ -339,6 +359,20 @@ function normalizeGrievanceCase(
     disputes: Array.isArray(raw.disputes) ? (raw.disputes as GrievanceDispute[]) : [],
     escalation_events: Array.isArray(raw.escalation_events)
       ? (raw.escalation_events as EscalationEvent[])
+      : [],
+    waiting_for_citizen_since:
+      typeof raw.waiting_for_citizen_since === 'string' ? raw.waiting_for_citizen_since : null,
+    citizen_last_responded_at:
+      typeof raw.citizen_last_responded_at === 'string' ? raw.citizen_last_responded_at : null,
+    follow_up_stage:
+      raw.follow_up_stage !== undefined && raw.follow_up_stage !== null
+        ? Number(raw.follow_up_stage)
+        : 0,
+    next_follow_up_at:
+      typeof raw.next_follow_up_at === 'string' ? raw.next_follow_up_at : null,
+    silence_status: typeof raw.silence_status === 'string' ? raw.silence_status : 'NONE',
+    follow_ups: Array.isArray(raw.follow_ups)
+      ? (raw.follow_ups as CitizenFollowUpRecord[])
       : [],
     resolved_at: raw.resolved_at ?? null,
     sensitive,
@@ -1601,5 +1635,93 @@ export const grievanceService = {
       }
     );
     return normalizeGrievanceCase(raw);
+  },
+
+  async syncOfflineSubmission(item: OfflineOutboxItem): Promise<OfflineIntakeSyncResponse> {
+    return apiRequest<OfflineIntakeSyncResponse>('/api/intake/offline-sync', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: getCitizenPortalAuthRole(),
+      idempotencyKey: item.idempotencyKey,
+      body: JSON.stringify({
+        client_draft_id: item.idempotencyKey,
+        text: item.text,
+        language_hint: item.languageHint,
+        intake_mode: item.intakeMode,
+        client_captured_at: item.clientCapturedAt,
+        confirmed: item.confirmed,
+        draft: item.draft,
+      }),
+    });
+  },
+
+  async submitCitizenClarificationResponse(
+    idOrRef: string,
+    payload: CitizenResponsePayload,
+    idempotencyKey: string
+  ): Promise<CitizenResponseResult> {
+    const raw = await apiRequest<RawBackendRecord & {
+      grievance: RawBackendRecord;
+      follow_up?: CitizenFollowUpRecord | null;
+      replayed?: boolean;
+      previous_status: string;
+      new_status: string;
+      resumed: boolean;
+      security_warnings?: Array<Record<string, unknown>>;
+    }>(`/api/grievances/${encodeURIComponent(idOrRef)}/citizen-response`, {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: getCitizenPortalAuthRole(),
+      idempotencyKey,
+      body: JSON.stringify({
+        message: payload.message,
+        answers: payload.answers ?? {},
+        evidence_reference: payload.evidence_reference ?? null,
+        client_captured_at: payload.client_captured_at ?? null,
+      }),
+    });
+    return {
+      grievance: normalizeGrievanceCase(raw.grievance),
+      follow_up: raw.follow_up ?? null,
+      replayed: Boolean(raw.replayed),
+      previous_status: String(raw.previous_status ?? ''),
+      new_status: String(raw.new_status ?? ''),
+      resumed: Boolean(raw.resumed),
+      security_warnings: Array.isArray(raw.security_warnings) ? raw.security_warnings : [],
+    };
+  },
+
+  async listSilentFollowUps(options?: {
+    silenceStatus?: string;
+    limit?: number;
+    offset?: number;
+    authRole?: ActorType;
+  }): Promise<GrievanceCase[]> {
+    const effectiveRole =
+      options?.authRole ?? getEffectiveStaffRole(['SUPERVISOR', 'OFFICER', 'HUMAN_REVIEWER']);
+    const params = new URLSearchParams();
+    if (options?.silenceStatus) {
+      params.set('silence_status', options.silenceStatus);
+    }
+    params.set('limit', String(options?.limit ?? 100));
+    params.set('offset', String(options?.offset ?? 0));
+    const queryString = params.toString();
+    const rawRows = await apiRequest<RawBackendRecord[]>(
+      `/api/grievances/silent-followups${queryString ? `?${queryString}` : ''}`,
+      {
+        method: 'GET',
+        requiresAuth: true,
+        authRole: effectiveRole,
+      }
+    );
+    return Array.isArray(rawRows) ? rawRows.map((row) => normalizeGrievanceCase(row)) : [];
+  },
+
+  async triggerSilentCitizenSweep(): Promise<SilentCitizenSweepSummary> {
+    return apiRequest<SilentCitizenSweepSummary>('/api/dashboard/silent-citizens/sweep', {
+      method: 'POST',
+      requiresAuth: true,
+      authRole: 'SUPERVISOR',
+    });
   },
 };

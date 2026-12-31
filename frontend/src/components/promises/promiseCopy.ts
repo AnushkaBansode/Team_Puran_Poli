@@ -94,6 +94,7 @@ export interface PromiseCopy {
   inspectGrievance: string;
   runSweepBtn: string;
   sweeping: string;
+  sweepSummaryTemplate: string;
   simulatedDeliveryNote: string;
   noAttentionItems: string;
   statusLabels: Record<PromiseDisplayStatus, string>;
@@ -201,6 +202,8 @@ const EN: PromiseCopy = {
   inspectGrievance: 'Inspect Case',
   runSweepBtn: 'Check Deadlines Now',
   sweeping: 'Checking...',
+  sweepSummaryTemplate:
+    'Scanned {scanned} commitments. New overdue alerts: {overdue}. New approaching alerts: {approaching}. Simulated delivery only.',
   simulatedDeliveryNote: 'Alerts use simulated portal notifications only (no external SMS/email).',
   noAttentionItems: 'No overdue or approaching commitments match the selected filter.',
   statusLabels: {
@@ -313,6 +316,8 @@ const HI: PromiseCopy = {
   inspectGrievance: 'मामला देखें',
   runSweepBtn: 'समयसीमा जांचें',
   sweeping: 'जांच जारी...',
+  sweepSummaryTemplate:
+    'कुल {scanned} वचन जांचे गए। नए अतिदेय अलर्ट: {overdue}। नए निकट समयसीमा अलर्ट: {approaching}। केवल सिम्युलेटेड डिलीवरी।',
   simulatedDeliveryNote: 'अलर्ट केवल सिम्युलेटेड पोर्टल सूचनाएं हैं (कोई बाहरी SMS/ईमेल नहीं)।',
   noAttentionItems: 'चयनित फ़िल्टर के लिए कोई विलंबित या निकट वचन नहीं है।',
   statusLabels: {
@@ -425,6 +430,8 @@ const MR: PromiseCopy = {
   inspectGrievance: 'तक्रार पहा',
   runSweepBtn: 'मुदत तपासा',
   sweeping: 'तपासणी सुरू...',
+  sweepSummaryTemplate:
+    'एकूण {scanned} वचने तपासली गेली. नवीन मुदतबाह्य इशारे: {overdue}. नवीन जवळच्या मुदतीचे इशारे: {approaching}. केवळ सिम्युलेटेड वितरण.',
   simulatedDeliveryNote: 'इशारे केवळ सिम्युलेटेड पोर्टल सूचना आहेत (बाह्य SMS/ईमेल नाही).',
   noAttentionItems: 'निवडलेल्या फिल्टरसाठी कोणतेही मुदतबाह्य किंवा जवळचे वचन नाही.',
   statusLabels: {
@@ -450,11 +457,26 @@ export function getPromiseCopy(language: SupportedLanguage): PromiseCopy {
   return DICT[language] ?? EN;
 }
 
+/**
+ * Parse API timestamps safely as UTC instants.
+ * Appends 'Z' only when a legacy/naive ISO timestamp omits an explicit timezone offset.
+ */
+export function parseApiUtcDate(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const normalizedSpace = trimmed.includes(' ') && !trimmed.includes('T')
+    ? trimmed.replace(' ', 'T')
+    : trimmed;
+  const hasExplicitTz = /[zZ]$|[+-]\d{2}:\d{2}$/.test(normalizedSpace);
+  const date = new Date(hasExplicitTz ? normalizedSpace : `${normalizedSpace}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 /** Consistent IST (Asia/Kolkata) timestamp formatting across all Civic Promise Tracker views. */
 export function formatIstDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
+  const date = parseApiUtcDate(iso);
+  if (!date) return '—';
   return (
     new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
@@ -466,4 +488,46 @@ export function formatIstDateTime(iso: string | null | undefined): string {
       hour12: true,
     }).format(date) + ' IST'
   );
+}
+
+/** Convert an API UTC timestamp into YYYY-MM-DDTHH:mm formatted explicitly in IST for datetime-local inputs. */
+export function toIstDatetimeLocalValue(iso: string | null | undefined): string {
+  const date = parseApiUtcDate(iso);
+  if (!date) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
+}
+
+/** Interpret a datetime-local value explicitly as IST (+05:30) and return a UTC ISO-8601 string. */
+export function istDatetimeLocalToUtcIso(localValue: string): string | null {
+  const trimmed = localValue.trim();
+  if (!trimmed) return null;
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const sec = match[3] ?? '00';
+  const parsed = new Date(`${match[1]}T${match[2]}:${sec}+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export function formatSweepSummary(
+  copy: PromiseCopy,
+  counts: { scanned: number; overdue: number; approaching: number }
+): string {
+  return copy.sweepSummaryTemplate
+    .replace('{scanned}', String(counts.scanned))
+    .replace('{overdue}', String(counts.overdue))
+    .replace('{approaching}', String(counts.approaching));
 }
