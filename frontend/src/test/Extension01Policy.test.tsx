@@ -426,4 +426,204 @@ describe('Extension 01 Live Policy & Schema UI', () => {
 
     expect(await screen.findByText('GRV-2026-DYN1')).toBeInTheDocument();
   });
+
+  it('triggers exactly one activation API call for only the clicked dataset button (V2, V3, or V4)', async () => {
+    setDistrictAdminSession();
+    const activationPayloads: Array<{ version_name: string; invalid_scenario: string | null }> = [];
+    let resolveInFlight: ((res: Response) => void) | null = null;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/policies/active-schema')) {
+        return new Response(JSON.stringify(ACTIVE_SCHEMA_V1), { status: 200 });
+      }
+      if (url.endsWith('/api/policies/versions')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith('/api/policies/datasets')) {
+        return new Response(
+          JSON.stringify({
+            dataset_root_available: true,
+            valid_versions: [
+              {
+                version_name: 'V2',
+                departments_count: 20,
+                categories_count: 50,
+                fields_count: 5,
+                local_rules_count: 8,
+                has_policy_cases: true,
+              },
+              {
+                version_name: 'V3',
+                departments_count: 22,
+                categories_count: 55,
+                fields_count: 6,
+                local_rules_count: 10,
+                has_policy_cases: true,
+              },
+              {
+                version_name: 'V4',
+                departments_count: 24,
+                categories_count: 60,
+                fields_count: 7,
+                local_rules_count: 12,
+                has_policy_cases: true,
+              },
+            ],
+            invalid_v3_scenarios: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/policies/activate-dataset') && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body)) as {
+          version_name: string;
+          invalid_scenario: string | null;
+        };
+        activationPayloads.push(parsed);
+        return new Promise<Response>((resolve) => {
+          resolveInFlight = resolve;
+        });
+      }
+      return new Response(JSON.stringify({ detail: 'Not mocked' }), { status: 404 });
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/admin/policies']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const btnV2 = await screen.findByRole('button', { name: 'Activate V2' });
+    const btnV3 = screen.getByRole('button', { name: 'Activate V3' });
+    const btnV4 = screen.getByRole('button', { name: 'Activate V4' });
+
+    // Click V3 -> only V3 activates & only V3 button shows Activating V3…
+    fireEvent.click(btnV3);
+    await waitFor(() => {
+      expect(activationPayloads).toEqual([{ version_name: 'V3', invalid_scenario: null }]);
+    });
+    expect(await screen.findByRole('button', { name: 'Activating V3…' })).toHaveAttribute(
+      'aria-busy',
+      'true'
+    );
+    expect(btnV2).toHaveAttribute('aria-busy', 'false');
+    expect(btnV4).toHaveAttribute('aria-busy', 'false');
+
+    // Complete V3 activation cleanly
+    resolveInFlight!(
+      new Response(
+        JSON.stringify({
+          activated: true,
+          idempotent_replay: false,
+          version: {
+            version_id: 'v3',
+            version_number: 3,
+            version_label: 'V3',
+            description: 'Official V3',
+            source_type: 'DATASET',
+            status: 'ACTIVE',
+            is_active: true,
+            snapshot_hash: 'v3hash',
+            re_evaluated_count: 1,
+            activated_by: 'collector_nanded',
+            activated_at: '2026-12-30T10:00:00Z',
+            created_at: '2026-12-30T10:00:00Z',
+            categories_count: 55,
+            departments_count: 22,
+            fields_count: 6,
+            local_rules_count: 10,
+          },
+          re_evaluated_count: 1,
+          updated_grievance_refs: [],
+          message: 'Policy V3 activated.',
+        }),
+        { status: 200 }
+      )
+    );
+
+    const btnV2After = await screen.findByRole('button', { name: 'Activate V2' });
+    fireEvent.click(btnV2After);
+    await waitFor(() => {
+      expect(activationPayloads).toEqual([
+        { version_name: 'V3', invalid_scenario: null },
+        { version_name: 'V2', invalid_scenario: null },
+      ]);
+    });
+
+    resolveInFlight!(
+      new Response(
+        JSON.stringify({
+          activated: true,
+          idempotent_replay: false,
+          version: {
+            version_id: 'v2',
+            version_number: 2,
+            version_label: 'V2',
+            description: 'Official V2',
+            source_type: 'DATASET',
+            status: 'ACTIVE',
+            is_active: true,
+            snapshot_hash: 'v2hash',
+            re_evaluated_count: 0,
+            activated_by: 'collector_nanded',
+            activated_at: '2026-12-30T10:00:00Z',
+            created_at: '2026-12-30T10:00:00Z',
+            categories_count: 50,
+            departments_count: 20,
+            fields_count: 5,
+            local_rules_count: 8,
+          },
+          re_evaluated_count: 0,
+          updated_grievance_refs: [],
+          message: 'Policy V2 activated.',
+        }),
+        { status: 200 }
+      )
+    );
+
+    const btnV4After = await screen.findByRole('button', { name: 'Activate V4' });
+    fireEvent.click(btnV4After);
+    await waitFor(() => {
+      expect(activationPayloads).toEqual([
+        { version_name: 'V3', invalid_scenario: null },
+        { version_name: 'V2', invalid_scenario: null },
+        { version_name: 'V4', invalid_scenario: null },
+      ]);
+    });
+
+    resolveInFlight!(
+      new Response(
+        JSON.stringify({
+          activated: true,
+          idempotent_replay: false,
+          version: {
+            version_id: 'v4',
+            version_number: 4,
+            version_label: 'V4',
+            description: 'Official V4',
+            source_type: 'DATASET',
+            status: 'ACTIVE',
+            is_active: true,
+            snapshot_hash: 'v4hash',
+            re_evaluated_count: 0,
+            activated_by: 'collector_nanded',
+            activated_at: '2026-12-30T10:00:00Z',
+            created_at: '2026-12-30T10:00:00Z',
+            categories_count: 60,
+            departments_count: 24,
+            fields_count: 7,
+            local_rules_count: 12,
+          },
+          re_evaluated_count: 0,
+          updated_grievance_refs: [],
+          message: 'Policy V4 activated.',
+        }),
+        { status: 200 }
+      )
+    );
+
+    await screen.findByText(/Policy V4 activated/i);
+    expect(activationPayloads).toHaveLength(3);
+  });
 });
