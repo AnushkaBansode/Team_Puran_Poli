@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -42,6 +42,9 @@ export function AdminPolicyManagementPage() {
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [activatingVersion, setActivatingVersion] = useState<'V2' | 'V3' | 'V4' | null>(null);
+  const [testingInvalidFile, setTestingInvalidFile] = useState<string | null>(null);
+  const activationInFlightRef = useRef(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
@@ -147,19 +150,19 @@ export function AdminPolicyManagementPage() {
     setEditRequiredFields(cat.required_fields);
   };
 
-  const handleActivateDataset = async (
-    versionName: 'V2' | 'V3' | 'V4',
-    invalidScenario?: string | null
-  ) => {
+  const activatePolicy = async (versionName: 'V2' | 'V3' | 'V4') => {
+    if (activationInFlightRef.current) return;
+    activationInFlightRef.current = true;
+    setActivatingVersion(versionName);
     setBusy(true);
     setBannerError(null);
     setBannerSuccess(null);
     try {
-      const idemp = `admin-ds-${versionName}-${invalidScenario || 'valid'}-${Date.now()}`;
+      const idemp = `admin-ds-${versionName}-valid-${Date.now()}`;
       const res = await grievanceService.activatePolicyDataset(
         {
           version_name: versionName,
-          invalid_scenario: invalidScenario || null,
+          invalid_scenario: null,
         },
         idemp
       );
@@ -170,8 +173,60 @@ export function AdminPolicyManagementPage() {
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Dataset activation rejected.');
     } finally {
+      activationInFlightRef.current = false;
+      setActivatingVersion(null);
       setBusy(false);
     }
+  };
+
+  const handleTestInvalidScenario = async (invalidScenario: string) => {
+    if (activationInFlightRef.current) return;
+    activationInFlightRef.current = true;
+    setTestingInvalidFile(invalidScenario);
+    setBusy(true);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const idemp = `admin-ds-V3-${invalidScenario}-${Date.now()}`;
+      const res = await grievanceService.activatePolicyDataset(
+        {
+          version_name: 'V3',
+          invalid_scenario: invalidScenario,
+        },
+        idemp
+      );
+      setBannerSuccess(
+        `${res.message} (Active: ${res.version.version_label}, Open cases re-evaluated: ${res.re_evaluated_count})`
+      );
+      await loadPolicyState();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Dataset activation rejected.');
+    } finally {
+      activationInFlightRef.current = false;
+      setTestingInvalidFile(null);
+      setBusy(false);
+    }
+  };
+
+  const handleActivateV2 = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    void activatePolicy('V2');
+  };
+
+  const handleActivateV3 = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    void activatePolicy('V3');
+  };
+
+  const handleActivateV4 = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    void activatePolicy('V4');
+  };
+
+  const activationButtonHandlers: Record<'V2' | 'V3' | 'V4', (event: MouseEvent<HTMLButtonElement>) => void> = {
+    V2: handleActivateV2,
+    V3: handleActivateV3,
+    V4: handleActivateV4,
   };
 
   const handleCheckPolicyCases = async (versionName: 'V2' | 'V3' | 'V4') => {
@@ -498,6 +553,8 @@ export function AdminPolicyManagementPage() {
                 {datasets.valid_versions.map((ds) => {
                   const isCurrent = schema.version_label === ds.version_name;
                   const verTyped = ds.version_name as 'V2' | 'V3' | 'V4';
+                  const isActivatingThis = activatingVersion === verTyped;
+                  const handleButtonClick = activationButtonHandlers[verTyped];
                   return (
                     <div
                       key={ds.version_name}
@@ -538,18 +595,26 @@ export function AdminPolicyManagementPage() {
                       <div className="mt-4 flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={() => void handleActivateDataset(verTyped)}
+                          disabled={busy || activatingVersion !== null}
+                          aria-busy={isActivatingThis}
+                          onClick={handleButtonClick}
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#6554D0] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#5141B8] disabled:opacity-50"
                         >
                           <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Activate {ds.version_name}</span>
+                          <span>
+                            {isActivatingThis
+                              ? `Activating ${ds.version_name}…`
+                              : `Activate ${ds.version_name}`}
+                          </span>
                         </button>
                         {ds.has_policy_cases ? (
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void handleCheckPolicyCases(verTyped)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleCheckPolicyCases(verTyped);
+                            }}
                             className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           >
                             Verify Cases
@@ -579,11 +644,14 @@ export function AdminPolicyManagementPage() {
                   <button
                     key={file}
                     type="button"
-                    disabled={busy}
-                    onClick={() => void handleActivateDataset('V3', file)}
+                    disabled={busy || testingInvalidFile !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleTestInvalidScenario(file);
+                    }}
                     className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
                   >
-                    Test Reject: {file}
+                    {testingInvalidFile === file ? `Testing ${file}…` : `Test Reject: ${file}`}
                   </button>
                 ))}
               </div>
