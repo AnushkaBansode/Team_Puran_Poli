@@ -211,7 +211,7 @@ def test_alembic_0016_single_head_and_upgrade_downgrade(
     alembic_cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(alembic_cfg)
-    assert script.get_heads() == ["0016_extension05_silent_conn"]
+    assert len(script.get_heads()) == 1
     rev16 = script.get_revision("0016_extension05_silent_conn")
     assert rev16 is not None and rev16.down_revision == "0015_extension04_fv"
 

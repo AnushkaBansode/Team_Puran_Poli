@@ -18,6 +18,7 @@ import { CitizenIntakePage } from './pages/CitizenIntakePage';
 import { CitizenTrackingPage } from './pages/CitizenTrackingPage';
 import { CitizenDashboardPage } from './pages/citizen/CitizenDashboardPage';
 import { CitizenHistoryPage } from './pages/citizen/CitizenHistoryPage';
+import { CivicAlertsDevPreviewPage } from './pages/citizen/CivicAlertsDevPreviewPage';
 import { OfficerOverviewPage } from './pages/officer/OfficerOverviewPage';
 import { OfficerAssignedPage } from './pages/officer/OfficerAssignedPage';
 import { OfficerGrievanceDetailPage } from './pages/officer/OfficerGrievanceDetailPage';
@@ -34,6 +35,7 @@ import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminPolicyManagementPage } from './pages/admin/AdminPolicyManagementPage';
 import { RecurringHotspotsPage } from './pages/shared/RecurringHotspotsPage';
+import { CivicAlertsManagementPage } from './pages/shared/CivicAlertsManagementPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -108,6 +110,7 @@ export function AppRoutes() {
             <Route path="dashboard" element={<OfficerOverviewPage />} />
             <Route path="assigned-grievances" element={<OfficerAssignedPage />} />
             <Route path="grievance-details/:id" element={<OfficerGrievanceDetailPage />} />
+            <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="officer" />} />
           </Route>
 
           {/* Portal 3: Department Portal */}
@@ -124,6 +127,7 @@ export function AppRoutes() {
             <Route path="department-analytics" element={<DepartmentAnalyticsPage />} />
             <Route path="officer-performance" element={<DepartmentOfficerPerformancePage />} />
             <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="department" />} />
+            <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="department" />} />
           </Route>
 
           {/* Portal 4: Human Review Portal */}
@@ -168,6 +172,7 @@ export function AppRoutes() {
             <Route path="staff" element={<AdminStaffPage />} />
             <Route path="policies" element={<AdminPolicyManagementPage />} />
             <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" />} />
+            <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="admin" />} />
           </Route>
           <Route
             path="/supervisor"
@@ -183,11 +188,13 @@ export function AppRoutes() {
           {/* Local Development-Only Staff Visual Preview Routes (disabled in production) */}
           {import.meta.env.DEV && !import.meta.env.PROD && (
             <>
+              <Route path="/dev-preview/citizen/civic-alerts" element={<CivicAlertsDevPreviewPage />} />
               <Route path="/dev-preview/officer" element={<DevStaffPreviewShell portal="officer" />}>
                 <Route index element={<Navigate to="dashboard" replace />} />
                 <Route path="dashboard" element={<OfficerOverviewPage />} />
                 <Route path="assigned-grievances" element={<OfficerAssignedPage />} />
                 <Route path="grievance-details/:id" element={<OfficerGrievanceDetailPage />} />
+                <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="officer" />} />
               </Route>
               <Route path="/dev-preview/department" element={<DevStaffPreviewShell portal="department" />}>
                 <Route index element={<Navigate to="dashboard" replace />} />
@@ -195,6 +202,7 @@ export function AppRoutes() {
                 <Route path="department-analytics" element={<DepartmentAnalyticsPage />} />
                 <Route path="officer-performance" element={<DepartmentOfficerPerformancePage />} />
                 <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="department" devPreview />} />
+                <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="department" />} />
               </Route>
               <Route path="/dev-preview/human-review" element={<DevStaffPreviewShell portal="human-review" />}>
                 <Route index element={<Navigate to="dashboard" replace />} />
@@ -211,6 +219,7 @@ export function AppRoutes() {
                 <Route path="staff" element={<AdminStaffPage />} />
                 <Route path="policies" element={<AdminPolicyManagementPage />} />
                 <Route path="recurring-hotspots" element={<RecurringHotspotsPage portal="admin" devPreview />} />
+                <Route path="civic-alerts" element={<CivicAlertsManagementPage portal="admin" />} />
               </Route>
             </>
           )}

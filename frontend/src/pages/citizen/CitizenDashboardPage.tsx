@@ -20,6 +20,7 @@ import { getExplicitStaffSession } from '../../services/apiClient';
 import { loadIntakeDraft } from '../../services/offlineDraftService';
 import type { GrievanceCase, OfflineIntakeDraftData } from '../../types/grievance';
 import { OfflineStatusIndicator } from '../../components/offline/OfflineStatusIndicator';
+import { CivicAlertsSection } from '../../components/civic-alerts/CivicAlertsSection';
 import { SensitiveLockBadge, StatusChip } from '../../components/common/StatusBadges';
 import {
   Breadcrumbs,
@@ -351,6 +352,9 @@ export function CitizenDashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Zero-Complaint Proactive Locality Civic Alerts */}
+      <CivicAlertsSection />
 
       {/* Main Workspace: Recent Grievances + Process Guide + Notifications */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
