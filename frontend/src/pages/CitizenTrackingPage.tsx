@@ -30,6 +30,7 @@ import {
   PrecedentEvidenceList,
 } from '../components/explainability/ExplainabilityWidgets';
 import { SlaRiskCard } from '../components/sla/SlaRiskCard';
+import { PromiseListPanel } from '../components/promises/PromiseListPanel';
 import { CitizenEvidenceUpload } from '../components/field-verification/CitizenEvidenceUpload';
 import { CitizenClarificationCard } from '../components/silent-citizens/CitizenClarificationCard';
 import { Breadcrumbs, EmptyState, LoadingSkeleton, UnavailableBanner } from '../components/ui';
@@ -581,6 +582,14 @@ export function CitizenTrackingPage() {
 
           {/* SLA Deadline & Escalation Card */}
           <SlaRiskCard prediction={grievance.sla_prediction} />
+
+          {/* Civic Promise Tracker (read-only confirmed commitments) */}
+          <PromiseListPanel
+            grievanceId={grievance.grievance_id}
+            grievanceRef={grievance.public_reference}
+            mode="citizen"
+            authRole="CITIZEN"
+          />
 
           {/* Status Timeline + Notifications */}
           <div className="grid gap-6 lg:grid-cols-2">

@@ -33,6 +33,7 @@ SecuritySource = Literal[
     "VOICE_TRANSCRIPT",
     "CLARIFICATION_RESPONSE",
     "CONFIRMATION_DRAFT",
+    "OFFICER_RESPONSE",
     "RAG_PRECEDENT",
     "LLM_OUTPUT",
 ]

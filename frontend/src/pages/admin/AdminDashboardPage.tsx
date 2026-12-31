@@ -41,6 +41,7 @@ import {
   SlaStateBadge,
   StatusChip,
 } from '../../components/common/StatusBadges';
+import { PromiseMonitoringPanel } from '../../components/promises/PromiseMonitoringPanel';
 import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
@@ -1440,6 +1441,13 @@ export function AdminDashboardPage() {
             departments={departments}
             canTriggerSweep={isDistrictAdmin}
             authRole="SUPERVISOR"
+          />
+
+          <PromiseMonitoringPanel
+            scope="district"
+            authRole="SUPERVISOR"
+            canRunSweep={isDistrictAdmin}
+            canCancel={isDistrictAdmin}
           />
         </>
       )}

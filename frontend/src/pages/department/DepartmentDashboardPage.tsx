@@ -38,6 +38,7 @@ import {
   EscalationOverviewStrip,
   PendingDisputesReviewPanel,
 } from '../../components/escalation/Extension07Widgets';
+import { PromiseMonitoringPanel } from '../../components/promises/PromiseMonitoringPanel';
 import { SilentCitizensPanel } from '../../components/silent-citizens/SilentCitizensPanel';
 import {
   Breadcrumbs,
@@ -915,6 +916,13 @@ export function DepartmentDashboardPage() {
             canTriggerSweep={false}
             authRole="SUPERVISOR"
             lockedDepartmentId={lockedDeptId || selectedDeptId || null}
+          />
+
+          <PromiseMonitoringPanel
+            scope="department"
+            departmentId={lockedDeptId || selectedDeptId || undefined}
+            authRole={getEffectiveStaffRole(['SUPERVISOR', 'OFFICER'])}
+            canCancel={Boolean(supervisorSession)}
           />
         </>
       ) : activeView === 'grievances' ? (

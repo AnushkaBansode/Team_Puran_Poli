@@ -1643,6 +1643,34 @@ def run_periodic_sla_sweep(
         except Exception:
             db.rollback()
 
+    # Civic Promise Tracker: isolated deadline monitoring reusing this distributed-lease sweep.
+    # Failures or missing migration tables NEVER interrupt grievance SLA monitoring.
+    try:
+        from app.services.promise_service import run_promise_deadline_sweep
+
+        promise_summary = run_promise_deadline_sweep(
+            db,
+            now=current_time,
+            approaching_hours=warn_window,
+            lease_fence=lease_fence,
+        )
+        if promise_summary.overdue_alerts_created or promise_summary.approaching_alerts_created:
+            logger.info(
+                "Promise deadline sweep completed (scanned=%s, overdue=%s, approaching=%s, simulated_only=True).",
+                promise_summary.scanned_count,
+                promise_summary.overdue_alerts_created,
+                promise_summary.approaching_alerts_created,
+            )
+    except SchedulerLeaseLostError:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "Promise deadline sweep skipped safely (%s); SLA monitoring unaffected.",
+            type(exc).__name__,
+        )
+
     return {
         "scanned_count": scanned_count,
         "warning_count": warning_count,
