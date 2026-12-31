@@ -151,6 +151,11 @@ def resolve_bucket_policy(
             and path.startswith("/api/recurrence/hotspots/")
             and path.endswith("/analyze")
         )
+        or (
+            normalized_method == "POST"
+            and path.startswith("/api/department-tasks/grievances/")
+            and path.endswith("/suggest-plan")
+        )
     ):
         return (
             "ai",

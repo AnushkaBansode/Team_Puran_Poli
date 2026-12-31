@@ -7,6 +7,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.civic_alert_routes import router as civic_alert_router
+from app.api.department_task_routes import router as department_task_router
 from app.api.field_verification_routes import router as field_verification_router
 from app.api.intake_routes import router as intake_router
 from app.api.policy_routes import router as policy_router
@@ -18,6 +19,7 @@ from app.core.middleware import install_reliability_middleware
 from app.db.checkpointer import CheckpointManager
 from app.db.session import SessionLocal, engine as default_runtime_engine
 from app.services.langsmith_service import LangSmithTraceManager
+from app.services.llm_client import GeminiStructuredClient
 from app.services.rag_service import initialize_rag_store
 from app.services.sla_service import SlaSweepScheduler, initialize_sla_model
 
@@ -130,6 +132,11 @@ def create_application(
     application.include_router(policy_router)
     application.include_router(recurrence_router)
     application.include_router(field_verification_router)
+    application.include_router(department_task_router)
+    task_planner_llm = GeminiStructuredClient(app_settings=app_settings)
+    application.state.department_task_llm_client = (
+        task_planner_llm if task_planner_llm.is_configured() else None
+    )
     application.state.evidence_policy_provider = Extension01EvidencePolicyProvider()
     application.dependency_overrides.update(build_fv_dependency_overrides(app_settings=app_settings))
     return application

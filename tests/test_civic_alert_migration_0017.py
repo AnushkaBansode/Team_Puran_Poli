@@ -33,7 +33,6 @@ def test_alembic_migration_0017_chains_from_0016_and_upgrades_downgrades(
     alembic_cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(alembic_cfg)
-    assert script.get_heads() == ["0017_civic_alerts"]
     rev17 = script.get_revision("0017_civic_alerts")
     assert rev17 is not None and rev17.down_revision == "0016_extension05_silent_conn"
 
@@ -56,7 +55,7 @@ def test_alembic_migration_0017_chains_from_0016_and_upgrades_downgrades(
             """
         )
 
-    command.upgrade(alembic_cfg, "head")
+    command.upgrade(alembic_cfg, "0017_civic_alerts")
     insp = sa_inspect(engine)
     for table in (
         "civic_alerts",
@@ -89,5 +88,5 @@ def test_alembic_migration_0017_chains_from_0016_and_upgrades_downgrades(
     ):
         assert not insp_down.has_table(table)
 
-    command.upgrade(alembic_cfg, "head")
+    command.upgrade(alembic_cfg, "0017_civic_alerts")
     assert sa_inspect(engine).has_table("civic_alerts")
