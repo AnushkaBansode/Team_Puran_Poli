@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BellRing,
   Briefcase,
   Building2,
   ChevronDown,
@@ -245,6 +246,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             label: t.portals.officer.nav.escalations,
             icon: <AlertTriangle className="h-4 w-4" />,
           },
+          {
+            to: `${routePrefix}/officer/civic-alerts`,
+            label: language === 'mr' ? 'नागरी सूचना' : language === 'hi' ? 'नागरिक सूचनाएं' : 'Civic Alerts',
+            icon: <BellRing className="h-4 w-4" />,
+            end: true,
+          },
         ];
       case 'department':
         return [
@@ -288,6 +295,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             to: `${routePrefix}/department/recurring-hotspots`,
             label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
             icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/department/civic-alerts`,
+            label: language === 'mr' ? 'नागरी सूचना' : language === 'hi' ? 'नागरिक सूचनाएं' : 'Civic Alerts',
+            icon: <BellRing className="h-4 w-4" />,
             end: true,
           },
           {
@@ -383,6 +396,12 @@ export function DashboardLayout({ portal, devPreview = false, children }: Dashbo
             to: `${routePrefix}/admin/recurring-hotspots`,
             label: language === 'mr' ? 'वारंवार होणारे हॉटस्पॉट' : language === 'hi' ? 'पुनरावृत्ति हॉटस्पॉट' : 'Recurring Hotspots',
             icon: <Repeat className="h-4 w-4" />,
+            end: true,
+          },
+          {
+            to: `${routePrefix}/admin/civic-alerts`,
+            label: language === 'mr' ? 'नागरी सूचना' : language === 'hi' ? 'नागरिक सूचनाएं' : 'Civic Alerts',
+            icon: <BellRing className="h-4 w-4" />,
             end: true,
           },
           {

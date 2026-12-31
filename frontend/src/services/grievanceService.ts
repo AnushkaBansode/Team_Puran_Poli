@@ -1,6 +1,7 @@
 import {
   ApiError,
   apiRequest,
+  getApiBaseUrl,
   getCitizenPortalAuthRole,
   getEffectiveStaffRole,
   getExplicitStaffSession,
@@ -69,6 +70,27 @@ import type {
 const previewCasesStore: GrievanceCase[] = [...PREVIEW_CASES];
 const previewReviewsStore: HumanReviewTask[] = [...PREVIEW_REVIEW_TASKS];
 const previewSupervisorStore: SupervisorDashboardData = structuredClone(PREVIEW_SUPERVISOR_DATA);
+const MASTER_LIST_CACHE_TTL_MS = 60_000;
+
+interface CachedMasterList<T> {
+  fetchRef: typeof fetch;
+  baseUrl: string;
+  data: T[];
+  expiresAt: number;
+}
+
+let cachedCategories: CachedMasterList<CategoryMasterRecord> | null = null;
+let inFlightCategories: {
+  fetchRef: typeof fetch;
+  baseUrl: string;
+  promise: Promise<CategoryMasterRecord[]>;
+} | null = null;
+let cachedDepartments: CachedMasterList<DepartmentRecord> | null = null;
+let inFlightDepartments: {
+  fetchRef: typeof fetch;
+  baseUrl: string;
+  promise: Promise<DepartmentRecord[]>;
+} | null = null;
 
 function buildPreviewDraft(
   text: string,
@@ -479,21 +501,85 @@ function normalizeHumanReviewTask(
 
 export const grievanceService = {
   async listCategories(): Promise<CategoryMasterRecord[]> {
-    try {
-      return await apiRequest<CategoryMasterRecord[]>('/api/categories');
-    } catch (error) {
-      if (isDemoPreviewEnabled()) return PREVIEW_CATEGORIES;
-      throw error;
+    const fetchRef = globalThis.fetch;
+    const baseUrl = getApiBaseUrl();
+    if (
+      cachedCategories &&
+      cachedCategories.fetchRef === fetchRef &&
+      cachedCategories.baseUrl === baseUrl &&
+      cachedCategories.expiresAt > Date.now()
+    ) {
+      return cachedCategories.data;
     }
+    if (
+      inFlightCategories &&
+      inFlightCategories.fetchRef === fetchRef &&
+      inFlightCategories.baseUrl === baseUrl
+    ) {
+      return inFlightCategories.promise;
+    }
+    const promise = (async () => {
+      try {
+        const rows = await apiRequest<CategoryMasterRecord[]>('/api/categories');
+        cachedCategories = {
+          fetchRef,
+          baseUrl,
+          data: rows,
+          expiresAt: Date.now() + MASTER_LIST_CACHE_TTL_MS,
+        };
+        return rows;
+      } catch (error) {
+        if (isDemoPreviewEnabled()) return PREVIEW_CATEGORIES;
+        throw error;
+      }
+    })().finally(() => {
+      if (inFlightCategories?.promise === promise) {
+        inFlightCategories = null;
+      }
+    });
+    inFlightCategories = { fetchRef, baseUrl, promise };
+    return promise;
   },
 
   async listDepartments(): Promise<DepartmentRecord[]> {
-    try {
-      return await apiRequest<DepartmentRecord[]>('/api/departments');
-    } catch (error) {
-      if (isDemoPreviewEnabled()) return PREVIEW_DEPARTMENTS;
-      throw error;
+    const fetchRef = globalThis.fetch;
+    const baseUrl = getApiBaseUrl();
+    if (
+      cachedDepartments &&
+      cachedDepartments.fetchRef === fetchRef &&
+      cachedDepartments.baseUrl === baseUrl &&
+      cachedDepartments.expiresAt > Date.now()
+    ) {
+      return cachedDepartments.data;
     }
+    if (
+      inFlightDepartments &&
+      inFlightDepartments.fetchRef === fetchRef &&
+      inFlightDepartments.baseUrl === baseUrl
+    ) {
+      return inFlightDepartments.promise;
+    }
+    const promise = (async () => {
+      try {
+        const rows = await apiRequest<DepartmentRecord[]>('/api/departments');
+        cachedDepartments = {
+          fetchRef,
+          baseUrl,
+          data: rows,
+          expiresAt: Date.now() + MASTER_LIST_CACHE_TTL_MS,
+        };
+        return rows;
+      } catch (error) {
+        if (isDemoPreviewEnabled()) return PREVIEW_DEPARTMENTS;
+        throw error;
+      }
+    })().finally(() => {
+      if (inFlightDepartments?.promise === promise) {
+        inFlightDepartments = null;
+      }
+    });
+    inFlightDepartments = { fetchRef, baseUrl, promise };
+    return promise;
   },
 
   async listHistoricalGrievances(
@@ -946,7 +1032,8 @@ export const grievanceService = {
 
   async listGrievances(
     params: { status?: string; department_id?: string; limit?: number; offset?: number } = {},
-    authRole?: ActorType
+    authRole?: ActorType,
+    options: { includeAudits?: boolean } = {}
   ): Promise<GrievanceCase[]> {
     const effectiveRole = authRole ?? getEffectiveStaffRole(['OFFICER', 'SUPERVISOR', 'HUMAN_REVIEWER']);
     const query = new URLSearchParams();
@@ -956,20 +1043,27 @@ export const grievanceService = {
     if (params.offset !== undefined) query.set('offset', String(params.offset));
     const qs = query.toString() ? `?${query.toString()}` : '';
     try {
-      const [rows, audits] = await Promise.all([
-        apiRequest<RawBackendRecord[]>(`/api/grievances${qs}`, {
-          requiresAuth: true,
-          authRole: effectiveRole,
-        }),
-        apiRequest<AuditEvent[]>('/api/audit-logs', {
-          requiresAuth: true,
-          authRole: effectiveRole,
-        }).catch(() => [] as AuditEvent[]),
-      ]);
-      return rows.map((row) => {
-        const caseAudits = audits.filter((evt) => evt.entity_id === row.grievance_id);
-        return normalizeGrievanceCase(row, caseAudits);
+      if (options.includeAudits) {
+        const [rows, audits] = await Promise.all([
+          apiRequest<RawBackendRecord[]>(`/api/grievances${qs}`, {
+            requiresAuth: true,
+            authRole: effectiveRole,
+          }),
+          apiRequest<AuditEvent[]>('/api/audit-logs', {
+            requiresAuth: true,
+            authRole: effectiveRole,
+          }).catch(() => [] as AuditEvent[]),
+        ]);
+        return rows.map((row) => {
+          const caseAudits = audits.filter((evt) => evt.entity_id === row.grievance_id);
+          return normalizeGrievanceCase(row, caseAudits);
+        });
+      }
+      const rows = await apiRequest<RawBackendRecord[]>(`/api/grievances${qs}`, {
+        requiresAuth: true,
+        authRole: effectiveRole,
       });
+      return rows.map((row) => normalizeGrievanceCase(row));
     } catch (error) {
       if (shouldFallbackToPreview(error)) return [...previewCasesStore];
       throw error;

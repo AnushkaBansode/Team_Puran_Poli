@@ -145,7 +145,7 @@ def resolve_bucket_policy(
     if (
         path == "/api/rag/precedents"
         or path == "/api/dashboard/sla-risk/sweep"
-        or (normalized_method == "POST" and path in {"/api/grievances", "/api/incidents/link"})
+        or (normalized_method == "POST" and path in {"/api/grievances", "/api/incidents/link", "/api/civic-alerts/staff/drafts"})
         or (
             normalized_method == "POST"
             and path.startswith("/api/recurrence/hotspots/")

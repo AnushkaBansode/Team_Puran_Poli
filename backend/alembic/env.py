@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.core.config import settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db import models  # noqa: F401, E402
+from app.db import civic_alert_models  # noqa: F401, E402
 from app.db.session import build_engine  # noqa: E402
 
 config = context.config

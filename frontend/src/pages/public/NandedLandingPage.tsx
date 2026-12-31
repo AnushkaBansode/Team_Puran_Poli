@@ -89,6 +89,10 @@ export function NandedLandingPage() {
     };
   }, [activeFeatureKey, t]);
   useEffect(() => {
+    if (uiRole !== 'DEPARTMENT_OFFICER' && uiRole !== 'DEPARTMENT_SUPERVISOR') {
+      return;
+    }
+    if (departments.length > 0) return;
     let active = true;
     void grievanceService
       .listDepartments()
@@ -99,7 +103,7 @@ export function NandedLandingPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [uiRole, departments.length]);
 
   const resolveAuthorizedDestination = (
     verifiedRole: StaffRole | 'CITIZEN',
